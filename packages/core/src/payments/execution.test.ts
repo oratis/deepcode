@@ -127,6 +127,8 @@ describe('WebFetch and HTTP 402', () => {
     expect(input).toMatchObject({ amount: '0.01 USDC', url: `${origin}/data?id=1` });
     expect(verdict).toMatchObject({ decision: 'ask' });
     expect(verdict.reason).toContain(`Pay 0.01 USDC on Base Sepolia (testnet)`);
+    // Other tests rely on this counter to show that nothing was signed.
+    expect(await signer.runs()).toBe(1);
     expect(await ledger()).toMatchObject([{ state: 'settled', channel: 'http' }]);
   });
 

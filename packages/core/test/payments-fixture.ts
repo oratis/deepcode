@@ -29,9 +29,12 @@ export interface FakeSigner {
 export async function fakeSigner(body = `echo ${SPEC_SIGNATURE}`): Promise<FakeSigner> {
   const home = await mkdtemp(join(tmpdir(), 'dc-signer-'));
   const script = join(home, 'sign.sh');
+  // Absolute paths: a signer runs in the user's home directory, and a test that
+  // does not replace it must neither write there nor look like it never ran.
   await writeFile(
     script,
-    `cat > input.json\necho run >> runs\n{ env; echo "cwd=$(pwd -P)"; echo "args=$*"; } > env.txt\n${body}\n`,
+    `cat > "${home}/input.json"\necho run >> "${home}/runs"\n` +
+      `{ env; echo "cwd=$(pwd -P)"; echo "args=$*"; } > "${home}/env.txt"\n${body}\n`,
   );
   const read = (name: string) => readFile(join(home, name), 'utf8').catch(() => '');
   return {
