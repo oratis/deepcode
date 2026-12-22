@@ -103,7 +103,7 @@ export function workspaceNotice(workspace: WorkspaceRecord): WorkspaceNotice | n
       return {
         tone: 'warn',
         label: 'Setup not approved',
-        text: 'The setup script has not been approved, so it has not run. Dependencies may be missing.',
+        text: 'The setup script has not been approved, so it has not run. Dependencies may be missing. To review it, run `deepcode workspace setup` in the repository folder.',
       };
     case 'running':
       return { tone: 'info', label: 'Setting up…', text: 'The setup script is running.' };
