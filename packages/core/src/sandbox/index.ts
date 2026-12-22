@@ -5,8 +5,9 @@
 
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
+import { linkedGitDirs } from './git-guard.js';
 import { resolveSandboxMode, sandboxConfigForMode } from './policy.js';
 import { allClausesExcluded } from './pipeline.js';
 import { buildLinuxBwrapArgs, buildMacOsProfile, detectPlatform } from './profile.js';
@@ -67,7 +68,7 @@ export async function wrapBashCommand(args: {
   defaultMode?: SandboxMode;
 }): Promise<SandboxedCommand> {
   const mode = resolveSandboxMode(args.config, args.defaultMode ?? 'danger-full-access');
-  const config = sandboxConfigForMode(args.config, mode, args.cwd, await linkedGitDirs(args.cwd));
+  const config = sandboxConfigForMode(args.config, mode, args.cwd, linkedGitDirs(args.cwd));
   if (!config?.enabled) {
     return { command: '/bin/sh', args: ['-c', args.userCommand] };
   }
@@ -99,35 +100,6 @@ export async function wrapBashCommand(args: {
   }
   // Windows / unsupported: explicit per §0.2 — sandbox disabled, run unwrapped
   return { command: '/bin/sh', args: ['-c', args.userCommand] };
-}
-
-/**
- * The git directories a workspace needs but doesn't contain.
- *
- * In a linked worktree `.git` is a file pointing at
- * `<main>/.git/worktrees/<name>`, and the shared object store lives one level
- * up again — both outside cwd. Sandboxing the workspace without them breaks
- * every git command in exactly the worktrees DeepCode's own EnterWorktree tool
- * creates. Best-effort: any read failure just yields no extra paths.
- */
-async function linkedGitDirs(cwd: string): Promise<string[]> {
-  try {
-    const pointer = await fs.readFile(join(cwd, '.git'), 'utf8');
-    const match = /^gitdir:\s*(.+)$/m.exec(pointer);
-    if (!match) return [];
-    const gitDir = resolve(cwd, match[1]!.trim());
-    const dirs = [gitDir];
-    try {
-      const commonDir = (await fs.readFile(join(gitDir, 'commondir'), 'utf8')).trim();
-      if (commonDir) dirs.push(resolve(gitDir, commonDir));
-    } catch {
-      /* no commondir — a plain gitdir pointer */
-    }
-    return dirs;
-  } catch {
-    // `.git` is a directory (ordinary repo) or absent — nothing extra needed.
-    return [];
-  }
 }
 
 export { withAdditionalWritableDirs } from './additional-dirs.js';
