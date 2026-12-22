@@ -12,6 +12,7 @@
 // and tool execution are not a unified runtime capability") testable rather
 // than aspirational.
 
+import { PAYMENT_ACTION } from '../payments/index.js';
 import { resolveSandboxMode } from '../sandbox/policy.js';
 import type { PermissionRules, SandboxConfig, SandboxMode } from '../config/types.js';
 import type { FileContractStatus } from '../config/file-contract-loader.js';
@@ -30,7 +31,16 @@ export const ALWAYS_CONFIRMED_ACTIONS = Object.freeze([
   'plugin.install',
   'contract.change',
   'trust.grant',
+  PAYMENT_ACTION,
 ] as const);
+
+/**
+ * True for the actions above. A host that offers "always allow" must not store
+ * the answer for one of these: "always" means this once.
+ */
+export function isAlwaysConfirmed(action: string): boolean {
+  return (ALWAYS_CONFIRMED_ACTIONS as readonly string[]).includes(action);
+}
 
 export interface RuntimeCapabilities {
   /** Absolute paths the runtime may write to under the current sandbox. */

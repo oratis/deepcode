@@ -18,7 +18,6 @@ import {
   ShellRegistry,
   TaskManager,
   ToolRegistry,
-  appendAllowMatcher,
   applyStyle,
   buildSkillsDescriptionBlock,
   closeAllMcpServers,
@@ -27,6 +26,7 @@ import {
   getMcpPrompt,
   mcpPromptCommands,
   resolveMcpPromptInvocation,
+  runtimePayments,
   type McpElicitHandler,
   expandCommandBody,
   findCustomCommand,
@@ -56,6 +56,7 @@ import {
 } from '@deepcode/core';
 import { createInterface } from 'node:readline/promises';
 import type { Readable, Writable } from 'node:stream';
+import { approvalPrompt } from './approval.js';
 import { CommandRegistry, type SessionContext } from './commands.js';
 import { captureVoice } from './voice-capture.js';
 import { resolveEffort } from './parse-args.js';
@@ -513,6 +514,7 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
       cwd,
     ),
     home: opts.home,
+    payments: runtimePayments(loaded, `${opts.home ?? runtimeHome()}/.deepcode`),
   });
   await runtime.bootstrap.start();
   // Surfaced at startup rather than on first refusal: a read `deny` running with
@@ -795,42 +797,12 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
         // given to the background-task runner below — two agents interleaving
         // commands in one shell would each be wrong about its state.
         shells,
-        approval: async (toolName, input, verdict) => {
-          output.write(
-            `\n  ${palette.yellow('⏸')} Approve ${palette.bold(toolName)}?  ${palette.dim(verdict.reason)}\n`,
-          );
-          // Show what is about to happen. A Write gets diffed against the file on
-          // disk when it already exists, so an overwrite doesn't look like a
-          // creation.
-          let existing: string | undefined;
-          if (toolName === 'Write' && typeof input.file_path === 'string') {
-            try {
-              const { readFile } = await import('node:fs/promises');
-              existing = await readFile(input.file_path, 'utf8');
-            } catch {
-              /* new file — no baseline */
-            }
-          }
-          output.write(renderApprovalPreview(toolName, input, palette, existing));
-          const answer = (
-            await rl.question('     [y]es / [n]o / [a]lways: ', { signal: turnController.signal })
-          )
-            .trim()
-            .toLowerCase();
-          if (answer === 'a' || answer === 'always') {
-            // Persist a bare-tool matcher to project-local settings so the next
-            // run of this tool from this project skips the prompt.
-            try {
-              const { localPath } = settingsPaths({ cwd: ctx.cwd });
-              await appendAllowMatcher(localPath, toolName);
-              output.write(`     ✓ Added "${toolName}" to ${localPath} permissions.allow\n`);
-            } catch (err) {
-              output.write(`     ⚠ Could not persist always-allow: ${(err as Error).message}\n`);
-            }
-            return 'always';
-          }
-          return answer === 'y' || answer === 'yes';
-        },
+        approval: approvalPrompt({
+          output,
+          palette,
+          cwd: ctx.cwd,
+          question: (text) => rl.question(text, { signal: turnController.signal }),
+        }),
         askUser: async (req) => {
           output.write(`\n  ❓ ${req.question}\n`);
           const opts = req.options ?? [];

@@ -7,7 +7,7 @@ import {
   HookTrustStore,
   loadSettings,
 } from '@deepcode/core/config';
-import { ConfiguredProvider, defaultModel } from '@deepcode/core';
+import { ConfiguredProvider, defaultModel, runtimePayments } from '@deepcode/core';
 import {
   RuntimeHost,
   SAFE_READONLY_TOOLS,
@@ -79,6 +79,7 @@ export function createDefaultTurnExecutor(
           cwd,
         ),
         pluginDirs: composition.pluginDirs,
+        payments: runtimePayments(loaded, home ?? `${homedir()}/.deepcode`),
       });
       try {
         await host.bootstrap.start();

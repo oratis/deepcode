@@ -10,14 +10,20 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolResultSchema, ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import {
   UnauthorizedError,
   type OAuthClientProvider,
 } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { McpServerConfig } from '../config/types.js';
-import type { ToolDefinition, ToolHandler, ToolResult } from '../types.js';
+import {
+  mcpQuote,
+  MCP_PAYMENT_META,
+  MCP_RECEIPT_META,
+  type ToolPayments,
+} from '../payments/index.js';
+import type { ToolContext, ToolDefinition, ToolHandler, ToolResult } from '../types.js';
 import { createMcpOAuthProvider, type DeepCodeOAuthProvider } from './oauth.js';
 
 const execFileAsync = promisify(execFile);
@@ -182,14 +188,77 @@ async function buildTransport(
   const url = new URL(config.url);
   const headers = await resolveAuthHeaders(config);
   const requestInit: RequestInit = Object.keys(headers).length > 0 ? { headers } : {};
+  const options = { requestInit, authProvider, fetch: fetchWithoutLeakingPayments };
   return kind === 'sse'
-    ? new SSEClientTransport(url, { requestInit, authProvider })
-    : new StreamableHTTPClientTransport(url, { requestInit, authProvider });
+    ? new SSEClientTransport(url, options)
+    : new StreamableHTTPClientTransport(url, options);
 }
+
+/**
+ * A 307 or 308 makes `fetch` post the same body to another address. For a body
+ * that carries a payment that would hand the signature to whoever is there.
+ */
+const fetchWithoutLeakingPayments = (url: string | URL, init?: RequestInit): Promise<Response> =>
+  typeof init?.body === 'string' && init.body.includes(`"${MCP_PAYMENT_META}"`)
+    ? fetch(url, { ...init, redirect: 'error' })
+    : fetch(url, init);
 
 /** A transport that supports completing an interactive OAuth flow. */
 interface FinishableTransport extends Transport {
   finishAuth(code: string): Promise<void>;
+}
+
+interface McpCallResult {
+  content?: Array<{ type?: string; text?: string }>;
+  structuredContent?: unknown;
+  isError?: boolean;
+  _meta?: Record<string, unknown>;
+}
+
+/**
+ * Call a tool, and if it answers with an x402 payment request, pay and call it
+ * once more. `note` is what the user and the model need to know about the money.
+ *
+ * Uses `request` rather than `callTool`, which checks results against the tool's
+ * output schema and throws on a mismatch — a payment request always is one.
+ */
+async function callPayableTool(
+  client: Client,
+  target: { server: string; tool: string; endpoint?: string },
+  args: Record<string, unknown>,
+  payments: ToolPayments,
+  signal: AbortSignal | undefined,
+): Promise<{ result: McpCallResult; note?: string }> {
+  const call = async (meta?: Record<string, unknown>) =>
+    (await client.request(
+      {
+        method: 'tools/call',
+        params: { name: target.tool, arguments: args, ...(meta ? { _meta: meta } : {}) },
+      },
+      CallToolResultSchema,
+      { signal },
+    )) as McpCallResult;
+
+  const first = await call();
+  const quote = mcpQuote(first);
+  if (quote === undefined) return { result: first };
+  const decision = await payments.authorize({ channel: 'mcp', ...target, args, quote }, signal);
+  if (!decision.paid) return { result: first, note: decision.message };
+
+  const { payment } = decision;
+  let result: McpCallResult;
+  try {
+    result = await call({ [MCP_PAYMENT_META]: payment.payload });
+  } catch (err) {
+    const outcome = await payment.finish({ kind: 'lost' });
+    throw new Error(`${(err as Error).message}\n\n${outcome}`, { cause: err });
+  }
+  const note = await payment.finish({
+    kind: 'answered',
+    stillUnpaid: mcpQuote(result) !== undefined,
+    receipt: result._meta?.[MCP_RECEIPT_META],
+  });
+  return { result, note };
 }
 
 /** Max characters of MCP tool output fed back to the model (keeps a runaway
@@ -295,20 +364,38 @@ export async function connectMcpServer(
       return {
         name: qualified,
         definition: def,
-        async execute(input: Record<string, unknown>): Promise<ToolResult> {
+        async execute(input: Record<string, unknown>, ctx?: ToolContext): Promise<ToolResult> {
           try {
-            const result = (await client.callTool({
-              name: t.name,
-              arguments: input,
-            })) as { content?: Array<{ type?: string; text?: string }>; isError?: boolean };
+            const { result, note } = ctx?.payments
+              ? await callPayableTool(
+                  client,
+                  {
+                    server: serverName,
+                    tool: t.name,
+                    endpoint: kind === 'stdio' ? undefined : config.url,
+                  },
+                  input,
+                  ctx.payments,
+                  ctx.signal,
+                )
+              : {
+                  result: (await client.callTool({
+                    name: t.name,
+                    arguments: input,
+                  })) as McpCallResult,
+                  note: undefined,
+                };
             // MCP returns { content: [{type:'text', text:'...'}, ...] }
             const textParts =
               (result.content ?? [])
                 .filter((c) => c.type === 'text')
                 .map((c) => c.text ?? '')
                 .join('\n') || '';
+            const content = textParts
+              ? capMcpOutput(textParts)
+              : '(MCP tool returned no text content)';
             return {
-              content: textParts ? capMcpOutput(textParts) : '(MCP tool returned no text content)',
+              content: note ? `${note}\n\n${content}` : content,
               isError: result.isError === true,
               data: { serverName, serverToolName: t.name },
             };

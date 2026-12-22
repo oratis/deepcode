@@ -156,7 +156,13 @@ one. If a field describes the server's _implementation_, it belongs in
 ```json
 {
   "writeScope": ["/work/repo"],
-  "confirmationRequired": ["ledger.rollback", "plugin.install", "contract.change", "trust.grant"],
+  "confirmationRequired": [
+    "ledger.rollback",
+    "plugin.install",
+    "contract.change",
+    "trust.grant",
+    "payment.send"
+  ],
   "sandbox": { "mode": "workspace-write", "effective": true },
   "permissions": {
     "mode": "default",

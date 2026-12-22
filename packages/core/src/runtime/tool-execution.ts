@@ -8,6 +8,7 @@ import { applySpillPolicy } from '../spill/index.js';
 import { createLocalSpillStore } from '../spill/local.js';
 import { buildToolCallRecord, ledgerKindForTool, readPathFor } from '../ledger/record-tool-call.js';
 import { deadlineMessage, resolveToolDeadlineMs } from '../guard/tool-deadline.js';
+import { PAYMENT_ACTION, PaymentBroker, type PaymentApproval } from '../payments/index.js';
 import type { ToolContext, ToolHandler, ToolResult } from '../types.js';
 
 export type ToolExecutionOptions = Pick<
@@ -36,6 +37,7 @@ export type ToolExecutionOptions = Pick<
   | 'askUser'
   | 'sessionSearchScope'
   | 'allowedTools'
+  | 'payments'
 > &
   Partial<Pick<RunAgentOptions, 'provider' | 'model'>> & {
     /** An additional host restriction; it can deny, never grant permission. */
@@ -286,6 +288,87 @@ export class ToolExecutionService {
     });
   }
 
+  /**
+   * The payment port for one tool call. `stack` holds the calls this one is
+   * nested in; more than itself means a hook made the call, and a hook is not
+   * the user asking for something.
+   */
+  private paymentsFor(call: PreparedToolCall): PaymentBroker | undefined {
+    const { payments, session } = this.options;
+    if (payments?.config.enabled !== true) return undefined;
+    const nested = (stack.getStore()?.size ?? 0) > 1;
+    return new PaymentBroker({
+      ...payments,
+      sessionId: session?.id,
+      approve: async (request, signal) =>
+        nested
+          ? 'a tool started by a hook cannot pay'
+          : this.approvePayment(call.id, request, signal ?? this.signal),
+    });
+  }
+
+  /**
+   * Ask a person about one payment. Undefined means yes.
+   *
+   * The dispatcher is consulted only for its refusals: a deny rule, a hook and
+   * plan mode all stop a payment, and nothing it can answer grants one.
+   * Its `allow` — from an allow rule or a hook — still ends at the prompt. Every
+   * mode but plan is treated as the default one, so that bypassPermissions does
+   * not skip a deny rule and auto mode does not ask a model.
+   */
+  private approvePayment(
+    id: string,
+    request: PaymentApproval,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    const { approval, unattended } = this.options;
+    const ask = async (): Promise<string | undefined> => {
+      this.check(signal);
+      const { mode } = this.policy;
+      if (mode === 'dontAsk') return 'every payment needs an approval, and dontAsk mode never asks';
+      const gate = await dispatchToolCall({
+        tool: PAYMENT_ACTION,
+        input: request.input,
+        cwd: this.options.cwd,
+        mode: mode === 'plan' ? mode : 'default',
+        rules: this.policy.permissions,
+        contract: this.options.contract,
+        hooks: this.options.hooks,
+        sandboxConfig: this.options.sandboxConfig,
+        sandboxDefaultMode: this.options.sandboxDefaultMode ?? 'workspace-write',
+        signal,
+      });
+      this.check(signal);
+      if (gate.decision !== 'allow' && gate.decision !== 'ask')
+        return `${PAYMENT_ACTION} was refused (${gate.reason})`;
+      if (unattended || !approval) {
+        this.approvalBlocked ||= this.options.onApprovalRequired === 'abort';
+        return 'a person has to approve every payment, and nobody is attached to this run';
+      }
+      await this.journal('approval.requested', id, { name: PAYMENT_ACTION, input: request.input });
+      const decision = await this.waitApproval(
+        PAYMENT_ACTION,
+        request.input,
+        { decision: 'ask', source: 'permission', reason: request.reason },
+        signal,
+      );
+      await this.journal('approval.decided', id, { name: PAYMENT_ACTION, decision });
+      this.check(signal);
+      return decision === true || decision === 'always' ? undefined : 'you did not approve it';
+    };
+    // Behind the same queue as tool approvals, so two prompts never overlap.
+    const turn = this.gateQueue.then(ask);
+    this.gateQueue = turn.catch(() => undefined);
+    // The prompt ahead of this one may stay open for hours; a cancelled tool must
+    // not wait for it.
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(new Error('the request was cancelled'));
+      if (signal.aborted) abort();
+      signal.addEventListener('abort', abort, { once: true });
+      void turn.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    });
+  }
+
   execute(call: PreparedToolCall): Promise<ToolResult> {
     if (call.result) return Promise.resolve(call.result);
     const admission = this.admitted.get(call);
@@ -461,10 +544,11 @@ export class ToolExecutionService {
           controller.abort();
         }, ms);
     });
+    const payments = this.paymentsFor(call);
     const execution = Promise.resolve().then(() => {
       this.check(signal);
       return this.withInvocation(signal, () =>
-        handler.execute(call.input, { ...this.context, signal }),
+        handler.execute(call.input, { ...this.context, signal, payments }),
       );
     });
     try {
@@ -472,9 +556,14 @@ export class ToolExecutionService {
       if (result === 'deadline' || result === 'aborted') {
         controller.abort();
         // Process supervisors escalate on abort concurrently with this bounded drain.
+        const warning = payments?.openPaymentWarning();
+        // A cancelled turn returns no tool result, so this is the only notice.
+        if (warning && result === 'aborted')
+          this.options.onEvent?.({ type: 'error', error: warning });
         await this.boundedDrain([execution]);
         if (result === 'aborted') this.check(callerSignal);
-        return { content: deadlineMessage(call.name, ms!), isError: true };
+        const message = deadlineMessage(call.name, ms!);
+        return { content: warning ? `${warning}\n${message}` : message, isError: true };
       }
       return result;
     } finally {
