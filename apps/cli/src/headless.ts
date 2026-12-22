@@ -39,6 +39,7 @@ import {
   loadMemory,
   loadOutputStyles,
   loadSettings,
+  runtimePayments,
   withAdditionalWritableDirs,
   withSandboxMode,
   type SandboxMode,
@@ -354,6 +355,9 @@ export async function runHeadless(opts: HeadlessOpts): Promise<number> {
         settings.permissions?.additionalDirectories,
         cwd,
       ),
+      // Nobody can approve here, so nothing is ever paid; this only makes a 402
+      // say why.
+      payments: runtimePayments(loaded, `${opts.home ?? runtimeHome()}/.deepcode`),
     });
     await runtime.bootstrap.start();
     // Say up front how far the contract actually reaches. A read `deny` with

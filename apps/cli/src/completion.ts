@@ -63,6 +63,7 @@ const SUBCOMMANDS = [
   'contract',
   'ledger',
   'workspace',
+  'payments',
   'scheduler',
   'setup-token',
   'completion',

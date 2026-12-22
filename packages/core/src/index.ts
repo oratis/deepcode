@@ -670,10 +670,24 @@ export { planRollback, type RollbackContext, type RollbackPlanResult } from './l
 // Runtime capability declaration (plan §2.C)
 export {
   ALWAYS_CONFIRMED_ACTIONS,
+  isAlwaysConfirmed,
   buildRuntimeCapabilities,
   type BuildRuntimeCapabilitiesInput,
   type RuntimeCapabilities,
 } from './runtime/capabilities.js';
+
+// Payments for resources that answer HTTP 402 (docs/web3-payments.md)
+export {
+  formatUsdc,
+  PaymentLedger,
+  paymentAsset,
+  PAYMENT_ACTION,
+  resolvePaymentPolicy,
+  runtimePayments,
+  type PaymentEntry,
+  type PaymentState,
+  type RuntimePayments,
+} from './payments/index.js';
 
 // Combo — distil a finished thread into a SKILL.md draft (plan §2.D)
 export {

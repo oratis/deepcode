@@ -8,6 +8,13 @@ import { applySpillPolicy } from '../spill/index.js';
 import { createLocalSpillStore } from '../spill/local.js';
 import { buildToolCallRecord, ledgerKindForTool, readPathFor } from '../ledger/record-tool-call.js';
 import { deadlineMessage, resolveToolDeadlineMs } from '../guard/tool-deadline.js';
+import {
+  PAYMENT_ACTION,
+  type ModelPayments,
+  type PaymentApproval,
+  type PaymentPort,
+  type ToolPayments,
+} from '../payments/port.js';
 import type { ToolContext, ToolHandler, ToolResult } from '../types.js';
 
 export type ToolExecutionOptions = Pick<
@@ -36,6 +43,7 @@ export type ToolExecutionOptions = Pick<
   | 'askUser'
   | 'sessionSearchScope'
   | 'allowedTools'
+  | 'payments'
 > &
   Partial<Pick<RunAgentOptions, 'provider' | 'model'>> & {
     /** An additional host restriction; it can deny, never grant permission. */
@@ -55,6 +63,12 @@ const activeService = new AsyncLocalStorage<{
   signal: AbortSignal;
 }>();
 const CLEANUP_MS = 2_000;
+/**
+ * Session budgets for model requests that a person said yes to, and until when.
+ * In memory only, so they end with the process at the latest.
+ */
+const budgets = new Map<string, number>();
+const BUDGET_MS = 24 * 60 * 60 * 1000;
 let hookSequence = 0;
 
 function freezeInput(input: Record<string, unknown>): Record<string, unknown> {
@@ -66,6 +80,50 @@ function freezeInput(input: Record<string, unknown>): Record<string, unknown> {
   };
   freeze(copy);
   return copy;
+}
+
+/**
+ * The deadline of one tool call. It is there for a tool that hangs, not for a
+ * person who takes their time, so it stands still while one is being asked.
+ */
+class DeadlineClock {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private startedAt = 0;
+  private asking = 0;
+  private closed = false;
+
+  constructor(
+    private remaining: number | undefined,
+    private readonly expire: () => void,
+  ) {
+    this.start();
+  }
+
+  async whileAsking<T>(ask: () => Promise<T>): Promise<T> {
+    if (this.asking++ === 0) this.stop();
+    try {
+      return await ask();
+    } finally {
+      if (--this.asking === 0) this.start();
+    }
+  }
+
+  close(): void {
+    this.closed = true;
+    clearTimeout(this.timer);
+  }
+
+  private start(): void {
+    if (this.remaining === undefined || this.closed) return;
+    this.startedAt = performance.now();
+    this.timer = setTimeout(this.expire, this.remaining);
+  }
+
+  private stop(): void {
+    clearTimeout(this.timer);
+    if (this.remaining !== undefined)
+      this.remaining = Math.max(0, this.remaining - (performance.now() - this.startedAt));
+  }
 }
 
 /** One policy, execution and settlement path for every host and engine. */
@@ -286,6 +344,117 @@ export class ToolExecutionService {
     });
   }
 
+  /**
+   * The payment port for one tool call, or for model requests. `stack` holds the
+   * calls this one is nested in; more than itself means a hook made the call, and
+   * a hook is not the user asking for something.
+   *
+   * The host decides how a payment is made, but not whether: `approve` is ours,
+   * and a payment that comes back without having asked goes no further.
+   */
+  private paymentsFor(id: string, clock?: DeadlineClock): (PaymentPort & ToolPayments) | undefined {
+    const { payments, session } = this.options;
+    if (!payments) return undefined;
+    const nested = (stack.getStore()?.size ?? 0) > 1;
+    let approved = 0;
+    const broker = payments.open({
+      sessionId: session?.id,
+      approve: async (request, signal) => {
+        const ask = () => this.approvePayment(id, request, signal ?? this.signal);
+        const refusal = nested
+          ? 'a tool started by a hook cannot pay'
+          : await (clock ? clock.whileAsking(ask) : ask());
+        if (refusal === undefined) approved++;
+        return refusal;
+      },
+    });
+    const port: PaymentPort = {
+      openPaymentWarning: () => broker.openPaymentWarning(),
+      authorize: async (request, signal) => {
+        const decision = await broker.authorize(request, signal);
+        return decision.paid && approved-- < 1
+          ? { paid: false, message: 'Payment required, not paid: nobody approved it.' }
+          : decision;
+      },
+    };
+    return { ...port, payForMcp: (...call) => payments.payForMcp(port, ...call) };
+  }
+
+  /** For the model requests of the main loop, and never handed to a sub-agent. */
+  get modelPayments(): ModelPayments | undefined {
+    const port = this.paymentsFor('model');
+    return port && ((run, fetch) => this.options.payments!.payForModel(port, run, fetch));
+  }
+
+  /**
+   * Ask a person about one payment, or once about a session budget for model
+   * requests. Undefined means yes. Every payment inside a budget comes through
+   * here too, so whatever refuses payments refuses those as well.
+   *
+   * The dispatcher is consulted only for its refusals: a deny rule, a hook and
+   * plan mode all stop a payment, and nothing it can answer grants one.
+   * Its `allow` — from an allow rule or a hook — still ends at the prompt. Every
+   * mode but plan is treated as the default one, so that bypassPermissions does
+   * not skip a deny rule and auto mode does not ask a model.
+   */
+  private approvePayment(
+    id: string,
+    request: PaymentApproval,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    const { approval, unattended } = this.options;
+    const ask = async (): Promise<string | undefined> => {
+      this.check(signal);
+      const { mode } = this.policy;
+      if (mode === 'dontAsk') return 'every payment needs an approval, and dontAsk mode never asks';
+      const gate = await dispatchToolCall({
+        tool: PAYMENT_ACTION,
+        input: request.input,
+        cwd: this.options.cwd,
+        mode: mode === 'plan' ? mode : 'default',
+        rules: this.policy.permissions,
+        contract: this.options.contract,
+        hooks: this.options.hooks,
+        sandboxConfig: this.options.sandboxConfig,
+        sandboxDefaultMode: this.options.sandboxDefaultMode ?? 'workspace-write',
+        signal,
+      });
+      this.check(signal);
+      if (gate.decision !== 'allow' && gate.decision !== 'ask')
+        return `${PAYMENT_ACTION} was refused (${gate.reason})`;
+      if (unattended || !approval) {
+        this.approvalBlocked ||= this.options.onApprovalRequired === 'abort';
+        return 'a person has to approve every payment, and nobody is attached to this run';
+      }
+      const { session } = this.options;
+      const budget = request.budget && session && JSON.stringify([session.id, request.budget]);
+      if (budget && Date.now() < (budgets.get(budget) ?? 0)) return undefined;
+      await this.journal('approval.requested', id, { name: PAYMENT_ACTION, input: request.input });
+      const decision = await this.waitApproval(
+        PAYMENT_ACTION,
+        request.input,
+        { decision: 'ask', source: 'permission', reason: request.reason },
+        signal,
+      );
+      await this.journal('approval.decided', id, { name: PAYMENT_ACTION, decision });
+      this.check(signal);
+      if (decision !== true && decision !== 'always') return 'you did not approve it';
+      if (budget) budgets.set(budget, Date.now() + BUDGET_MS);
+      return undefined;
+    };
+    // Behind the same queue as tool approvals, so two prompts never overlap.
+    const turn = this.gateQueue.then(ask);
+    this.gateQueue = turn.catch(() => undefined);
+    // The prompt ahead of this one may stay open for hours; a cancelled tool must
+    // not wait for it.
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(new Error('the request was cancelled'));
+      if (signal.aborted) abort();
+      signal.addEventListener('abort', abort, { once: true });
+      void turn.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    });
+  }
+
   execute(call: PreparedToolCall): Promise<ToolResult> {
     if (call.result) return Promise.resolve(call.result);
     const admission = this.admitted.get(call);
@@ -450,35 +619,45 @@ export class ToolExecutionService {
     const ms = resolveToolDeadlineMs(call.name, call.input, this.options.toolDeadlines);
     const controller = new AbortController();
     const signal = AbortSignal.any([callerSignal, controller.signal]);
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let clock!: DeadlineClock;
     let abort!: () => void;
     const interrupted = new Promise<'deadline' | 'aborted'>((resolve) => {
       abort = () => resolve('aborted');
       callerSignal.addEventListener('abort', abort, { once: true });
-      if (ms !== undefined)
-        timer = setTimeout(() => {
-          resolve('deadline');
-          controller.abort();
-        }, ms);
+      clock = new DeadlineClock(ms, () => {
+        resolve('deadline');
+        controller.abort();
+      });
     });
+    const payments = this.paymentsFor(call.id, clock);
+    const { askUser } = this.context;
+    const context: ToolContext = {
+      ...this.context,
+      signal,
+      payments,
+      askUser: askUser && ((request) => clock.whileAsking(() => askUser(request))),
+    };
     const execution = Promise.resolve().then(() => {
       this.check(signal);
-      return this.withInvocation(signal, () =>
-        handler.execute(call.input, { ...this.context, signal }),
-      );
+      return this.withInvocation(signal, () => handler.execute(call.input, context));
     });
     try {
       const result = await Promise.race([execution, interrupted]);
       if (result === 'deadline' || result === 'aborted') {
         controller.abort();
         // Process supervisors escalate on abort concurrently with this bounded drain.
+        const warning = payments?.openPaymentWarning();
+        // A cancelled turn returns no tool result, so this is the only notice.
+        if (warning && result === 'aborted')
+          this.options.onEvent?.({ type: 'error', error: warning });
         await this.boundedDrain([execution]);
         if (result === 'aborted') this.check(callerSignal);
-        return { content: deadlineMessage(call.name, ms!), isError: true };
+        const message = deadlineMessage(call.name, ms!);
+        return { content: warning ? `${warning}\n${message}` : message, isError: true };
       }
       return result;
     } finally {
-      clearTimeout(timer);
+      clock.close();
       callerSignal.removeEventListener('abort', abort);
     }
   }

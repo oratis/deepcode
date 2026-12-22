@@ -102,6 +102,12 @@ export interface RunAgentOptions {
   onApprovalRequired?: UnattendedApprovalPolicy;
   /** AutoModeConfig from settings.autoMode — used when mode === 'auto'. */
   autoMode?: import('./config/types.js').AutoModeConfig;
+  /**
+   * Payment settings from the user layer. Absent means a 402 is an ordinary
+   * error. Deliberately not handed to sub-agents: they can run in the
+   * background, where a payment prompt would appear out of nowhere.
+   */
+  payments?: import('./payments/port.js').RuntimePayments;
   /** M3.5: passed through to Bash tool ctx for sandbox wrapping. */
   sandboxConfig?: import('./config/types.js').SandboxConfig;
   /** Sandbox mode applied when settings name none. Hosts pass workspace-write. */
@@ -532,6 +538,12 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
     return { history, turnsUsed, usage: totalUsage, stopReason, modeSignal };
   };
 
+  /** Where a failure is otherwise passed over: money that was spent is not. */
+  const reportSpent = (err: unknown) => {
+    const { name, message } = err as Error;
+    if (name === 'PaymentError') opts.onEvent?.({ type: 'error', error: message });
+  };
+
   for (let turn = 0; turn < maxTurns; turn++) {
     if (opts.signal?.aborted) {
       return finish('aborted');
@@ -552,6 +564,7 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
         maxTokens: opts.maxTokens,
         temperature: opts.temperature,
         signal: opts.signal,
+        payments: execution.modelPayments,
         handlers: {
           onTextDelta: (text) => opts.onEvent?.({ type: 'text_delta', text }),
           onThinkingDelta: (text) => opts.onEvent?.({ type: 'thinking_delta', text }),
@@ -559,6 +572,7 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
       });
     } catch (err) {
       if (opts.signal?.aborted || (err as { name?: string }).name === 'AbortError') {
+        reportSpent(err);
         return finish('aborted');
       }
       const message = (err as Error).message ?? 'unknown';
@@ -765,6 +779,7 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
           provider: opts.provider,
           summarizerModel: opts.autoCompact.summarizerModel ?? opts.model,
           signal: opts.signal,
+          payments: execution.modelPayments,
           keepFirstPairs: opts.autoCompact.keepFirstPairs,
           keepLastMessages: opts.autoCompact.keepLastMessages,
         });
@@ -788,8 +803,9 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
             payload: { messages: history.length, trigger: 'auto' },
           });
         }
-      } catch {
+      } catch (err) {
         // compaction failure is non-fatal — continue with full history
+        reportSpent(err);
       }
     }
   }

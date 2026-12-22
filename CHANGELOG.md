@@ -14,10 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workspaces.maxParallelTurns` (default 4) limits how many turns the app-server runs at once; further turns wait.
 - Desktop sessions run side by side. Switching sessions, starting a new one or changing project no longer waits for the running turn; each session keeps its own transcript, draft, pending approval and usage, and the sidebar shows which ones are working, waiting or done.
 - Desktop "Needs me" panel and workspace groups in the sidebar, shown only when the app-server declares the `attention` and `workspaces` capabilities.
+- Pay for web pages and MCP tools that answer HTTP 402, in USDC with x402. Off by default and testnet-only by default; every payment needs an approval that no permission mode can skip, limits are enforced across processes, and DeepCode never holds a private key. Works in the CLI, the desktop app and `deepcode app-server`; VS Code and LSP editors do not pay. See `docs/web3-payments.md`.
+- Pay a model gateway that charges per request, from a budget that you approve once per session (`payments.maxPerSession`). Without that setting model requests are never paid for.
+- `deepcode payments status` and `deepcode payments history`.
 
 ### Fixed
 
 - `ExitWorktree` could delete untracked files without warning when Git was configured with `status.showUntrackedFiles=no`. It now refuses, as it does for any other uncommitted work.
+- The tool deadline stands still while AskUserQuestion waits for an answer, so a slow reply is no longer cut off after ten minutes.
 
 ## [0.5.3] — 2026-11-18
 

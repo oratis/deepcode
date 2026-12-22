@@ -340,6 +340,7 @@ USAGE
   deepcode contract <show|init|check>   Inspect or create the path-axis file contract
   deepcode ledger <list|show|export>    Audit what the agent changed
   deepcode workspace <cmd>              Parallel workspaces: create/list/status/archive/setup
+  deepcode payments <status|history>    x402 payment limits and past payments
   deepcode scheduler run                Run due scheduled jobs (invoked by launchd)
   deepcode mcp serve                    Expose DeepCode tools as an MCP server (stdio)
   deepcode app-server                  Run the experimental lifecycle server (JSONL stdio)

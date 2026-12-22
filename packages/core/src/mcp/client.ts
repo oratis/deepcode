@@ -10,14 +10,15 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolResultSchema, ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import {
   UnauthorizedError,
   type OAuthClientProvider,
 } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { McpServerConfig } from '../config/types.js';
-import type { ToolDefinition, ToolHandler, ToolResult } from '../types.js';
+import { MCP_PAYMENT_META, type McpToolResult } from '../payments/port.js';
+import type { ToolContext, ToolDefinition, ToolHandler, ToolResult } from '../types.js';
 import { createMcpOAuthProvider, type DeepCodeOAuthProvider } from './oauth.js';
 
 const execFileAsync = promisify(execFile);
@@ -182,10 +183,20 @@ async function buildTransport(
   const url = new URL(config.url);
   const headers = await resolveAuthHeaders(config);
   const requestInit: RequestInit = Object.keys(headers).length > 0 ? { headers } : {};
+  const options = { requestInit, authProvider, fetch: fetchWithoutLeakingPayments };
   return kind === 'sse'
-    ? new SSEClientTransport(url, { requestInit, authProvider })
-    : new StreamableHTTPClientTransport(url, { requestInit, authProvider });
+    ? new SSEClientTransport(url, options)
+    : new StreamableHTTPClientTransport(url, options);
 }
+
+/**
+ * A 307 or 308 makes `fetch` post the same body to another address. For a body
+ * that carries a payment that would hand the signature to whoever is there.
+ */
+const fetchWithoutLeakingPayments = (url: string | URL, init?: RequestInit): Promise<Response> =>
+  typeof init?.body === 'string' && init.body.includes(`"${MCP_PAYMENT_META}"`)
+    ? fetch(url, { ...init, redirect: 'error' })
+    : fetch(url, init);
 
 /** A transport that supports completing an interactive OAuth flow. */
 interface FinishableTransport extends Transport {
@@ -295,20 +306,47 @@ export async function connectMcpServer(
       return {
         name: qualified,
         definition: def,
-        async execute(input: Record<string, unknown>): Promise<ToolResult> {
+        async execute(input: Record<string, unknown>, ctx?: ToolContext): Promise<ToolResult> {
           try {
-            const result = (await client.callTool({
-              name: t.name,
-              arguments: input,
-            })) as { content?: Array<{ type?: string; text?: string }>; isError?: boolean };
+            const { result, note } = ctx?.payments
+              ? await ctx.payments.payForMcp(
+                  // `callTool` would check a payment request against the tool's
+                  // output schema and throw.
+                  (meta) =>
+                    client.request(
+                      {
+                        method: 'tools/call',
+                        params: { name: t.name, arguments: input, ...(meta && { _meta: meta }) },
+                      },
+                      CallToolResultSchema,
+                      { signal: ctx.signal },
+                    ) as Promise<McpToolResult>,
+                  {
+                    server: serverName,
+                    tool: t.name,
+                    args: input,
+                    endpoint: kind === 'stdio' ? undefined : config.url,
+                  },
+                  ctx.signal,
+                )
+              : {
+                  result: (await client.callTool({
+                    name: t.name,
+                    arguments: input,
+                  })) as McpToolResult,
+                  note: undefined,
+                };
             // MCP returns { content: [{type:'text', text:'...'}, ...] }
             const textParts =
               (result.content ?? [])
                 .filter((c) => c.type === 'text')
                 .map((c) => c.text ?? '')
                 .join('\n') || '';
+            const content = textParts
+              ? capMcpOutput(textParts)
+              : '(MCP tool returned no text content)';
             return {
-              content: textParts ? capMcpOutput(textParts) : '(MCP tool returned no text content)',
+              content: note ? `${note}\n\n${content}` : content,
               isError: result.isError === true,
               data: { serverName, serverToolName: t.name },
             };

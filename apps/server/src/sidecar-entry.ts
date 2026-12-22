@@ -1,6 +1,6 @@
 import process from 'node:process';
 
-import { WorkspaceManager } from '@deepcode/core';
+import { runtimePayments, WorkspaceManager } from '@deepcode/core';
 
 import { runAppServer } from './run.js';
 
@@ -13,6 +13,7 @@ runAppServer({
   profileId: 'desktop',
   forceFileCredentials: true,
   workspaces: new WorkspaceManager(home),
+  payments: runtimePayments,
 }).catch((error) => {
   process.stderr.write(`DeepCode app-server fatal: ${(error as Error).message ?? String(error)}\n`);
   process.exitCode = 1;

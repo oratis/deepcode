@@ -7,7 +7,7 @@ import { enterWorkspace, workspaceVariables } from '@deepcode/core';
 import { diagnoseSettings, DirectoryTrustStore, loadSettings } from '@deepcode/core/config';
 
 import { capabilitiesFor } from './capabilities.js';
-import { createDefaultTurnExecutor } from './default-runtime.js';
+import { createDefaultTurnExecutor, type PaymentsFactory } from './default-runtime.js';
 import { AppServer, type TurnExecutor, type WorkspaceService } from './server.js';
 import { CanonicalThreadStore } from './store.js';
 import { ProtocolLineWriter, serveStdio } from './stdio.js';
@@ -27,6 +27,8 @@ export interface RunAppServerOptions {
    * for it, and its size budget is tight. Turns there still respect workspaces.
    */
   workspaces?: WorkspaceService;
+  /** Pass `runtimePayments` to pay for HTTP 402. Without it a 402 is a plain error. */
+  payments?: PaymentsFactory;
 }
 
 export async function runAppServer(options: RunAppServerOptions): Promise<void> {
@@ -46,6 +48,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
         forceFileCredentials: options.forceFileCredentials,
         profileId: options.profileId,
         workspaceVariables: (cwd) => workspaceVariables(options.home, cwd),
+        payments: options.payments,
       }),
     store: new CanonicalThreadStore(
       join(options.home, 'threads-v1'),

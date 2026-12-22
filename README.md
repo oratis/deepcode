@@ -69,6 +69,7 @@ deepcode --mode plan
 | [docs/change-ledger.md](docs/change-ledger.md)                           | 变更账本与回滚（`deepcode ledger`）                       |
 | [docs/combo.md](docs/combo.md)                                           | `/combo` —— 把做完的 thread 蒸馏成 skill                  |
 | [docs/workspaces.md](docs/workspaces.md)                                 | 并行工作区：一个任务一个 worktree（`deepcode workspace`） |
+| [docs/web3-payments.md](docs/web3-payments.md)                           | 用 USDC 支付 HTTP 402 付费资源（默认关闭）                |
 | [docs/triggers.md](docs/triggers.md)                                     | 定时任务触发源：cron / ICS 日历 / 文件变更                |
 | [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)                               | 5 分钟 launch 视频逐段录制脚本                            |
 

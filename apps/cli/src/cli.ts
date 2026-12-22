@@ -20,6 +20,7 @@ import {
   ConfiguredProvider,
   loadProfileLayers,
   enterWorkspace,
+  runtimePayments,
   WorkspaceManager,
   workspaceVariables,
 } from '@deepcode/core';
@@ -34,6 +35,7 @@ import { helpText, parseArgs } from './parse-args.js';
 import { startRepl } from './repl.js';
 import { runContractCommand } from './contract-cmd.js';
 import { runLedgerCommand } from './ledger-cmd.js';
+import { runPaymentsCommand } from './payments-cmd.js';
 import { runCronCommand, runSchedulerRun } from './scheduler.js';
 import { runTrustCommand } from './trust-cmd.js';
 import { TrustStore } from './trust.js';
@@ -148,6 +150,7 @@ async function main(): Promise<number> {
       profileId: args.profile,
       home,
       workspaces: new WorkspaceManager(home),
+      payments: runtimePayments,
     });
     return 0;
   }
@@ -177,6 +180,15 @@ async function main(): Promise<number> {
   }
   if (args.workspace) {
     return runWorkspaceCommand(args.workspace, {
+      cwd: process.cwd(),
+      directory: process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode'),
+      output: process.stdout,
+      errOutput: process.stderr,
+      json: args.json,
+    });
+  }
+  if (args.positional[0] === 'payments') {
+    return runPaymentsCommand(args.positional.slice(1), {
       cwd: process.cwd(),
       directory: process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode'),
       output: process.stdout,

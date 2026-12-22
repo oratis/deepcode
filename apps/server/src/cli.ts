@@ -8,6 +8,8 @@ import { runAppServer } from './run.js';
 
 const home = process.env.DEEPCODE_HOME ?? `${process.env.HOME ?? process.cwd()}/.deepcode`;
 
+// The LSP server starts this file, so like the editor bundle it does not pay for
+// HTTP 402. `deepcode app-server` does; it calls runAppServer itself.
 await runAppServer({
   input: process.stdin,
   output: process.stdout,
