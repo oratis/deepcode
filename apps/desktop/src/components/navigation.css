@@ -357,3 +357,186 @@
     max-width: 100%;
   }
 }
+
+/* What a session is doing while another one is on screen. */
+.sidebar .item .sb-session-main .dot.approval,
+.sidebar .item .sb-session-main .dot.question {
+  background: var(--warn);
+}
+.sidebar .item .sb-session-main .dot.running {
+  background: var(--brand);
+}
+.sidebar .item .sb-session-main .dot.failed {
+  background: var(--error);
+}
+.sidebar .item .sb-session-main .dot.finished {
+  background: var(--accent);
+}
+.sb-session-copy small.sb-status.approval,
+.sb-session-copy small.sb-status.question {
+  color: var(--warn);
+}
+.sb-session-copy small.sb-status.failed {
+  color: var(--error);
+}
+.sb-session-copy small.sb-status.finished {
+  color: var(--accent);
+}
+.sb-session-copy small.sb-status.running {
+  color: var(--text-1);
+}
+
+/* Workspaces: one group per task, its sessions indented under it. */
+.sidebar.session-navigation .ws-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  color: var(--text-1);
+  font-size: 12px;
+  text-align: left;
+}
+.sidebar.session-navigation .ws-new:hover:not(:disabled) {
+  background: var(--bg-1);
+  color: var(--text-0);
+}
+.ws-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  font-size: 11px;
+  color: var(--text-2);
+}
+.ws-form p {
+  margin: 0;
+  line-height: 1.5;
+}
+.ws-form [role='alert'] {
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+.ws-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ws-form details label {
+  margin-top: 8px;
+}
+.ws-form summary {
+  cursor: pointer;
+}
+.ws-form input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px;
+  color: var(--text-0);
+  background: var(--bg-0);
+  font-size: 12px;
+}
+.ws-form-actions {
+  display: flex;
+  gap: 6px;
+}
+.ws-form-actions button {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-2);
+  color: var(--text-1);
+  padding: 5px 9px;
+  font-size: 11px;
+}
+.ws-form-actions button[type='submit'] {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+.ws-group {
+  margin-bottom: 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+}
+.ws-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 6px;
+  padding: 8px 8px 6px;
+}
+.ws-head h2,
+.ws-rest h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-actions {
+  display: flex;
+  gap: 1px;
+}
+.sidebar.session-navigation .ws-actions button,
+.sidebar.session-navigation .ws-rest button {
+  width: 23px;
+  height: 23px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 1;
+}
+.sidebar.session-navigation .ws-actions button:hover:not(:disabled),
+.sidebar.session-navigation .ws-rest button:hover:not(:disabled) {
+  background: var(--bg-3);
+  color: var(--text-0);
+}
+.ws-branch {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text-2);
+  font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  font-size: 10.5px;
+}
+.ws-branch svg {
+  flex-shrink: 0;
+}
+.ws-branch span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-progress,
+.ws-flag {
+  grid-column: 1 / -1;
+  color: var(--text-2);
+  font-size: 10.5px;
+}
+.ws-flag.warn {
+  color: var(--warn);
+}
+.ws-flag.error {
+  color: var(--error);
+}
+.ws-empty {
+  margin: 0;
+  padding: 0 8px 9px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+.ws-rest {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 8px 0;
+}

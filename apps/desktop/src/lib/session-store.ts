@@ -1,0 +1,617 @@
+// Every open conversation, and which one is on screen.
+//
+// Turns in several threads run at the same time. Each event is applied to the
+// conversation whose thread it names, whether or not that conversation is
+// visible, so switching away loses nothing and switching back needs no replay.
+// Which conversation is active decides only what is drawn: a send, a Stop and
+// an approval always go to the conversation they were issued from.
+//
+// Framework-free so the interleavings can be tested directly; use-sessions.ts
+// binds it to React.
+
+import type { AttentionItem, ThreadSnapshot } from '@deepcode/protocol';
+import {
+  conversationStatus,
+  emptyConversation,
+  interactionFromAttention,
+  interactionFromPending,
+  reduceConversation,
+  withInteraction,
+  withNote,
+  type AgentEvt,
+  type Conversation,
+  type ConversationStatus,
+  type Interaction,
+} from './conversation.js';
+import { reasonOf } from './errors.js';
+import type { ThreadActivity } from './protocol-agent.js';
+import { storedToMsgs, threadReviewItems, threadToMsgs, type StoredLine } from './repl-stream.js';
+
+/** The calls the store makes, in the shape of `window.deepcode`. */
+export interface SessionHost {
+  agent: {
+    createSession(args: { cwd: string }): Promise<{ sessionId: string }>;
+    start(args: {
+      sessionId: string;
+      userMessage: string;
+      mode?: string;
+      model?: string;
+      effort?: string;
+    }): Promise<{ turnId: string }>;
+    abort(args: { turnId: string }): Promise<boolean>;
+    approve(args: {
+      requestId: string;
+      decision: 'allow' | 'deny';
+      threadId: string;
+      turnId: string;
+    }): Promise<void>;
+    answer(args: {
+      requestId: string;
+      answer: string;
+      threadId: string;
+      turnId: string;
+    }): Promise<void>;
+  };
+  sessions: {
+    resume(args: { id: string }): Promise<{
+      history: unknown[];
+      thread?: unknown;
+      activity?: ThreadActivity;
+    }>;
+  };
+}
+
+export interface SessionsState {
+  readonly conversations: Readonly<Record<string, Conversation>>;
+  readonly activeKey: string | null;
+  /** Moves when the session index is worth re-reading: a thread appeared or a turn ended. */
+  readonly revision: number;
+}
+
+export type SessionStatuses = Record<string, ConversationStatus>;
+
+/**
+ * Idle conversations kept in memory. Beyond this the least recently opened one
+ * is dropped and read from the server when next opened; one with a running
+ * turn, unsent text or an unread ending never is.
+ */
+const IDLE_KEPT = 20;
+const SETTLED_KEPT = 200;
+
+export class SessionStore {
+  private state: SessionsState = { conversations: {}, activeKey: null, revision: 0 };
+  private readonly listeners = new Set<() => void>();
+  private sequence = 0;
+  private openRequest = 0;
+  /** Most recently opened last. */
+  private recency: string[] = [];
+  /** Requests answered here, so an older queue reading cannot bring one back. */
+  private readonly settled = new Set<string>();
+
+  /** `host` is read at call time: `window.deepcode` is installed at startup. */
+  constructor(private readonly host: () => SessionHost) {}
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  readonly getState = (): SessionsState => this.state;
+
+  active(): Conversation | undefined {
+    return this.state.activeKey ? this.state.conversations[this.state.activeKey] : undefined;
+  }
+
+  byThread(threadId: string): Conversation | undefined {
+    return Object.values(this.state.conversations).find((c) => c.threadId === threadId);
+  }
+
+  // ── Events ──────────────────────────────────────────────────────────────
+
+  receive(event: AgentEvt): void {
+    const conversation = this.byThread(event.threadId);
+    if (!conversation) return;
+    this.update(conversation.key, (current) => {
+      const next = reduceConversation(current, event);
+      if (event.kind !== 'turn_done' || next === current || this.state.activeKey === next.key) {
+        return next;
+      }
+      return { ...next, unseen: unseenOutcome(event.stopReason) };
+    });
+    if (event.kind !== 'turn_done') return;
+    this.bump();
+    // The opening of this turn was missed; now that it is over the server has
+    // all of it.
+    if (conversation.partial) void this.refresh(conversation.key);
+  }
+
+  /** The server was replaced: ask the new one what became of the running turns. */
+  reconnected(): void {
+    for (const { key, busy, threadId } of Object.values(this.state.conversations)) {
+      if (busy && threadId) void this.refresh(key);
+    }
+  }
+
+  /** Show requests this renderer never heard about, e.g. asked before a reload. */
+  hydrate(items: readonly AttentionItem[]): void {
+    for (const item of items) {
+      const interaction = interactionFromAttention(item);
+      const conversation = interaction && this.byThread(item.threadId);
+      if (!conversation || conversation.activeTurnId !== item.turnId) continue;
+      if (this.settled.has(interaction.requestId)) continue;
+      this.update(conversation.key, (current) => withInteraction(current, interaction));
+    }
+  }
+
+  // ── Which conversation is on screen ─────────────────────────────────────
+
+  /**
+   * Show an empty conversation in `cwd`. Coming back to an unsent one finds it
+   * as it was left, text and all, unless `fresh` asks for a clean slate.
+   */
+  startDraft({ cwd, draft, fresh }: { cwd: string; draft?: string; fresh?: boolean }): string {
+    this.openRequest++; // A session still being read must not take the screen back.
+    const current = this.active();
+    const unsent = Object.values(this.state.conversations).filter(
+      (c) => isUnsent(c) && c.cwd === cwd && (c !== current || c.messages.length === 0),
+    );
+    const reusable = unsent.find((c) => c === current) ?? unsent[0];
+    if (reusable && !fresh) {
+      if (draft) this.edit(reusable.key, { draft });
+      this.activate(reusable.key);
+      return reusable.key;
+    }
+    const conversation = emptyConversation(`c${++this.sequence}`, cwd);
+    this.put({ ...conversation, draft: draft ?? '' });
+    this.activate(conversation.key);
+    return conversation.key;
+  }
+
+  /**
+   * Show a thread. One already here appears at once, exactly as it stands. One
+   * that is not is read first, and the current conversation stays put if that
+   * fails. False when a later `open` overtook this one.
+   */
+  async open(threadId: string, fallbackCwd = ''): Promise<boolean> {
+    const request = ++this.openRequest;
+    const known = this.byThread(threadId);
+    if (known) {
+      this.activate(known.key);
+      void this.refresh(known.key);
+      return true;
+    }
+    const snapshot = await this.read(threadId);
+    if (request !== this.openRequest) return false;
+    const loaded = this.byThread(threadId);
+    if (loaded) {
+      this.activate(loaded.key);
+      return true;
+    }
+    const conversation = fromSnapshot(
+      emptyConversation(`c${++this.sequence}`, fallbackCwd),
+      threadId,
+      snapshot,
+    );
+    this.put(conversation);
+    this.activate(conversation.key);
+    if (conversation.partial && !conversation.busy) void this.refresh(conversation.key);
+    return true;
+  }
+
+  /** Forget a thread that was archived or deleted. */
+  remove(threadId: string): void {
+    const conversation = this.byThread(threadId);
+    if (conversation) this.drop([conversation.key]);
+  }
+
+  // ── What the user does in one ───────────────────────────────────────────
+
+  edit(
+    key: string,
+    patch: Partial<Pick<Conversation, 'draft' | 'model' | 'mode' | 'effort'>>,
+  ): void {
+    this.update(key, (current) => ({
+      ...current,
+      ...patch,
+      configured:
+        current.configured ||
+        patch.model !== undefined ||
+        patch.mode !== undefined ||
+        patch.effort !== undefined,
+    }));
+  }
+
+  /** Apply the settings defaults, unless this conversation already has a choice. */
+  configure(key: string, defaults: Partial<Pick<Conversation, 'model' | 'mode' | 'effort'>>): void {
+    this.update(key, (current) =>
+      current.configured ? current : { ...current, ...defaults, configured: true },
+    );
+  }
+
+  /** Half-written reply to a question. */
+  editAnswer(key: string, requestId: string, patch: { choices?: string[]; answer?: string }): void {
+    this.updateInteraction(key, requestId, (interaction) =>
+      interaction.kind === 'question' ? { ...interaction, ...patch } : interaction,
+    );
+  }
+
+  note(key: string, text: string, level?: 'error'): void {
+    this.update(key, (current) => withNote(current, text, level));
+  }
+
+  /** Echo a composer line that is handled here rather than sent to the model. */
+  echo(key: string, text: string): void {
+    this.update(key, (current) => ({
+      ...current,
+      messages: [...current.messages, { role: 'user', text }],
+    }));
+  }
+
+  /** Start a turn. False when this conversation cannot take one now. */
+  async send(key: string, text: string): Promise<boolean> {
+    const conversation = this.state.conversations[key];
+    if (!conversation || conversation.busy || conversation.interactions.length > 0) return false;
+    this.update(key, (current) => ({
+      ...current,
+      messages: [...current.messages, { role: 'user', text }],
+      draft: '',
+      busy: true,
+      activeTurnId: null,
+      outcome: 'Starting',
+    }));
+    try {
+      let threadId = conversation.threadId;
+      if (!threadId) {
+        threadId = (await this.host().agent.createSession({ cwd: conversation.cwd })).sessionId;
+        // Bound before the turn starts, so its first event finds its way here,
+        // and kept if the start fails, so a retry continues the same thread.
+        const bound = threadId;
+        this.update(key, (current) => ({ ...current, threadId: bound }));
+        this.bump();
+      }
+      const { model, mode, effort } = conversation;
+      const { turnId } = await this.host().agent.start({
+        sessionId: threadId,
+        userMessage: text,
+        model,
+        mode,
+        effort,
+      });
+      this.update(key, (current) =>
+        // The turn's own events may have been here already, even its ending.
+        !current.busy || current.turnIds.includes(turnId)
+          ? current
+          : { ...current, activeTurnId: turnId, turnIds: [...current.turnIds, turnId] },
+      );
+      return true;
+    } catch (error) {
+      this.update(key, (current) =>
+        // A lost response is not a lost turn: if it did start, its events rule.
+        current.activeTurnId !== null
+          ? current
+          : withNote(
+              { ...current, busy: false, outcome: 'Failed', draft: current.draft || text },
+              `✕ Failed to start: ${reasonOf(error)}`,
+              'error',
+            ),
+      );
+      return false;
+    }
+  }
+
+  async stop(key: string): Promise<void> {
+    const conversation = this.state.conversations[key];
+    const turnId = conversation?.activeTurnId;
+    if (!turnId || conversation.cancelling) return;
+    this.update(key, (current) => ({ ...current, cancelling: true }));
+    const running = () => this.state.conversations[key]?.activeTurnId === turnId;
+    try {
+      const accepted = await this.host().agent.abort({ turnId });
+      if (!accepted && running()) throw new Error('The runtime did not accept the stop request.');
+    } catch (error) {
+      if (!running()) return;
+      this.update(key, (current) =>
+        withNote(
+          { ...current, cancelling: false },
+          `Could not stop: ${String(error)}. Try Stop again.`,
+          'error',
+        ),
+      );
+    }
+  }
+
+  async approve(key: string, requestId: string, decision: 'allow' | 'deny'): Promise<void> {
+    await this.respond(key, requestId, (pending, threadId) => {
+      if (pending.kind !== 'approval') return null;
+      return {
+        send: () =>
+          this.host().agent.approve({ requestId, decision, threadId, turnId: pending.turnId }),
+        note: `${pending.toolName} · ${decision === 'allow' ? 'Allowed once' : 'Rejected'}`,
+        failure: 'Could not send decision',
+      };
+    });
+  }
+
+  async answer(key: string, requestId: string, answer: string): Promise<void> {
+    if (!answer.trim()) return;
+    await this.respond(key, requestId, (pending, threadId) => {
+      if (pending.kind !== 'question') return null;
+      return {
+        send: () =>
+          this.host().agent.answer({ requestId, answer, threadId, turnId: pending.turnId }),
+        note: `❯ ${pending.question} → ${answer}`,
+        failure: 'Could not send answer',
+      };
+    });
+  }
+
+  /** Reply from the queue. Returns why it failed, or null. */
+  async resolve(
+    item: Extract<AttentionItem, { requestId: string }>,
+    reply: { decision: 'allow' | 'deny' } | { answer: string },
+  ): Promise<string | null> {
+    const { requestId, threadId, turnId } = item;
+    const pending = () => {
+      const conversation = this.byThread(threadId);
+      const interaction = conversation?.interactions.find((i) => i.requestId === requestId);
+      return interaction && { key: conversation!.key, interaction };
+    };
+    const open = pending();
+    if (open) {
+      // One path for both places a request is shown, so they cannot both send.
+      if (open.interaction.responding) return 'A reply is already on its way.';
+      if (this.byThread(threadId)?.cancelling) return 'This session is stopping.';
+      if ('decision' in reply) await this.approve(open.key, requestId, reply.decision);
+      else await this.answer(open.key, requestId, reply.answer);
+      return pending()?.interaction.error ?? null;
+    }
+    try {
+      if ('decision' in reply) {
+        await this.host().agent.approve({ ...reply, requestId, threadId, turnId });
+      } else {
+        await this.host().agent.answer({ ...reply, requestId, threadId, turnId });
+      }
+      this.settle(requestId);
+      return null;
+    } catch (error) {
+      return reasonOf(error);
+    }
+  }
+
+  private settle(requestId: string): void {
+    this.settled.add(requestId);
+    if (this.settled.size > SETTLED_KEPT) {
+      this.settled.delete(this.settled.values().next().value!);
+    }
+  }
+
+  private async respond(
+    key: string,
+    requestId: string,
+    reply: (
+      pending: Interaction,
+      threadId: string,
+    ) => { send: () => Promise<void>; note: string; failure: string } | null,
+  ): Promise<void> {
+    const conversation = this.state.conversations[key];
+    const pending = conversation?.interactions.find((i) => i.requestId === requestId);
+    if (!pending || pending.responding || conversation.cancelling || !conversation.threadId) return;
+    const action = reply(pending, conversation.threadId);
+    if (!action) return;
+    this.updateInteraction(key, requestId, (i) => ({ ...i, responding: true, error: null }));
+    try {
+      await action.send();
+      this.settle(requestId);
+      this.update(key, (current) =>
+        // Gone already means the turn ended meanwhile; there is nothing to note.
+        current.interactions.some((i) => i.requestId === requestId)
+          ? withNote(
+              {
+                ...current,
+                interactions: current.interactions.filter((i) => i.requestId !== requestId),
+              },
+              action.note,
+            )
+          : current,
+      );
+    } catch (error) {
+      this.updateInteraction(key, requestId, (i) => ({
+        ...i,
+        responding: false,
+        error: `${action.failure}: ${String(error)}`,
+      }));
+    }
+  }
+
+  // ── Internals ───────────────────────────────────────────────────────────
+
+  /**
+   * Compare a conversation with its thread. The one held here is richer than
+   * what the server stores (reasoning, breadcrumbs, spend), so it is replaced
+   * only when the thread has something it lacks: a turn run elsewhere, or the
+   * opening of one joined halfway.
+   */
+  private async refresh(key: string): Promise<void> {
+    const before = this.state.conversations[key];
+    if (!before?.threadId) return;
+    const { threadId } = before;
+    let snapshot: Awaited<ReturnType<SessionStore['read']>>;
+    try {
+      snapshot = await this.read(threadId);
+    } catch {
+      return; // What is on screen is still true; opening it again retries.
+    }
+    const current = this.state.conversations[key];
+    if (!current) return;
+    if (current.busy) {
+      const turn = snapshot.thread?.turns.find(({ id }) => id === current.activeTurnId);
+      // Over, by the server's account, and nobody told us.
+      if (turn && turn.status !== 'in_progress' && current.activeTurnId === before.activeTurnId) {
+        this.receive({
+          kind: 'turn_done',
+          threadId,
+          turnId: turn.id,
+          stopReason:
+            turn.status === 'interrupted'
+              ? 'aborted'
+              : turn.status === 'failed'
+                ? 'error'
+                : 'end_turn',
+        });
+      }
+      return;
+    }
+    // Something ran here while we were asking; that is newer than the answer.
+    if (current.turnIds.length !== before.turnIds.length || before.busy) return;
+    const unknownTurn = snapshot.thread?.turns.some(({ id }) => !current.turnIds.includes(id));
+    if (!unknownTurn && !current.partial) return;
+    this.update(key, (now) => fromSnapshot(now, threadId, snapshot));
+  }
+
+  private async read(threadId: string) {
+    const { history, thread, activity } = await this.host().sessions.resume({ id: threadId });
+    return {
+      history: history as StoredLine[],
+      thread: thread as ThreadSnapshot | undefined,
+      activity,
+    };
+  }
+
+  private activate(key: string): void {
+    this.recency = [...this.recency.filter((k) => k !== key), key];
+    const conversations = { ...this.state.conversations };
+    const opened = conversations[key]!;
+    if (opened.unseen) conversations[key] = { ...opened, unseen: null };
+    this.set({ ...this.state, conversations, activeKey: key });
+    this.drop(this.expendable());
+  }
+
+  private expendable(): string[] {
+    const others = this.recency
+      .filter((key) => key !== this.state.activeKey)
+      .map((key) => this.state.conversations[key]!);
+    // Never sent and nothing typed: no list leads back to it.
+    const abandoned = others.filter((c) => isUnsent(c) && !c.draft);
+    const idle = others.filter((c) => c.threadId && !c.busy && !c.draft && !c.unseen);
+    return [...abandoned, ...idle.slice(0, Math.max(0, idle.length - IDLE_KEPT))].map((c) => c.key);
+  }
+
+  private drop(keys: string[]): void {
+    if (keys.length === 0) return;
+    this.recency = this.recency.filter((key) => !keys.includes(key));
+    this.set({
+      ...this.state,
+      conversations: Object.fromEntries(
+        Object.entries(this.state.conversations).filter(([key]) => !keys.includes(key)),
+      ),
+      activeKey: keys.includes(this.state.activeKey ?? '') ? null : this.state.activeKey,
+    });
+  }
+
+  private put(conversation: Conversation): void {
+    this.set({
+      ...this.state,
+      conversations: { ...this.state.conversations, [conversation.key]: conversation },
+    });
+  }
+
+  private update(key: string, change: (current: Conversation) => Conversation): void {
+    const current = this.state.conversations[key];
+    if (!current) return;
+    const next = change(current);
+    if (next !== current) this.put(next);
+  }
+
+  private updateInteraction(
+    key: string,
+    requestId: string,
+    change: (interaction: Interaction) => Interaction,
+  ): void {
+    this.update(key, (current) =>
+      current.interactions.some((i) => i.requestId === requestId)
+        ? {
+            ...current,
+            interactions: current.interactions.map((i) =>
+              i.requestId === requestId ? change(i) : i,
+            ),
+          }
+        : current,
+    );
+  }
+
+  private bump(): void {
+    this.set({ ...this.state, revision: this.state.revision + 1 });
+  }
+
+  private set(state: SessionsState): void {
+    this.state = state;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+/**
+ * Status by thread, for the lists that show conversations not on screen. The
+ * queue speaks for threads that are not open here, and only for those: an open
+ * one knows of a reply or a reading before the queue does.
+ */
+export function sessionStatuses(
+  state: SessionsState,
+  queue: readonly AttentionItem[] = [],
+): SessionStatuses {
+  const statuses: SessionStatuses = {};
+  for (const { threadId, kind } of queue) statuses[threadId] ??= kind;
+  for (const conversation of Object.values(state.conversations)) {
+    if (!conversation.threadId) continue;
+    const status = conversationStatus(conversation);
+    if (status) statuses[conversation.threadId] = status;
+    else delete statuses[conversation.threadId];
+  }
+  return statuses;
+}
+
+/** No thread and none on the way: it exists only in this window. */
+function isUnsent(conversation: Conversation): boolean {
+  return conversation.threadId === null && !conversation.busy;
+}
+
+function unseenOutcome(stopReason: string | undefined): Conversation['unseen'] {
+  if (stopReason === 'aborted') return null; // Someone stopped it; that is not news.
+  return stopReason === 'error' ? 'failed' : 'finished';
+}
+
+function fromSnapshot(
+  base: Conversation,
+  threadId: string,
+  {
+    history,
+    thread,
+    activity,
+  }: { history: StoredLine[]; thread?: ThreadSnapshot; activity?: ThreadActivity },
+): Conversation {
+  const turns = thread?.turns ?? [];
+  const messages = turns.some((turn) => turn.items.length > 0)
+    ? threadToMsgs(thread!)
+    : storedToMsgs(history);
+  const { findings, actions } = threadReviewItems({ turns });
+  return {
+    ...base,
+    threadId,
+    cwd: thread?.cwd || base.cwd,
+    messages:
+      messages.length > 0
+        ? [
+            { role: 'system', text: 'Resumed session — earlier conversation loaded below.' },
+            ...messages,
+          ]
+        : [],
+    findings,
+    reviewActions: actions,
+    turnIds: turns.map((turn) => turn.id),
+    busy: activity !== undefined,
+    activeTurnId: activity?.turnId ?? null,
+    interactions: activity?.interactions.map(interactionFromPending) ?? [],
+    // The server stores a turn's output when it ends, so one still running, or
+    // caught ending, is missing what it has said so far.
+    partial: turns.some((turn) => turn.status === 'in_progress'),
+  };
+}

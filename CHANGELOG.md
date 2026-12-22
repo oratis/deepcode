@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parallel workspaces: `deepcode workspace create|list|status|archive|setup`, and `workspaces/*` in the app-server. Each task gets its own Git worktree and branch, a block of ports, and the ignored files named in `.worktreeinclude`. A setup script runs only after its exact text is approved. Archiving never forces and always keeps the branch. See [docs/workspaces.md](docs/workspaces.md).
 - App-server queue of what needs the user across all sessions (`attention/list`, `attention/ack`, `attention.changed`).
 - `workspaces.maxParallelTurns` (default 4) limits how many turns the app-server runs at once; further turns wait.
+- Desktop sessions run side by side. Switching sessions, starting a new one or changing project no longer waits for the running turn; each session keeps its own transcript, draft, pending approval and usage, and the sidebar shows which ones are working, waiting or done.
+- Desktop "Needs me" panel and workspace groups in the sidebar, shown only when the app-server declares the `attention` and `workspaces` capabilities.
 
 ### Fixed
 

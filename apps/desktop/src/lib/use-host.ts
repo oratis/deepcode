@@ -1,0 +1,155 @@
+// Hooks over the optional parts of the app-server: what it serves, its
+// needs-me queue, and its workspaces. Each stays empty, and makes no calls,
+// while the server does not offer the feature.
+
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type {
+  WorkspaceArchiveResult,
+  WorkspaceCreateParams,
+  WorkspaceRecord,
+  WorkspaceStatusResult,
+} from '@deepcode/protocol';
+import { AttentionQueue, type AttentionState } from './attention-queue.js';
+import { reasonOf } from './errors.js';
+import type { DesktopAgentEvent, OptionalCapabilities } from './protocol-agent.js';
+import { isSettling, isUsable, untilUsable } from './workspaces.js';
+
+const NONE: OptionalCapabilities = { workspaces: false, attention: false };
+
+export function useCapabilities(): OptionalCapabilities {
+  const [capabilities, setCapabilities] = useState(NONE);
+  useEffect(() => {
+    let mounted = true;
+    const read = (): void => {
+      window.deepcode
+        .capabilities()
+        // Unreachable is not "offers nothing"; the next connection asks again.
+        .then((next) => mounted && setCapabilities(next))
+        .catch(() => undefined);
+    };
+    read();
+    const off = window.deepcode.agent.onEvent((raw) => {
+      if ((raw as DesktopAgentEvent).kind === 'connected') read();
+    });
+    return () => {
+      mounted = false;
+      off();
+    };
+  }, []);
+  return capabilities;
+}
+
+export interface Attention extends AttentionState {
+  refresh: () => Promise<void>;
+  /** Clear a finished or failed item. */
+  clear: (id: string) => Promise<void>;
+}
+
+export function useAttention(enabled: boolean): Attention {
+  const [queue] = useState(() => new AttentionQueue(() => window.deepcode.attention.list()));
+  const state = useSyncExternalStore(queue.subscribe, queue.getState);
+  useEffect(() => {
+    if (!enabled) return;
+    queue.reset();
+    return window.deepcode.agent.onEvent((raw) => {
+      const event = raw as DesktopAgentEvent;
+      if (event.kind === 'attention') queue.changed(event.revision);
+      else if (event.kind === 'connected' && event.reconnected) queue.reset();
+    });
+  }, [enabled, queue]);
+  const refresh = useCallback(() => queue.refresh(), [queue]);
+  const clear = useCallback(
+    async (id: string) => {
+      await window.deepcode.attention.ack({ id });
+      await queue.refresh();
+    },
+    [queue],
+  );
+  return { ...state, refresh, clear };
+}
+
+export interface Workspaces {
+  list: WorkspaceRecord[];
+  /** By workspace id; absent until read. */
+  status: Record<string, WorkspaceStatusResult>;
+  error: string | null;
+  reload: () => Promise<void>;
+  /** Resolves once a session can start in it. */
+  create: (params: WorkspaceCreateParams) => Promise<WorkspaceRecord>;
+  archive: (workspaceId: string) => Promise<WorkspaceArchiveResult>;
+}
+
+const POLL_MS = 8_000;
+const SETTLING_POLL_MS = 1_500;
+
+/** `refreshKey` moves when a turn ended, which is when files may have changed. */
+export function useWorkspaces(enabled: boolean, refreshKey: unknown): Workspaces {
+  const [list, setList] = useState<WorkspaceRecord[]>([]);
+  const [status, setStatus] = useState<Record<string, WorkspaceStatusResult>>({});
+  const [error, setError] = useState<string | null>(null);
+  const request = useRef(0);
+
+  const reload = useCallback(async () => {
+    const mine = ++request.current;
+    try {
+      const next = await window.deepcode.workspaces.list();
+      if (mine !== request.current) return;
+      setList(next);
+      setError(null);
+    } catch (cause) {
+      if (mine === request.current) setError(reasonOf(cause));
+    }
+  }, []);
+
+  const settling = list.some(isSettling);
+  useEffect(() => {
+    if (!enabled) return;
+    void reload();
+    const timer = setInterval(() => void reload(), settling ? SETTLING_POLL_MS : POLL_MS);
+    return () => clearInterval(timer);
+  }, [enabled, reload, settling, refreshKey]);
+
+  // Each reading runs Git, so ask when something may have changed and one at a
+  // time, not on every poll.
+  const usable = list
+    .filter(isUsable)
+    .map(({ id }) => id)
+    .join('\n');
+  useEffect(() => {
+    if (!usable) return;
+    let current = true;
+    void (async () => {
+      for (const workspaceId of usable.split('\n')) {
+        const next = await window.deepcode.workspaces.status({ workspaceId }).catch(() => null);
+        if (!current) return;
+        if (next) setStatus((known) => ({ ...known, [workspaceId]: next }));
+      }
+    })();
+    return () => {
+      current = false;
+    };
+  }, [usable, refreshKey]);
+
+  const create = useCallback(
+    async (params: WorkspaceCreateParams) => {
+      try {
+        const created = await window.deepcode.workspaces.create(params);
+        return await untilUsable(created, () => window.deepcode.workspaces.list());
+      } finally {
+        await reload();
+      }
+    },
+    [reload],
+  );
+  const archive = useCallback(
+    async (workspaceId: string) => {
+      try {
+        return await window.deepcode.workspaces.archive({ workspaceId });
+      } finally {
+        await reload();
+      }
+    },
+    [reload],
+  );
+  return { list, status, error, reload, create, archive };
+}
