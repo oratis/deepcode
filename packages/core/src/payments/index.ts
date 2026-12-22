@@ -4,6 +4,8 @@
 
 import type { LoadedSettings } from '../config/loader.js';
 import { PaymentBroker } from './broker.js';
+import { payForMcp } from './mcp.js';
+import { payForModel } from './model.js';
 import type { RuntimePayments } from './port.js';
 
 export { formatUsdc, parseUsdc } from './amount.js';
@@ -37,5 +39,7 @@ export function runtimePayments(
   return {
     open: ({ sessionId, approve }) =>
       new PaymentBroker({ config: settings, directory, sessionId, approve }),
+    payForMcp,
+    payForModel,
   };
 }

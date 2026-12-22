@@ -110,7 +110,8 @@ Three parties must not be able to spend: the **server** that wrote the quote, th
 - **Settings come from the user layer only.** The loader drops `payments` from
   project and local settings even in a trusted directory, and hosts read the user
   layer directly, so `--settings` does not reach it either.
-- **Only a person can approve, one payment at a time.** The broker calls the
+- **Only a person can approve, one payment at a time.** (Model requests are the one
+  exception, below.) The broker calls the
   host's approval callback itself. Deny rules, hooks, plan mode and `dontAsk` can
   refuse; `bypassPermissions`, allow rules, a hook's `allow` and the auto-mode
   classifier cannot grant. `always` counts once and is never stored. A run without
@@ -131,6 +132,14 @@ Three parties must not be able to spend: the **server** that wrote the quote, th
   signing. Once signed it counts for 24 hours, whatever the server replies,
   because the server can redeem the signature until it expires. A ledger that
   cannot be read stops payments.
+- **Model requests are paid from a session budget.** A person approves an origin, a
+  recipient and a total (`payments.maxPerSession`) once per session. The execution
+  service, not the payment code, remembers that yes: in memory, for this exact
+  text, for at most 24 hours. Payments inside the budget still pass deny rules,
+  hooks, the mode, the per-payment and daily limits and the ledger, which also
+  enforces the total across processes. Without `maxPerSession`, or once it is used
+  up, a model gateway is not paid. A failed request is never paid for twice: after
+  a payment the provider's SDK gets an error that it does not retry.
 - **A signature goes to one address once.** The paid request does not follow
   redirects and passes the SSRF check again.
 

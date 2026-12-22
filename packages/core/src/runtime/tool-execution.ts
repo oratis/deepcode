@@ -8,7 +8,13 @@ import { applySpillPolicy } from '../spill/index.js';
 import { createLocalSpillStore } from '../spill/local.js';
 import { buildToolCallRecord, ledgerKindForTool, readPathFor } from '../ledger/record-tool-call.js';
 import { deadlineMessage, resolveToolDeadlineMs } from '../guard/tool-deadline.js';
-import { PAYMENT_ACTION, type PaymentApproval, type PaymentPort } from '../payments/port.js';
+import {
+  PAYMENT_ACTION,
+  type ModelPayments,
+  type PaymentApproval,
+  type PaymentPort,
+  type ToolPayments,
+} from '../payments/port.js';
 import type { ToolContext, ToolHandler, ToolResult } from '../types.js';
 
 export type ToolExecutionOptions = Pick<
@@ -57,6 +63,12 @@ const activeService = new AsyncLocalStorage<{
   signal: AbortSignal;
 }>();
 const CLEANUP_MS = 2_000;
+/**
+ * Session budgets for model requests that a person said yes to, and until when.
+ * In memory only, so they end with the process at the latest.
+ */
+const budgets = new Map<string, number>();
+const BUDGET_MS = 24 * 60 * 60 * 1000;
 let hookSequence = 0;
 
 function freezeInput(input: Record<string, unknown>): Record<string, unknown> {
@@ -333,44 +345,51 @@ export class ToolExecutionService {
   }
 
   /**
-   * The payment port for one tool call. `stack` holds the calls this one is
-   * nested in; more than itself means a hook made the call, and a hook is not
-   * the user asking for something.
+   * The payment port for one tool call, or for model requests. `stack` holds the
+   * calls this one is nested in; more than itself means a hook made the call, and
+   * a hook is not the user asking for something.
    *
    * The host decides how a payment is made, but not whether: `approve` is ours,
    * and a payment that comes back without having asked goes no further.
    */
-  private paymentsFor(call: PreparedToolCall, clock: DeadlineClock): PaymentPort | undefined {
+  private paymentsFor(id: string, clock?: DeadlineClock): (PaymentPort & ToolPayments) | undefined {
     const { payments, session } = this.options;
     if (!payments) return undefined;
     const nested = (stack.getStore()?.size ?? 0) > 1;
     let approved = 0;
-    const port = payments.open({
+    const broker = payments.open({
       sessionId: session?.id,
       approve: async (request, signal) => {
+        const ask = () => this.approvePayment(id, request, signal ?? this.signal);
         const refusal = nested
           ? 'a tool started by a hook cannot pay'
-          : await clock.whileAsking(() =>
-              this.approvePayment(call.id, request, signal ?? this.signal),
-            );
+          : await (clock ? clock.whileAsking(ask) : ask());
         if (refusal === undefined) approved++;
         return refusal;
       },
     });
-    return {
-      mcpQuote: (result) => port.mcpQuote(result),
-      openPaymentWarning: () => port.openPaymentWarning(),
+    const port: PaymentPort = {
+      openPaymentWarning: () => broker.openPaymentWarning(),
       authorize: async (request, signal) => {
-        const decision = await port.authorize(request, signal);
+        const decision = await broker.authorize(request, signal);
         return decision.paid && approved-- < 1
           ? { paid: false, message: 'Payment required, not paid: nobody approved it.' }
           : decision;
       },
     };
+    return { ...port, payForMcp: (...call) => payments.payForMcp(port, ...call) };
+  }
+
+  /** For the model requests of the main loop, and never handed to a sub-agent. */
+  get modelPayments(): ModelPayments | undefined {
+    const port = this.paymentsFor('model');
+    return port && ((run, fetch) => this.options.payments!.payForModel(port, run, fetch));
   }
 
   /**
-   * Ask a person about one payment. Undefined means yes.
+   * Ask a person about one payment, or once about a session budget for model
+   * requests. Undefined means yes. Every payment inside a budget comes through
+   * here too, so whatever refuses payments refuses those as well.
    *
    * The dispatcher is consulted only for its refusals: a deny rule, a hook and
    * plan mode all stop a payment, and nothing it can answer grants one.
@@ -407,6 +426,9 @@ export class ToolExecutionService {
         this.approvalBlocked ||= this.options.onApprovalRequired === 'abort';
         return 'a person has to approve every payment, and nobody is attached to this run';
       }
+      const { session } = this.options;
+      const budget = request.budget && session && JSON.stringify([session.id, request.budget]);
+      if (budget && Date.now() < (budgets.get(budget) ?? 0)) return undefined;
       await this.journal('approval.requested', id, { name: PAYMENT_ACTION, input: request.input });
       const decision = await this.waitApproval(
         PAYMENT_ACTION,
@@ -416,7 +438,9 @@ export class ToolExecutionService {
       );
       await this.journal('approval.decided', id, { name: PAYMENT_ACTION, decision });
       this.check(signal);
-      return decision === true || decision === 'always' ? undefined : 'you did not approve it';
+      if (decision !== true && decision !== 'always') return 'you did not approve it';
+      if (budget) budgets.set(budget, Date.now() + BUDGET_MS);
+      return undefined;
     };
     // Behind the same queue as tool approvals, so two prompts never overlap.
     const turn = this.gateQueue.then(ask);
@@ -605,7 +629,7 @@ export class ToolExecutionService {
         controller.abort();
       });
     });
-    const payments = this.paymentsFor(call, clock);
+    const payments = this.paymentsFor(call.id, clock);
     const { askUser } = this.context;
     const context: ToolContext = {
       ...this.context,

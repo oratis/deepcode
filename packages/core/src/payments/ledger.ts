@@ -69,12 +69,16 @@ type Update =
 
 export interface SpendingLimits {
   perDay: bigint;
+  /** For all model payments of the reservation's session, however old. */
+  perSession?: bigint;
 }
 
 export interface LedgerCheck {
   refusal?: string;
   /** Total of the last 24 hours, before this payment. */
   used: bigint;
+  /** Total of this session's model payments, before this one. */
+  usedBySession: bigint;
   /** An earlier, never confirmed payment for the same request. */
   earlier?: PaymentEntry;
 }
@@ -225,8 +229,12 @@ function fold(lines: string): PaymentEntry[] {
 
 /** A rolling day, so midnight and time zones offer no second allowance. */
 function usedAt(entries: PaymentEntry[], now: number): bigint {
+  return total(entries.filter((entry) => Date.parse(entry.at) > now - LIMIT_WINDOW_MS));
+}
+
+function total(entries: PaymentEntry[]): bigint {
   return entries
-    .filter((entry) => entry.state !== 'released' && Date.parse(entry.at) > now - LIMIT_WINDOW_MS)
+    .filter((entry) => entry.state !== 'released')
     .reduce((sum, entry) => sum + BigInt(entry.amount), 0n);
 }
 
@@ -237,14 +245,19 @@ function evaluate(
   now: number,
 ): LedgerCheck {
   const used = usedAt(entries, now);
+  const usedBySession = total(
+    entries.filter(
+      ({ channel, sessionId }) => channel === 'model' && sessionId === reservation.sessionId,
+    ),
+  );
   const earlier = entries
     .filter((entry) => entry.request === reservation.request)
     .filter((entry) => entry.state !== 'released' && entry.state !== 'settled')
     .at(-1);
+  const checked = { used, usedBySession, earlier };
   if (earlier && earlier.expires * 1000 > now)
     return {
-      used,
-      earlier,
+      ...checked,
       refusal:
         `a payment for this same request is still open; it can be tried again after ` +
         new Date(earlier.expires * 1000).toISOString(),
@@ -252,11 +265,18 @@ function evaluate(
   const amount = BigInt(reservation.amount);
   if (used + amount > limits.perDay)
     return {
-      used,
-      earlier,
+      ...checked,
       refusal:
         `${formatUsdc(amount)} USDC would exceed payments.maxPerDay: ${formatUsdc(used)} of ` +
         `${formatUsdc(limits.perDay)} USDC is already used or pending in the last 24 hours`,
     };
-  return { used, earlier };
+  if (limits.perSession !== undefined && usedBySession + amount > limits.perSession)
+    return {
+      ...checked,
+      refusal:
+        `${formatUsdc(amount)} USDC would exceed payments.maxPerSession: ` +
+        `${formatUsdc(usedBySession)} of ${formatUsdc(limits.perSession)} USDC is already used ` +
+        `or pending for model requests in this session`,
+    };
+  return checked;
 }

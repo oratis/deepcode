@@ -8,7 +8,7 @@
 
 1. **只做付款侧**，协议用 x402 v2 的 `exact` 与 EIP-3009，资产只认 USDC。
 2. **不持有私钥**。签名由用户配置的外部程序完成，DeepCode 只传入待签数据。
-3. **付款是始终需要人确认的动作**，与 `ledger.rollback`、`plugin.install` 同级，权限模式不能跳过。
+3. **付款是始终需要人确认的动作**，与 `ledger.rollback`、`plugin.install` 同级，权限模式不能跳过。模型请求按会话额度批准一次，见方案 4.5。
 4. **配置只读用户层**。仓库不能打开付款，也不能提高上限。
 5. **默认关闭，默认 Base Sepolia 测试网**。主网要用户自己写进配置。
 6. **不加运行时依赖**。app-server 与 VSIX 有体积预算。
@@ -24,4 +24,4 @@
 
 ## 回滚
 
-`payments.enabled` 设为 `false` 或删掉，行为回到现在：402 作为错误返回。账本文件保留。
+删掉 `payments.maxPerSession` 就不再给模型网关付款。`payments.enabled` 设为 `false` 或删掉，行为回到现在：402 作为错误返回。账本文件保留。

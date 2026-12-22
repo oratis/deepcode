@@ -85,6 +85,7 @@ async function status({ cwd, directory, output, json }: PaymentsCmdDeps): Promis
       signer: policy?.signer.file,
       maxPerPayment: policy && formatUsdc(policy.maxPerPayment),
       maxPerDay: policy && formatUsdc(policy.maxPerDay),
+      maxPerSession: policy?.maxPerSession && formatUsdc(policy.maxPerSession),
       usedLast24Hours: formatUsdc(used),
       remaining: policy && formatUsdc(left),
       unsettled,
@@ -108,6 +109,11 @@ async function status({ cwd, directory, output, json }: PaymentsCmdDeps): Promis
       `  signer    : ${policy.signer.file}`,
       `  limits    : ${formatUsdc(policy.maxPerPayment)} USDC per payment, ` +
         `${formatUsdc(policy.maxPerDay)} USDC per 24 hours`,
+      `  models    : ${
+        policy.maxPerSession
+          ? `${formatUsdc(policy.maxPerSession)} USDC per session, after one approval`
+          : 'never paid for (payments.maxPerSession is not set)'
+      }`,
     );
   }
   lines.push(

@@ -149,6 +149,11 @@ export interface PaymentsConfig {
   /** Decimal token amounts such as `"0.05"`. Both are required to pay anything. */
   maxPerPayment?: string;
   maxPerDay?: string;
+  /**
+   * What one session may spend on model requests after one approval. Without it
+   * a model gateway that asks for payment is never paid.
+   */
+  maxPerSession?: string;
 }
 
 export interface AutoModeConfig {

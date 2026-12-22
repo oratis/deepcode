@@ -33,7 +33,7 @@ import { WebFetchTool } from '../tools/web-fetch.js';
 import type { ToolContext, ToolHandler, ToolResult } from '../types.js';
 import { runtimePayments } from './index.js';
 import { PaymentLedger } from './ledger.js';
-import type { AuthorizedPayment, PaymentPort, RuntimePayments } from './port.js';
+import type { AuthorizedPayment, RuntimePayments } from './port.js';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -148,14 +148,18 @@ describe('WebFetch and HTTP 402', () => {
       header: 'unapproved',
       finish: async () => 'done',
     };
-    const port: Omit<PaymentPort, 'authorize'> = {
-      mcpQuote: () => undefined,
-      openPaymentWarning: () => undefined,
-    };
+    const port = { openPaymentWarning: () => undefined };
+    const { payForMcp, payForModel } = payingWith()!;
     const approval = vi.fn<Approval>(async () => false);
     // One never asks, and one ignores the answer.
-    const silent = { open: () => ({ ...port, authorize: async () => ({ paid: true, payment }) }) };
+    const silent: RuntimePayments = {
+      payForMcp,
+      payForModel,
+      open: () => ({ ...port, authorize: async () => ({ paid: true, payment }) }),
+    };
     const deaf: RuntimePayments = {
+      payForMcp,
+      payForModel,
       open: ({ approve }) => ({
         ...port,
         authorize: async () => {
@@ -164,7 +168,7 @@ describe('WebFetch and HTTP 402', () => {
         },
       }),
     };
-    for (const payments of [silent as RuntimePayments, deaf]) {
+    for (const payments of [silent, deaf]) {
       const result = await fetchPath(service({ approval, payments }));
       expect(result).toMatchObject({ isError: true });
       expect(result.content).toMatch(/^Payment required, not paid: nobody approved it/);

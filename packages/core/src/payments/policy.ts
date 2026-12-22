@@ -26,6 +26,8 @@ export interface PaymentPolicy {
   signer: SignerProgram;
   maxPerPayment: bigint;
   maxPerDay: bigint;
+  /** For model requests, which are approved once per session. Absent: never paid. */
+  maxPerSession?: bigint;
 }
 
 export type ResolvedPaymentPolicy =
@@ -77,12 +79,22 @@ export function resolvePaymentPolicy(
     problems.push('payments.maxPerPayment must be a positive amount such as "0.05"');
   const maxPerDay = parseUsdc(raw.maxPerDay);
   if (!maxPerDay) problems.push('payments.maxPerDay must be a positive amount such as "1"');
+  const maxPerSession = parseUsdc(raw.maxPerSession);
+  if (raw.maxPerSession !== undefined && !maxPerSession)
+    problems.push('payments.maxPerSession must be a positive amount such as "0.5", or left out');
 
   if (problems.length > 0 || 'problem' in signer || !maxPerPayment || !maxPerDay)
     return { ok: false, problems };
   return {
     ok: true,
-    policy: { assets, payer: raw.payer as string, signer, maxPerPayment, maxPerDay },
+    policy: {
+      assets,
+      payer: raw.payer as string,
+      signer,
+      maxPerPayment,
+      maxPerDay,
+      ...(maxPerSession ? { maxPerSession } : {}),
+    },
   };
 }
 

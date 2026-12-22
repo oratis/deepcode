@@ -97,12 +97,17 @@ export class ConfiguredProvider implements Provider {
   }
   async runTurn(opts: ProviderRunOpts) {
     const connection = await resolveProviderConnection(this.options, opts.model, opts.signal);
-    return new DeepSeekProvider({
-      apiKey: connection.apiKey,
-      baseURL: connection.baseURL,
-      provider: connection.id,
-      maxOutput: connection.profile?.maxOutput,
-      fetch: this.options.fetch,
-    }).runTurn(opts);
+    const { payments } = opts;
+    const run = (fetch?: typeof globalThis.fetch) =>
+      new DeepSeekProvider({
+        apiKey: connection.apiKey,
+        baseURL: connection.baseURL,
+        provider: connection.id,
+        maxOutput: connection.profile?.maxOutput,
+        fetch,
+        // The SDK's own timer would run on while a person is being asked.
+        timeout: payments && 2 ** 31 - 1,
+      }).runTurn(opts);
+    return payments ? payments(run, this.options.fetch) : run(this.options.fetch);
   }
 }

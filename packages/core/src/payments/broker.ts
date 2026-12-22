@@ -11,7 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { PaymentsConfig } from '../config/types.js';
 import { formatUsdc } from './amount.js';
 import type { PaymentAsset } from './assets.js';
-import { PaymentLedger, type PaymentEntry, type Reservation } from './ledger.js';
+import { PaymentLedger, type LedgerCheck, type Reservation } from './ledger.js';
 import {
   endpointRefusal,
   quotedUrlRefusal,
@@ -34,7 +34,6 @@ import {
   buildPaymentPayload,
   encodePaymentHeader,
   fitsPaymentHeader,
-  mcpQuote,
   parseHttpQuote,
   parseHttpReceipt,
   parseQuote,
@@ -72,7 +71,6 @@ interface Target {
 }
 
 export class PaymentBroker implements PaymentPort {
-  readonly mcpQuote = mcpQuote;
   private readonly ledger: PaymentLedger;
   private readonly now: () => number;
   /** Signed payments whose outcome is not known yet, for whoever has to give up waiting. */
@@ -99,8 +97,17 @@ export class PaymentBroker implements PaymentPort {
     const resolved = resolvePaymentPolicy(this.options.config, this.options.home);
     if (!resolved.ok) throw new Refusal(resolved.problems.join('; '));
     const { policy } = resolved;
+    // Asking for each model request would be useless, and paying without asking is
+    // out of the question, so these need a limit that a person can say yes to once.
+    const perSession = request.channel === 'model' ? policy.maxPerSession : undefined;
+    if (request.channel === 'model') {
+      if (!perSession)
+        throw new Refusal('paying for model requests needs payments.maxPerSession in the settings');
+      if (!this.options.sessionId)
+        throw new Refusal('model requests are only paid for inside a session');
+    }
     const quote =
-      request.channel === 'http' ? parseHttpQuote(request.quote) : parseQuote(request.quote);
+      request.channel === 'mcp' ? parseQuote(request.quote) : parseHttpQuote(request.quote);
     const selected = selectOption(quote, policy);
     if ('refusal' in selected) throw new Refusal(selected.refusal);
     const target = describeTarget(request, quote, selected);
@@ -119,12 +126,15 @@ export class PaymentBroker implements PaymentPort {
       expires: Math.ceil((this.now() + timeoutMs) / 1000) + validity,
       ...(this.options.sessionId ? { sessionId: this.options.sessionId } : {}),
     });
-    const limits = { perDay: policy.maxPerDay };
+    const limits = { perDay: policy.maxPerDay, perSession };
 
     const before = await this.ledger.check(reservation(), limits);
     if (before.refusal) throw new Refusal(before.refusal);
     const declined = await this.options.approve(
-      describeApproval(target, selected, policy, before.used, before.earlier),
+      // A request that may have been paid for already is asked about by itself.
+      perSession && !before.earlier
+        ? this.describeBudget(target, selected, policy, perSession, before)
+        : describeApproval(target, selected, policy, before),
       signal,
     );
     if (declined !== undefined) throw new Refusal(declined);
@@ -178,9 +188,9 @@ export class PaymentBroker implements PaymentPort {
         const receipt =
           outcome.kind !== 'answered'
             ? undefined
-            : request.channel === 'http'
-              ? parseHttpReceipt(outcome.receipt as string | null)
-              : parseReceipt(outcome.receipt);
+            : request.channel === 'mcp'
+              ? parseReceipt(outcome.receipt)
+              : parseHttpReceipt(outcome.receipt as string | null);
         const result = judge(outcome, receipt, selected.asset);
         let text = describeResult(result, summary, policy.payer, expires);
         try {
@@ -193,6 +203,40 @@ export class PaymentBroker implements PaymentPort {
       },
     };
   }
+
+  private describeBudget(
+    target: Target,
+    selected: SelectedOption,
+    policy: PaymentPolicy,
+    perSession: bigint,
+    { used, usedBySession }: LedgerCheck,
+  ): PaymentApproval {
+    const { asset, option, amount } = selected;
+    const usdc = (value: bigint) => `${formatUsdc(value)} USDC`;
+    const perRequest = policy.maxPerPayment < perSession ? policy.maxPerPayment : perSession;
+    return {
+      reason: [
+        `Let this session pay for model requests to ${target.shown} without asking each time:`,
+        `up to ${usdc(perSession)} in total and ${usdc(perRequest)} per request,`,
+        `on ${networkLabel(asset)} to ${option.payTo}.`,
+        `The first request costs ${usdc(amount)}. ${usdc(usedBySession)} of the total is already used.`,
+        `Paid from ${policy.payer}. It cannot be undone.`,
+        `Last 24 hours: ${formatUsdc(used)} of ${usdc(policy.maxPerDay)} used.`,
+        'It ends with this session or when DeepCode exits, at the latest after 24 hours.',
+      ].join(' '),
+      input: { ...describeInput(target, selected, policy), maxPerSession: usdc(perSession) },
+      // Everything the text above promises, so that a change of any of it asks again.
+      budget: JSON.stringify([
+        this.options.directory,
+        target.shown,
+        asset.network,
+        option.payTo.toLowerCase(),
+        policy.payer.toLowerCase(),
+        String(perSession),
+        String(policy.maxPerPayment),
+      ]),
+    };
+  }
 }
 
 function describeTarget(
@@ -200,7 +244,7 @@ function describeTarget(
   quote: PaymentQuote,
   selected: SelectedOption,
 ): Target {
-  if (request.channel === 'http') {
+  if (request.channel !== 'mcp') {
     const url = new URL(request.url);
     url.hash = '';
     const refusal =
@@ -208,6 +252,14 @@ function describeTarget(
     if (refusal) throw new Refusal(refusal);
     if (!fitsPaymentHeader(quote, selected.option))
       throw new Refusal('the quote is too large to send back in a header');
+    if (request.channel === 'model')
+      return {
+        channel: 'model',
+        shown: url.origin,
+        stored: url.origin + shorten(url.pathname),
+        key: ['model', 'POST', url.href, request.body],
+        input: { url: url.origin },
+      };
     return {
       channel: 'http',
       shown: url.origin + shorten(url.href.slice(url.origin.length)),
@@ -267,8 +319,7 @@ function describeApproval(
   target: Target,
   selected: SelectedOption,
   policy: PaymentPolicy,
-  used: bigint,
-  earlier: PaymentEntry | undefined,
+  { used, earlier }: LedgerCheck,
 ): PaymentApproval {
   return {
     reason: [
@@ -283,13 +334,17 @@ function describeApproval(
         : []),
       'This approves one payment only, even if you choose "always".',
     ].join(' '),
-    input: {
-      ...target.input,
-      amount: `${formatUsdc(selected.amount)} ${selected.asset.symbol}`,
-      network: `${networkLabel(selected.asset)}, ${selected.asset.network}`,
-      payTo: selected.option.payTo,
-      payer: policy.payer,
-    },
+    input: describeInput(target, selected, policy),
+  };
+}
+
+function describeInput(target: Target, selected: SelectedOption, policy: PaymentPolicy) {
+  return {
+    ...target.input,
+    amount: `${formatUsdc(selected.amount)} ${selected.asset.symbol}`,
+    network: `${networkLabel(selected.asset)}, ${selected.asset.network}`,
+    payTo: selected.option.payTo,
+    payer: policy.payer,
   };
 }
 

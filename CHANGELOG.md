@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Pay for web pages and MCP tools that answer HTTP 402, in USDC with x402. Off by default and testnet-only by default; every payment needs an approval that no permission mode can skip, limits are enforced across processes, and DeepCode never holds a private key. Works in the CLI, the desktop app and `deepcode app-server`; VS Code and LSP editors do not pay. See `docs/web3-payments.md`.
+- Pay a model gateway that charges per request, from a budget that you approve once per session (`payments.maxPerSession`). Without that setting model requests are never paid for.
 - `deepcode payments status` and `deepcode payments history`.
 
 ### Fixed

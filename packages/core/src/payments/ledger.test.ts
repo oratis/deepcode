@@ -69,6 +69,26 @@ describe('payment ledger', () => {
     expect(await ledger.used()).toBe(0n);
   });
 
+  it('holds one session to its limit for model requests, however long it lasts', async () => {
+    const session = { perDay: 1_000_000n, perSession: 100_000n };
+    const model = (request: string, more: Partial<Reservation> = {}) =>
+      ledger.reserve(
+        reservation({ channel: 'model', sessionId: 'one', request, ...more }),
+        session,
+      );
+    expect(await model('a')).toHaveProperty('id');
+    // Neither a tool's payment nor another session's uses it up.
+    expect(await model('b', { channel: 'http' })).toHaveProperty('id');
+    expect(await model('c', { sessionId: 'two' })).toHaveProperty('id');
+    now += 3 * LIMIT_WINDOW_MS;
+    const last = await Promise.all([model('d'), model('e'), model('f')]);
+    expect(last.filter((result) => 'id' in result)).toHaveLength(1);
+    const [refused] = last.filter((result) => 'refusal' in result);
+    expect(refused).toMatchObject({ refusal: expect.stringContaining('payments.maxPerSession') });
+    expect(await model('g', { amount: '20000' })).toHaveProperty('id');
+    expect(await model('h', { amount: '1' })).toHaveProperty('refusal');
+  });
+
   it('allows exactly the daily limit and explains a refusal', async () => {
     await reserve(other(1));
     await reserve(reservation({ amount: '60000', request: 'b' }));

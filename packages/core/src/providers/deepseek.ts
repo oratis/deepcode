@@ -15,8 +15,10 @@ export interface DeepSeekProviderOpts {
   baseURL?: string;
   /** Bearer token alternative — see §3.4 dual-header design. */
   authToken?: string;
-  /** Injected fetch (used in tests). */
+  /** Injected fetch: tests, and requests that may be paid for. */
   fetch?: typeof globalThis.fetch;
+  /** Milliseconds until the response headers; the SDK's default is ten minutes. */
+  timeout?: number;
 }
 
 // Backward-compatible name; all clients use the shared capability catalog.
@@ -42,6 +44,7 @@ export class DeepSeekProvider implements Provider {
       apiKey: this.apiKey,
       baseURL: this.baseURL,
       fetch: opts.fetch,
+      timeout: opts.timeout,
       // If authToken is set, the OpenAI SDK uses Bearer (correct for our dual-header design).
     });
   }

@@ -4,7 +4,7 @@
 
 - **默认关闭。** 不打开时，402 只是一个普通错误。
 - **默认只用测试网**（Base Sepolia，币没有价值）。主网要你自己写进配置。
-- **每一笔都要你当场批准**，任何权限模式都不能跳过。
+- **每一笔都要你当场批准**，任何权限模式都不能跳过。唯一的例外是收费的模型网关：你可以为一个会话批准一笔总额度。
 - **DeepCode 不接触私钥。** 签名由你自己的钱包程序完成。
 
 目前没有在真实链上验证过，只用本机模拟服务和假签名器测试过。请先跑完下面的测试网步骤，再考虑主网。各地对加密货币的规定不同，使用前请自行确认；这一点见[方案第 6 节](WEB3_PAYMENTS_PLAN.md)。
@@ -15,7 +15,8 @@
 | ------------------------------------ | ----------------------------------------- |
 | WebFetch 访问返回 402 的地址         | 是                                        |
 | MCP 工具返回 x402 付款请求           | 是                                        |
-| 子代理、后台任务、hook 调的工具      | 否                                        |
+| 模型网关返回 402                     | 是，要先设 `maxPerSession`，见下文        |
+| 子代理、后台任务、hook 调的工具      | 否，子代理自己的模型请求也不付            |
 | `deepcode -p`、定时任务、`mcp serve` | 否，没有人能批准                          |
 | 给 DeepSeek 等模型厂商充值           | 否，厂商不收加密货币，DeepCode 也改变不了 |
 
@@ -46,8 +47,9 @@
 | `signerCommand` | 签名程序，必须是绝对路径或 `~/` 开头，可以带参数。不经过 shell，所以 `$HOME`、`\|`、`;` 都只是普通字符                |
 | `maxPerPayment` | 单笔上限，单位 USDC，写成字符串，最多 6 位小数                                                                        |
 | `maxPerDay`     | 任意连续 24 小时的总上限，所有网络、项目和会话合计。不是自然日                                                        |
+| `maxPerSession` | 可选。一个会话付给模型网关的总上限。不设就不给模型请求付款                                                            |
 
-后四项缺任何一项都不会付款。`deepcode payments status` 会告诉你缺什么。
+`payer`、`signerCommand`、`maxPerPayment` 和 `maxPerDay` 缺任何一项都不会付款。`deepcode payments status` 会告诉你缺什么。
 
 ### 签名器
 
@@ -122,6 +124,35 @@ Paid from 0x857b…（完整地址）. It cannot be undone. Last 24 hours: 0 of 
 主网会写明 `REAL MONEY`。在桌面端选“总是允许”也只算这一次，不会写进规则。`permissions.deny` 里写 `payment.send` 可以全部拒绝，写 `payment.send(domain:example.com)` 可以拒绝某个网站；写进 `allow` 没有作用。
 
 付款前 DeepCode 已经检查过：资产是该网络的官方 USDC 合约，网络在你的列表里，金额在上限内，报价对应的正是刚才请求的地址或工具。任何一条不满足就直接拒绝，不会来问你。
+
+## 按次收费的模型网关
+
+有的网关不用充值，每次模型请求收一点钱。一轮对话会发很多次请求，逐笔批准没法用，所以这里改成**会话额度**：第一次遇到 402 时问你一次，之后在额度内自动付。
+
+```json
+{
+  "providers": {
+    "deepseek": { "baseURL": "https://gateway.example.com/v1", "apiKeyEnv": "GATEWAY_KEY" }
+  },
+  "payments": { "maxPerSession": "0.5" }
+}
+```
+
+`payments` 里的其他字段照旧要写。`GATEWAY_KEY` 必须有值，网关不需要 key 时随便填一个；不要把真的 DeepSeek key 发给别人的网关，所以这里换了一个环境变量名。我们没有找到可以推荐的网关，也没有和任何真实网关对接过。
+
+提示会写明域名、总额度、单笔上限、网络和收款地址：
+
+```text
+Let this session pay for model requests to https://gateway.example.com without asking each time:
+up to 0.5 USDC in total and 0.05 USDC per request, on Base Sepolia (testnet) to 0x2096…（完整地址）.
+```
+
+- 只对这个会话、这个域名和这个收款地址有效。其中任何一项变了，或者你改了上限，都会重新问。
+- 批准只在内存里，DeepCode 退出就作废，最长 24 小时。额度按会话累计：重新打开同一个会话要重新批准，但已经花掉的仍然算在里面。
+- `maxPerPayment` 和 `maxPerDay` 照样有效。**额度用完就停**，不会问你要不要加。
+- `dontAsk`、`plan` 模式和 `permissions.deny` 在额度内也会拒绝付款。
+- 同一次模型请求最多付一次。付款后网关报错、断线或者仍要付款时会停下来，并告诉你钱可能已经花了。
+- 只有主对话和它的自动压缩会付款。子代理、`/compact`、`/recap`、`/init` 和 auto 模式的判断请求不付款，遇到 402 会失败。
 
 ## 付款之后
 

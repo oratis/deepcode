@@ -17,7 +17,7 @@ import {
 } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { McpServerConfig } from '../config/types.js';
-import { MCP_PAYMENT_META, MCP_RECEIPT_META, type ToolPayments } from '../payments/port.js';
+import { MCP_PAYMENT_META, type McpToolResult } from '../payments/port.js';
 import type { ToolContext, ToolDefinition, ToolHandler, ToolResult } from '../types.js';
 import { createMcpOAuthProvider, type DeepCodeOAuthProvider } from './oauth.js';
 
@@ -203,59 +203,6 @@ interface FinishableTransport extends Transport {
   finishAuth(code: string): Promise<void>;
 }
 
-interface McpCallResult {
-  content?: Array<{ type?: string; text?: string }>;
-  structuredContent?: unknown;
-  isError?: boolean;
-  _meta?: Record<string, unknown>;
-}
-
-/**
- * Call a tool, and if it answers with an x402 payment request, pay and call it
- * once more. `note` is what the user and the model need to know about the money.
- *
- * Uses `request` rather than `callTool`, which checks results against the tool's
- * output schema and throws on a mismatch — a payment request always is one.
- */
-async function callPayableTool(
-  client: Client,
-  target: { server: string; tool: string; endpoint?: string },
-  args: Record<string, unknown>,
-  payments: ToolPayments,
-  signal: AbortSignal | undefined,
-): Promise<{ result: McpCallResult; note?: string }> {
-  const call = async (meta?: Record<string, unknown>) =>
-    (await client.request(
-      {
-        method: 'tools/call',
-        params: { name: target.tool, arguments: args, ...(meta ? { _meta: meta } : {}) },
-      },
-      CallToolResultSchema,
-      { signal },
-    )) as McpCallResult;
-
-  const first = await call();
-  const quote = payments.mcpQuote(first);
-  if (quote === undefined) return { result: first };
-  const decision = await payments.authorize({ channel: 'mcp', ...target, args, quote }, signal);
-  if (!decision.paid) return { result: first, note: decision.message };
-
-  const { payment } = decision;
-  let result: McpCallResult;
-  try {
-    result = await call({ [MCP_PAYMENT_META]: payment.payload });
-  } catch (err) {
-    const outcome = await payment.finish({ kind: 'lost' });
-    throw new Error(`${(err as Error).message}\n\n${outcome}`, { cause: err });
-  }
-  const note = await payment.finish({
-    kind: 'answered',
-    stillUnpaid: payments.mcpQuote(result) !== undefined,
-    receipt: result._meta?.[MCP_RECEIPT_META],
-  });
-  return { result, note };
-}
-
 /** Max characters of MCP tool output fed back to the model (keeps a runaway
  *  server response from blowing the context window). */
 export const MCP_OUTPUT_CAP = 50_000;
@@ -362,22 +309,31 @@ export async function connectMcpServer(
         async execute(input: Record<string, unknown>, ctx?: ToolContext): Promise<ToolResult> {
           try {
             const { result, note } = ctx?.payments
-              ? await callPayableTool(
-                  client,
+              ? await ctx.payments.payForMcp(
+                  // `callTool` would check a payment request against the tool's
+                  // output schema and throw.
+                  (meta) =>
+                    client.request(
+                      {
+                        method: 'tools/call',
+                        params: { name: t.name, arguments: input, ...(meta && { _meta: meta }) },
+                      },
+                      CallToolResultSchema,
+                      { signal: ctx.signal },
+                    ) as Promise<McpToolResult>,
                   {
                     server: serverName,
                     tool: t.name,
+                    args: input,
                     endpoint: kind === 'stdio' ? undefined : config.url,
                   },
-                  input,
-                  ctx.payments,
                   ctx.signal,
                 )
               : {
                   result: (await client.callTool({
                     name: t.name,
                     arguments: input,
-                  })) as McpCallResult,
+                  })) as McpToolResult,
                   note: undefined,
                 };
             // MCP returns { content: [{type:'text', text:'...'}, ...] }

@@ -83,6 +83,7 @@ describe('deepcode payments', () => {
     expect(out).toMatch(/^Payments: on\n/);
     expect(out).toContain('Base Sepolia (testnet), Base (REAL MONEY)');
     expect(out).toContain('0.05 USDC per payment, 1 USDC per 24 hours');
+    expect(out).toContain('payments.maxPerSession is not set');
     expect(out).toContain('0.02 USDC in the last 24 hours, 0.98 left');
     expect(out).toContain('1 payment(s) without a confirmation');
     const json = await run(['status'], true);

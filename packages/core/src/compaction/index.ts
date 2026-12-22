@@ -3,13 +3,14 @@
 // Spec: docs/DEVELOPMENT_PLAN.md §3.7
 // Milestone: M3c
 
-import type { Provider } from '../providers/types.js';
+import type { Provider, ProviderRunOpts } from '../providers/types.js';
 import type { ContentBlock, StoredMessage, TextBlock } from '../types.js';
 
 export interface CompactionOpts {
   /** Provider to use for the summarization call. */
   provider: Provider;
   signal?: AbortSignal;
+  payments?: ProviderRunOpts['payments'];
   /** Model to use for summarization (defaults to the active provider model). */
   summarizerModel?: string;
   /** Keep the first N user/assistant pairs verbatim (system context anchor). */
@@ -69,6 +70,7 @@ export async function compact(
   opts.signal?.throwIfAborted();
   const result = await opts.provider.runTurn({
     signal: opts.signal,
+    payments: opts.payments,
     model: opts.summarizerModel ?? opts.provider.defaultModel ?? 'deepseek-chat',
     systemPrompt:
       'You compress long agent conversations. Output a TERSE summary preserving: ' +
