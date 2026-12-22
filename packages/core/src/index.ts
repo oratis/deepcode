@@ -153,6 +153,8 @@ export {
   type SandboxMode,
   type UpdateConfig,
   type WorktreeConfig,
+  type WorkspacesConfig,
+  type PaymentsConfig,
   type AutoModeConfig,
   type VoiceConfig,
 } from './config/index.js';

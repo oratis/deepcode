@@ -247,6 +247,8 @@ function traceRecordForProtocolEvent(event: ProtocolEvent): AppServerTraceRecord
         itemId: event.item.id,
         status: event.type,
       };
+    case 'attention.changed':
+      return { event: 'protocol.event', traceId, status: event.type };
     default:
       return {
         event: 'protocol.event',

@@ -139,7 +139,19 @@ export interface ReasoningDeltaEvent {
   delta: string;
 }
 
+/**
+ * The needs-me queue changed. A signal, not a payload: clients re-read
+ * `attention/list`, so a dropped or reordered event cannot leave a stale
+ * approval on screen. Sent only when the `attention` capability is on.
+ */
+export interface AttentionChangedEvent {
+  type: 'attention.changed';
+  traceId?: string;
+  revision: number;
+}
+
 export type TransientProtocolEvent =
+  | AttentionChangedEvent
   | TransientDeltaEvent
   | ReasoningDeltaEvent
   | ToolStartedEvent
@@ -180,6 +192,10 @@ export interface InitializeResult {
      * write and what it always stops to ask about.
      */
     runtimeCapabilities: boolean;
+    /** `workspaces/*` is served. Servers without it omit the flag. */
+    workspaces?: boolean;
+    /** `attention/*` is served and `attention.changed` is emitted. */
+    attention?: boolean;
   };
 }
 
@@ -321,7 +337,13 @@ export type ProtocolMethod =
   | 'turn/start'
   | 'turn/interrupt'
   | 'approval/respond'
-  | 'user-input/respond';
+  | 'user-input/respond'
+  | 'workspaces/list'
+  | 'workspaces/create'
+  | 'workspaces/status'
+  | 'workspaces/archive'
+  | 'attention/list'
+  | 'attention/ack';
 
 export interface ProtocolRequest {
   id: string | number;

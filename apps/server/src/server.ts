@@ -266,6 +266,16 @@ export class AppServer {
         return this.respondToApproval(request.params);
       case 'user-input/respond':
         return this.respondToUserInput(request.params);
+      // Declared ahead of the implementation so clients can build against the
+      // contract; `initialize` does not advertise either capability yet.
+      case 'workspaces/list':
+      case 'workspaces/create':
+      case 'workspaces/status':
+      case 'workspaces/archive':
+        throw new RequestValidationError('Workspaces are not available');
+      case 'attention/list':
+      case 'attention/ack':
+        throw new RequestValidationError('The attention queue is not available');
     }
   }
 
