@@ -2,12 +2,19 @@
 // `invoke` so the whole shell (sidebar + chat + composer + inspector) shows in
 // a plain browser — lets us screenshot + iterate on the layout without the
 // Tauri backend or a rebuild. Not in the prod bundle (build input = index.html).
+//
+//   /preview-app.html                     a server without the optional features
+//   /preview-app.html?scenario=parallel   three workspaces and a needs-me queue
+//   …&capabilities=attention              only some of them (`none` for neither)
 
 import type {
+  AttentionItem,
+  CompletedItem,
   ProtocolEvent,
   ProtocolRequest,
   ThreadSnapshot,
   TurnSnapshot,
+  WorkspaceCreateParams,
 } from '@deepcode/protocol';
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
@@ -15,6 +22,12 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
 import { installTauriShim } from './lib/window-shim.js';
 import { setActiveSessionId } from './lib/mac-session.js';
+import {
+  PREVIEW_SESSIONS,
+  PREVIEW_WORKSPACES,
+  RUNNING_WORDS,
+  previewWorkspace,
+} from './preview-parallel.js';
 import './index.css';
 import './workspace.css';
 
@@ -149,10 +162,21 @@ const MOCK_MESSAGES = [
   { type: 'message', role: 'user', content: [{ type: 'text', text: '加一个 boss 关卡' }] },
 ];
 
+const query = new URLSearchParams(window.location.search);
+const parallel = query.get('scenario') === 'parallel';
+const offered =
+  query.get('capabilities')?.split(',') ?? (parallel ? ['workspaces', 'attention'] : []);
+const capabilities = {
+  workspaces: offered.includes('workspaces'),
+  attention: offered.includes('attention'),
+};
+
+const PROJECT = '/Users/oratis/Projects/DeepCode/test';
 let nextThread = 1;
 let nextTurn = 1;
-let activeThreadId = MOCK_SESSIONS[0]!.id;
-let activeTurn: TurnSnapshot | null = null;
+let nextRequest = 1;
+/** The thread a turn last started in, which fixture calls mean by default. */
+let latestThreadId = MOCK_SESSIONS[0]!.id;
 const archivedThreads = new Set<string>();
 const protocolRequests: ProtocolRequest[] = [];
 let failMethod: string | null = null;
@@ -160,10 +184,206 @@ let failCommand: string | null = null;
 let deferInterrupt = false;
 const deferredMethods = new Set<string>();
 const releaseRequests = new Map<string, () => void>();
-async function finishInterrupt(): Promise<void> {
-  if (!activeTurn) return;
-  activeTurn = { ...activeTurn, status: 'interrupted', completedAt: new Date().toISOString() };
-  await sendEvent({ type: 'turn.interrupted', threadId: activeTurn.threadId, turn: activeTurn });
+
+// ── What the server knows ───────────────────────────────────────────────────
+
+interface FixtureThread {
+  cwd: string;
+  title: string;
+  updatedAt: string;
+  turns: TurnSnapshot[];
+}
+type PendingRequest = Extract<
+  ProtocolEvent,
+  { type: 'approval.requested' | 'user-input.requested' }
+>;
+
+/** Threads made or changed here; the older sessions come from MOCK_SESSIONS. */
+const threads = new Map<string, FixtureThread>();
+const pending = new Map<string, PendingRequest & { since: string }>();
+const acknowledged = new Set<string>();
+/** What a running turn has said. Stored with the turn when it ends, not before. */
+const unsaved = new Map<string, { prompt: string; said: string }>();
+const workspaces = capabilities.workspaces ? structuredClone(PREVIEW_WORKSPACES) : [];
+let attentionRevision = 1;
+
+const iso = (): string => new Date().toISOString();
+const item = (type: CompletedItem['type'], payload: CompletedItem['payload']): CompletedItem => ({
+  id: `item-${crypto.randomUUID()}`,
+  type,
+  completedAt: iso(),
+  payload,
+});
+const spoken = (prompt: string, said: string): CompletedItem[] => [
+  ...(prompt ? [item('user_message', { text: prompt })] : []),
+  item('assistant_message', {
+    message: { role: 'assistant', content: [{ type: 'text', text: said }] },
+  }),
+];
+
+if (parallel) {
+  for (const { id, title, cwd, since, status, said, waiting } of PREVIEW_SESSIONS) {
+    const turn = (suffix: string, over: Partial<TurnSnapshot>): TurnSnapshot => ({
+      id: `${id}-${suffix}`,
+      threadId: id,
+      status: 'completed',
+      startedAt: since,
+      completedAt: since,
+      items: [],
+      ...over,
+    });
+    const over = status !== 'in_progress';
+    threads.set(id, {
+      cwd,
+      title,
+      updatedAt: since,
+      turns: [
+        turn('first', { items: spoken(title, said), status: over ? status : 'completed' }),
+        ...(over ? [] : [turn('now', { status, completedAt: undefined })]),
+      ],
+    });
+    if (!waiting) continue;
+    const target = { threadId: id, turnId: `${id}-now`, requestId: `${id}-request`, since };
+    pending.set(
+      target.requestId,
+      waiting.kind === 'approval'
+        ? { ...waiting, ...target, type: 'approval.requested' }
+        : { ...waiting, ...target, type: 'user-input.requested' },
+    );
+  }
+  let word = 0;
+  setInterval(() => {
+    const turn = runningTurn('parallel-running');
+    if (!turn || word >= RUNNING_WORDS.length) return;
+    void say(turn, `${RUNNING_WORDS[word++]} `);
+  }, 350);
+}
+
+function runningTurn(threadId: string): TurnSnapshot | undefined {
+  return threads.get(threadId)?.turns.find(({ status }) => status === 'in_progress');
+}
+
+/** The record of a thread, made on first use for one of MOCK_SESSIONS. */
+function threadRecord(id: string): FixtureThread {
+  const known = threads.get(id);
+  if (known) return known;
+  const session = MOCK_SESSIONS.find((s) => s.id === id);
+  const record: FixtureThread = {
+    cwd: PROJECT,
+    title: session?.title ?? '',
+    updatedAt: session ? new Date(session.updated_at_secs * 1000).toISOString() : iso(),
+    turns: id === THREAD_WITH_ITEMS ? [threadWithItems(id)] : [],
+  };
+  threads.set(id, record);
+  return record;
+}
+
+function attentionItems(): AttentionItem[] {
+  return [...threads].flatMap(([threadId, thread]): AttentionItem[] => {
+    const turn = thread.turns.at(-1);
+    // The older sessions ended before this server started.
+    if (archivedThreads.has(threadId) || !turn || turn.id === 'resumed-turn-1') return [];
+    const base = { threadId, turnId: turn.id, cwd: thread.cwd, title: thread.title };
+    if (turn.status === 'in_progress') {
+      const asked = [...pending.values()].filter(({ turnId }) => turnId === turn.id);
+      if (asked.length === 0)
+        return [{ ...base, kind: 'running', id: `running:${turn.id}`, since: turn.startedAt }];
+      return asked.map(({ requestId, since, ...request }) =>
+        request.type === 'approval.requested'
+          ? { ...base, ...request, kind: 'approval', id: `approval:${requestId}`, requestId, since }
+          : {
+              ...base,
+              ...request,
+              kind: 'question',
+              id: `question:${requestId}`,
+              requestId,
+              since,
+            },
+      );
+    }
+    const kind = turn.status === 'failed' ? 'failed' : 'finished';
+    const id = `${kind}:${turn.id}`;
+    if (turn.status === 'interrupted' || acknowledged.has(id)) return [];
+    return [{ ...base, kind, id, since: turn.completedAt ?? turn.startedAt }];
+  });
+}
+
+async function attentionChanged(): Promise<void> {
+  attentionRevision++;
+  if (capabilities.attention)
+    await sendProtocol({
+      method: 'event',
+      params: { type: 'attention.changed', revision: attentionRevision },
+    });
+}
+
+/** Keep the server's own record in step with what it announces. */
+function record(event: ProtocolEvent): boolean {
+  switch (event.type) {
+    case 'turn.started': {
+      const thread = threadRecord(event.threadId);
+      thread.updatedAt = iso();
+      thread.turns.push(structuredClone(event.turn));
+      return true;
+    }
+    case 'approval.requested':
+    case 'user-input.requested':
+      pending.set(event.requestId, { ...event, since: iso() });
+      return true;
+    case 'item.delta': {
+      const talk = unsaved.get(event.turnId) ?? { prompt: '', said: '' };
+      unsaved.set(event.turnId, { ...talk, said: talk.said + event.delta });
+      return false;
+    }
+    case 'turn.completed':
+    case 'turn.failed':
+    case 'turn.interrupted': {
+      const thread = threadRecord(event.threadId);
+      const talk = unsaved.get(event.turn.id);
+      thread.updatedAt = iso();
+      thread.turns = thread.turns.map((turn) =>
+        turn.id === event.turn.id
+          ? {
+              ...turn,
+              status: event.turn.status,
+              completedAt: iso(),
+              items: talk ? [...turn.items, ...spoken(talk.prompt, talk.said)] : turn.items,
+            }
+          : turn,
+      );
+      unsaved.delete(event.turn.id);
+      for (const [requestId, { turnId }] of pending)
+        if (turnId === event.turn.id) pending.delete(requestId);
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+const say = (turn: TurnSnapshot, delta: string): Promise<void> =>
+  sendEvent({
+    type: 'item.delta',
+    threadId: turn.threadId,
+    turnId: turn.id,
+    itemId: 'assistant',
+    delta,
+  });
+
+async function endTurn(
+  turn: TurnSnapshot,
+  status: 'completed' | 'failed' | 'interrupted' = 'completed',
+): Promise<void> {
+  await sendEvent({
+    type: `turn.${status}`,
+    threadId: turn.threadId,
+    turn: { ...turn, status, completedAt: iso() },
+  });
+}
+
+async function finishInterrupt(threadId = latestThreadId): Promise<void> {
+  const turn = runningTurn(threadId);
+  if (turn) await endTurn(turn, 'interrupted');
 }
 
 // One fixture thread carries completed items so resume can be exercised against
@@ -172,88 +392,82 @@ async function finishInterrupt(): Promise<void> {
 const THREAD_WITH_ITEMS = MOCK_SESSIONS[1]!.id;
 
 function threadSnapshot(id: string): ThreadSnapshot {
+  const { cwd, turns, updatedAt } = threadRecord(id);
+  return { id, cwd, createdAt: updatedAt, updatedAt, turns: structuredClone(turns) };
+}
+
+function threadWithItems(id: string): TurnSnapshot {
   return {
-    id,
-    cwd: '/Users/oratis/Projects/DeepCode/test',
-    createdAt: '2026-08-01T00:00:00.000Z',
-    updatedAt: '2026-08-01T00:00:00.000Z',
-    turns:
-      id === THREAD_WITH_ITEMS
-        ? [
-            {
-              id: 'resumed-turn-1',
-              threadId: id,
-              status: 'completed',
-              startedAt: '2026-08-01T00:00:00.000Z',
-              completedAt: '2026-08-01T00:00:04.000Z',
-              items: [
-                {
-                  id: 'i1',
-                  type: 'user_message',
-                  completedAt: '2026-08-01T00:00:00.000Z',
-                  payload: { text: 'Harden the loader' },
-                },
-                {
-                  id: 'i2',
-                  type: 'assistant_message',
-                  completedAt: '2026-08-01T00:00:01.000Z',
-                  payload: {
-                    message: {
-                      role: 'assistant',
-                      content: [
-                        { type: 'text', text: 'Reading the loader.' },
-                        {
-                          type: 'tool_use',
-                          id: 't1',
-                          name: 'Read',
-                          input: { file_path: 'src/loader.ts' },
-                        },
-                      ],
-                    },
-                  },
-                },
-                {
-                  id: 'i3',
-                  type: 'tool_result',
-                  completedAt: '2026-08-01T00:00:02.000Z',
-                  payload: {
-                    message: {
-                      role: 'user',
-                      content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }],
-                    },
-                  },
-                },
-                {
-                  id: 'i4',
-                  type: 'approval',
-                  completedAt: '2026-08-01T00:00:02.500Z',
-                  payload: { toolName: 'Edit', decision: 'allow' },
-                },
-                {
-                  id: 'i5',
-                  type: 'ask_user',
-                  completedAt: '2026-08-01T00:00:03.000Z',
-                  payload: { question: 'Which loader?', answer: 'the config one' },
-                },
-                {
-                  id: 'i6',
-                  type: 'review_finding',
-                  completedAt: '2026-08-01T00:00:03.500Z',
-                  payload: {
-                    findingId: 'resumed-finding-1',
-                    title: 'Loader swallows parse errors',
-                    body: 'The catch returns undefined.',
-                    path: 'src/loader.ts',
-                    startLine: 42,
-                    endLine: 42,
-                    priority: 1,
-                    replacement: 'throw err;',
-                  },
-                },
-              ],
-            },
-          ]
-        : [],
+    id: 'resumed-turn-1',
+    threadId: id,
+    status: 'completed',
+    startedAt: '2026-08-01T00:00:00.000Z',
+    completedAt: '2026-08-01T00:00:04.000Z',
+    items: [
+      {
+        id: 'i1',
+        type: 'user_message',
+        completedAt: '2026-08-01T00:00:00.000Z',
+        payload: { text: 'Harden the loader' },
+      },
+      {
+        id: 'i2',
+        type: 'assistant_message',
+        completedAt: '2026-08-01T00:00:01.000Z',
+        payload: {
+          message: {
+            role: 'assistant',
+            content: [
+              { type: 'text', text: 'Reading the loader.' },
+              {
+                type: 'tool_use',
+                id: 't1',
+                name: 'Read',
+                input: { file_path: 'src/loader.ts' },
+              },
+            ],
+          },
+        },
+      },
+      {
+        id: 'i3',
+        type: 'tool_result',
+        completedAt: '2026-08-01T00:00:02.000Z',
+        payload: {
+          message: {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }],
+          },
+        },
+      },
+      {
+        id: 'i4',
+        type: 'approval',
+        completedAt: '2026-08-01T00:00:02.500Z',
+        payload: { toolName: 'Edit', decision: 'allow' },
+      },
+      {
+        id: 'i5',
+        type: 'ask_user',
+        completedAt: '2026-08-01T00:00:03.000Z',
+        payload: { question: 'Which loader?', answer: 'the config one' },
+      },
+      {
+        id: 'i6',
+        type: 'review_finding',
+        completedAt: '2026-08-01T00:00:03.500Z',
+        payload: {
+          findingId: 'resumed-finding-1',
+          title: 'Loader swallows parse errors',
+          body: 'The catch returns undefined.',
+          path: 'src/loader.ts',
+          startLine: 42,
+          endLine: 42,
+          priority: 1,
+          replacement: 'throw err;',
+        },
+      },
+    ],
   };
 }
 
@@ -265,7 +479,9 @@ async function sendProtocol(message: unknown): Promise<void> {
 }
 
 async function sendEvent(event: ProtocolEvent): Promise<void> {
+  const changed = record(event);
   await sendProtocol({ method: 'event', params: event });
+  if (changed) await attentionChanged();
 }
 
 async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
@@ -283,6 +499,9 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
     return;
   }
   const respond = (result: unknown) => sendProtocol({ id: request.id, result });
+  const refuse = (code: string, message: string) =>
+    sendProtocol({ id: request.id, error: { code, message } });
+  const threadId = String(request.params.threadId);
   switch (request.method) {
     case 'initialize':
       await respond({
@@ -299,33 +518,36 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
           threadManagement: true,
           workspaceDiff: true,
           configDiagnostics: true,
+          ...capabilities,
         },
       });
       break;
-    case 'thread/list':
+    case 'thread/list': {
+      const older = parallel ? MOCK_SESSIONS.slice(0, 2) : MOCK_SESSIONS;
+      const ids = new Set([...threads.keys(), ...older.map(({ id }) => id)]);
       await respond({
-        threads: MOCK_SESSIONS.filter((session) => !archivedThreads.has(session.id)).map(
-          (session) => ({
-            id: session.id,
-            cwd: '/Users/oratis/Projects/DeepCode/test',
-            createdAt: new Date(session.updated_at_secs * 1000).toISOString(),
-            updatedAt: new Date(session.updated_at_secs * 1000).toISOString(),
-            title: session.title,
-            turnCount: 1,
-          }),
-        ),
+        threads: [...ids]
+          .filter((id) => !archivedThreads.has(id))
+          .map((id) => {
+            const { cwd, title, updatedAt, turns } = threadRecord(id);
+            return { id, cwd, title, createdAt: updatedAt, updatedAt, turnCount: turns.length };
+          })
+          .sort((x, y) => y.updatedAt.localeCompare(x.updatedAt)),
       });
       break;
+    }
     case 'thread/archive':
-      archivedThreads.add(String(request.params.threadId));
+      archivedThreads.add(threadId);
       await respond({ archived: true });
+      await attentionChanged();
       break;
     case 'thread/delete':
       // The fixture cannot distinguish the two on its own storage, but the
       // journey only needs the row to leave the list — what it is asserting is
       // that the button reached the protocol at all.
-      archivedThreads.add(String(request.params.threadId));
+      archivedThreads.add(threadId);
       await respond({ deleted: true });
+      await attentionChanged();
       break;
     case 'workspace/diff':
       await respond({
@@ -371,31 +593,16 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       break;
     case 'review/apply': {
       const findingIds = (request.params.findingIds ?? []) as string[];
-      const turn: TurnSnapshot = {
-        id: `preview-review-${nextTurn++}`,
-        threadId: activeThreadId,
-        status: 'in_progress',
-        startedAt: '2026-08-01T00:00:05.000Z',
-        items: [],
-      };
-      await sendEvent({ type: 'turn.started', threadId: activeThreadId, turn });
+      const turn = newTurn('review', threadId);
+      await sendEvent({ type: 'turn.started', threadId, turn });
       await respond(turn);
       await sendEvent({
         type: 'item.completed',
-        threadId: activeThreadId,
+        threadId,
         turnId: turn.id,
-        item: {
-          id: 'item-review-action',
-          type: 'review_action',
-          completedAt: '2026-08-01T00:00:06.000Z',
-          payload: { actionId: 'action-1', kind: 'apply', findingIds },
-        },
+        item: item('review_action', { actionId: 'action-1', kind: 'apply', findingIds }),
       });
-      await sendEvent({
-        type: 'turn.completed',
-        threadId: activeThreadId,
-        turn: { ...turn, status: 'completed' },
-      });
+      await endTurn(turn);
       break;
     }
     case 'config/diagnostics':
@@ -423,177 +630,233 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       });
       break;
     case 'thread/start': {
-      activeThreadId = `preview-thread-${nextThread++}`;
-      const thread = threadSnapshot(activeThreadId);
+      const id = `preview-thread-${nextThread++}`;
+      threads.set(id, { cwd: String(request.params.cwd), title: '', updatedAt: iso(), turns: [] });
+      const thread = threadSnapshot(id);
       await sendEvent({ type: 'thread.started', thread });
       await respond(thread);
       break;
     }
     case 'thread/read':
-    case 'thread/resume': {
-      activeThreadId = String(request.params.threadId);
-      await respond(threadSnapshot(activeThreadId));
+    case 'thread/resume':
+      await respond(threadSnapshot(threadId));
       break;
-    }
     case 'turn/start': {
-      activeThreadId = String(request.params.threadId);
-      const turnId = `preview-turn-${nextTurn++}`;
-      activeTurn = {
-        id: turnId,
-        threadId: activeThreadId,
-        status: 'in_progress',
-        startedAt: '2026-08-01T00:00:01.000Z',
-        items: [],
-      };
-      // Emit before the response to exercise the renderer's fast-turn buffer.
-      await sendEvent({ type: 'turn.started', threadId: activeThreadId, turn: activeTurn });
-      await respond(activeTurn);
-      const prompt = (request.params.input as { text?: string } | undefined)?.text;
-      if (prompt === 'fixture:question') {
-        await sendEvent({
-          type: 'user-input.requested',
-          threadId: activeThreadId,
-          turnId,
-          requestId: 'fixture-question',
-          question: 'Which checks should run?',
-          options: [
-            { label: 'Unit tests', description: 'Fast feedback' },
-            { label: 'Browser tests', description: 'Visible behavior' },
-          ],
-          multiSelect: true,
-        });
+      if (runningTurn(threadId)) {
+        await refuse('turn_active', `Thread already has an active turn: ${threadId}`);
         break;
       }
-      if (prompt === 'fixture:long-output') {
-        await sendEvent({
-          type: 'tool.started',
-          threadId: activeThreadId,
-          turnId,
-          itemId: 'fixture-bash',
-          name: 'Bash',
-          input: { command: 'pnpm test' },
-        });
-        await sendEvent({
-          type: 'tool.completed',
-          threadId: activeThreadId,
-          turnId,
-          itemId: 'fixture-bash',
-          result: {
-            content: `Test log start\n${'Passed check\n'.repeat(300)}FAIL: fixture tail diagnostic`,
-            isError: true,
-          },
-        });
-        await sendEvent({
-          type: 'item.delta',
-          threadId: activeThreadId,
-          turnId,
-          itemId: 'assistant',
-          delta:
-            '## Check result\n\nThe test **failed**. Inspect `src/boss.ts`.\n\n```ts\nconst phase = 1;\n```',
-        });
-        await sendEvent({
-          type: 'turn.completed',
-          threadId: activeThreadId,
-          turn: { ...activeTurn, status: 'completed' },
-        });
+      latestThreadId = threadId;
+      const prompt = (request.params.input as { text?: string } | undefined)?.text ?? '';
+      const turn = newTurn('turn', threadId);
+      threadRecord(threadId).title ||= prompt;
+      unsaved.set(turn.id, { prompt, said: '' });
+      // Emit before the response: the renderer must not depend on their order.
+      await sendEvent({ type: 'turn.started', threadId, turn });
+      if (prompt === 'fixture:fast') {
+        await say(turn, 'Done before you knew it.');
+        await endTurn(turn);
+        await respond(turn);
         break;
       }
-      await sendEvent({
-        type: 'reasoning.delta',
-        threadId: activeThreadId,
-        turnId,
-        itemId: 'assistant-reasoning',
-        delta: 'The boss needs a phase field.\nChecking how spawnBoss reads it.',
-      });
-      await sendEvent({
-        type: 'item.delta',
-        threadId: activeThreadId,
-        turnId,
-        itemId: 'assistant',
-        delta: 'I’ll update the game safely. ',
-      });
-      await sendEvent({
-        type: 'tool.started',
-        threadId: activeThreadId,
-        turnId,
-        itemId: 'fixture-edit',
-        name: 'Edit',
-        input: { file_path: '/Users/oratis/Projects/DeepCode/test/打飞机.html' },
-      });
-      await sendEvent({
-        type: 'approval.requested',
-        threadId: activeThreadId,
-        turnId,
-        requestId: 'fixture-approval',
-        toolName: 'Edit',
-        reason: 'The fixture verifies an approval-gated write.',
-      });
+      await respond(turn);
+      await playTurn(turn, prompt);
       break;
     }
-    case 'approval/respond': {
+    case 'approval/respond':
+    case 'user-input/respond': {
+      const { requestId, turnId } = request.params;
+      const asked = pending.get(String(requestId));
+      const turn = runningTurn(threadId);
+      const kind = request.method === 'approval/respond' ? 'approval' : 'user-input';
+      if (
+        asked?.type !== `${kind}.requested` ||
+        asked.threadId !== threadId ||
+        asked.turnId !== turnId ||
+        !turn
+      ) {
+        await refuse('request_not_found', `Pending ${kind} request not found: ${requestId}`);
+        break;
+      }
+      pending.delete(asked.requestId);
       await respond({ accepted: true });
-      if (!activeTurn) break;
-      const { id: turnId, threadId } = activeTurn;
-      await sendEvent({
-        type: 'tool.completed',
-        threadId,
-        turnId,
-        itemId: 'fixture-edit',
-        result: { content: 'Updated the boss encounter.' },
-      });
-      await sendEvent({
-        type: 'item.delta',
-        threadId,
-        turnId,
-        itemId: 'assistant',
-        delta: 'The boss encounter is ready.',
-      });
-      await sendEvent({
-        type: 'usage.updated',
-        threadId,
-        turnId,
-        usage: { inputTokens: 2_048, outputTokens: 256, cacheReadTokens: 1_024 },
-      });
-      // A review finding, so the Changes panel has something to apply.
-      await sendEvent({
-        type: 'item.completed',
-        threadId,
-        turnId,
-        item: {
-          id: 'item-review-finding',
-          type: 'review_finding',
-          completedAt: '2026-08-01T00:00:02.000Z',
-          payload: {
-            findingId: 'finding-1',
-            title: 'Boss phase is read before it is validated',
-            body: 'readPhase() can return NaN; clamp it before constructing Boss.',
-            path: 'src/boss.ts',
-            startLine: 13,
-            endLine: 13,
-            priority: 1,
-            replacement: '  const phase = Math.max(1, readPhase() || 1);',
-          },
-        },
-      });
-      activeTurn = { ...activeTurn, status: 'completed', completedAt: '2026-08-01T00:00:02.000Z' };
-      await sendEvent({ type: 'turn.completed', threadId, turn: activeTurn });
+      await attentionChanged();
+      if (asked.type === 'approval.requested') await afterApproval(turn);
+      else await say(turn, `Going with: ${String(request.params.answer)}.`);
+      await endTurn(turn);
       break;
     }
-    case 'user-input/respond':
-      await respond({ accepted: true });
-      if (activeTurn)
-        await sendEvent({
-          type: 'turn.completed',
-          threadId: activeTurn.threadId,
-          turn: { ...activeTurn, status: 'completed' },
-        });
-      break;
     case 'turn/interrupt': {
-      await respond({ interrupted: activeTurn !== null });
-      if (!deferInterrupt) await finishInterrupt();
+      const turn = runningTurn(threadId);
+      await respond({ interrupted: turn?.id === request.params.turnId });
+      if (turn && !deferInterrupt) await finishInterrupt(threadId);
+      break;
+    }
+    case 'attention/list':
+      await respond({ revision: attentionRevision, items: attentionItems() });
+      break;
+    case 'attention/ack':
+      acknowledged.add(String(request.params.id));
+      await respond({ acknowledged: true });
+      await attentionChanged();
+      break;
+    case 'workspaces/list':
+      await respond({ workspaces: workspaces.map(({ record }) => record) });
+      break;
+    case 'workspaces/create': {
+      const { source, name, branch, baseRef } = request.params as unknown as WorkspaceCreateParams;
+      const taken = workspaces.find(({ record }) => record.name === name);
+      if (taken) {
+        await refuse('workspace_exists', `A workspace named ${name} already exists.`);
+        break;
+      }
+      const created = previewWorkspace(name ?? `task-${workspaces.length + 1}`, {
+        source,
+        setup: 'awaiting-trust',
+        createdAt: iso(),
+        updatedAt: iso(),
+        ...(branch && { branch }),
+        ...(baseRef && { baseRef }),
+      });
+      workspaces.push({ record: created, dirtyFiles: 0, ahead: 0 });
+      await respond(created);
+      break;
+    }
+    case 'workspaces/status':
+    case 'workspaces/archive': {
+      const { workspaceId } = request.params;
+      const found = workspaces.find(({ record }) => record.id === workspaceId);
+      if (!found) {
+        await refuse('workspace_not_found', `Workspace not found: ${workspaceId}`);
+        break;
+      }
+      const { record: target, dirtyFiles, ahead } = found;
+      if (request.method === 'workspaces/status') {
+        await respond({ workspaceId, dirtyFiles, ahead });
+        break;
+      }
+      if (dirtyFiles > 0) {
+        await refuse(
+          'workspace_dirty',
+          `${target.name} has ${dirtyFiles} files with uncommitted changes. Commit or discard them first.`,
+        );
+        break;
+      }
+      target.state = 'archived';
+      await respond({ workspaceId, archived: true, keptBranch: target.branch });
       break;
     }
   }
+}
+
+function newTurn(kind: 'turn' | 'review', threadId: string): TurnSnapshot {
+  return {
+    id: `preview-${kind}-${nextTurn++}`,
+    threadId,
+    status: 'in_progress',
+    startedAt: iso(),
+    items: [],
+  };
+}
+
+/** What the agent does with a prompt, up to where it waits for the user. */
+async function playTurn(turn: TurnSnapshot, prompt: string): Promise<void> {
+  const target = { threadId: turn.threadId, turnId: turn.id };
+  if (prompt === 'fixture:hold') {
+    await say(turn, 'Working on it. ');
+    return;
+  }
+  if (prompt === 'fixture:question') {
+    await sendEvent({
+      type: 'user-input.requested',
+      ...target,
+      requestId: `fixture-question-${nextRequest++}`,
+      question: 'Which checks should run?',
+      options: [
+        { label: 'Unit tests', description: 'Fast feedback' },
+        { label: 'Browser tests', description: 'Visible behavior' },
+      ],
+      multiSelect: true,
+    });
+    return;
+  }
+  if (prompt === 'fixture:long-output') {
+    await sendEvent({
+      type: 'tool.started',
+      ...target,
+      itemId: 'fixture-bash',
+      name: 'Bash',
+      input: { command: 'pnpm test' },
+    });
+    await sendEvent({
+      type: 'tool.completed',
+      ...target,
+      itemId: 'fixture-bash',
+      result: {
+        content: `Test log start\n${'Passed check\n'.repeat(300)}FAIL: fixture tail diagnostic`,
+        isError: true,
+      },
+    });
+    await say(
+      turn,
+      '## Check result\n\nThe test **failed**. Inspect `src/boss.ts`.\n\n```ts\nconst phase = 1;\n```',
+    );
+    await endTurn(turn);
+    return;
+  }
+  await sendEvent({
+    type: 'reasoning.delta',
+    ...target,
+    itemId: 'assistant-reasoning',
+    delta: 'The boss needs a phase field.\nChecking how spawnBoss reads it.',
+  });
+  await say(turn, 'I’ll update the game safely. ');
+  await sendEvent({
+    type: 'tool.started',
+    ...target,
+    itemId: 'fixture-edit',
+    name: 'Edit',
+    input: { file_path: '/Users/oratis/Projects/DeepCode/test/打飞机.html' },
+  });
+  await sendEvent({
+    type: 'approval.requested',
+    ...target,
+    requestId: `fixture-approval-${nextRequest++}`,
+    toolName: 'Edit',
+    reason: 'The fixture verifies an approval-gated write.',
+  });
+}
+
+/** The rest of a turn once its tool call was decided, short of its end. */
+async function afterApproval(turn: TurnSnapshot): Promise<void> {
+  const target = { threadId: turn.threadId, turnId: turn.id };
+  await sendEvent({
+    type: 'tool.completed',
+    ...target,
+    itemId: 'fixture-edit',
+    result: { content: 'Updated the boss encounter.' },
+  });
+  await say(turn, 'The boss encounter is ready.');
+  await sendEvent({
+    type: 'usage.updated',
+    ...target,
+    usage: { inputTokens: 2_048, outputTokens: 256, cacheReadTokens: 1_024 },
+  });
+  // A review finding, so the Changes panel has something to apply.
+  await sendEvent({
+    type: 'item.completed',
+    ...target,
+    item: item('review_finding', {
+      findingId: 'finding-1',
+      title: 'Boss phase is read before it is validated',
+      body: 'readPhase() can return NaN; clamp it before constructing Boss.',
+      path: 'src/boss.ts',
+      startLine: 13,
+      endLine: 13,
+      priority: 1,
+      replacement: '  const phase = Math.max(1, readPhase() || 1);',
+    }),
+  });
 }
 
 // Use Tauri's official frontend mock, including event listener registration,
@@ -692,13 +955,23 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
       deferInterrupt = value;
     },
     finishInterrupt,
+    /** An event of a running turn: the latest one, or the one in `threadId`. */
     async event(event: Record<string, unknown>) {
-      if (!activeTurn) throw new Error('No active fixture turn');
-      await sendEvent({
-        threadId: activeTurn.threadId,
-        turnId: activeTurn.id,
-        ...event,
-      } as ProtocolEvent);
+      const turn = runningTurn(String(event.threadId ?? latestThreadId));
+      if (!turn) throw new Error('No active fixture turn');
+      await sendEvent({ threadId: turn.threadId, turnId: turn.id, ...event } as ProtocolEvent);
+    },
+    async endTurn({ threadId, status }: { threadId: string; status?: 'completed' | 'failed' }) {
+      const turn = runningTurn(threadId);
+      if (!turn) throw new Error(`No active fixture turn in ${threadId}`);
+      await endTurn(turn, status);
+    },
+    /** A queue notice that arrived late, for a list already replaced. */
+    async staleAttention() {
+      await sendProtocol({
+        method: 'event',
+        params: { type: 'attention.changed', revision: attentionRevision - 1 },
+      });
     },
     get protocolRequests() {
       return [...protocolRequests];

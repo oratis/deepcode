@@ -1,89 +1,169 @@
 import { useRef, useState, type JSX } from 'react';
+import type { WorkspaceCreateParams, WorkspaceRecord } from '@deepcode/protocol';
+import { reasonOf } from '../lib/errors.js';
 import { projectName } from '../lib/project.js';
 import {
   SESSION_BUCKETS,
   sameProject,
   selectSessions,
   sessionBucket,
-  sessionRelativeTime,
-  sessionTitle,
 } from '../lib/session-navigation.js';
+import type { SessionStatuses } from '../lib/session-store.js';
 import { sessionSetTitle } from '../lib/tauri-api.js';
+import type { Workspaces } from '../lib/use-host.js';
 import { useSessionList } from '../lib/use-session-list.js';
+import {
+  belongsToProject,
+  groupByWorkspace,
+  isUsable,
+  newWorkspaceSource,
+  workspaceAt,
+  workspaceNotice,
+  workspaceProgress,
+} from '../lib/workspaces.js';
+import type { SessionListEntry } from '../types/global.js';
 import { BrandMark } from './BrandMark.js';
+import { IconBranch } from './icons.js';
+import { NewWorkspaceForm } from './NewWorkspaceForm.js';
+import { SessionRow, isRunning } from './SessionRow.js';
 import './navigation.css';
 
 interface SidebarProps {
   projectPath: string;
   activeSessionId: string | null;
+  /** What sessions are doing, on screen or not. */
+  statuses: SessionStatuses;
+  /** Changes when the session index is worth re-reading. */
+  refreshKey: string | number;
   onPickSession: (id: string) => void | Promise<void>;
   onNewSession: () => void;
   onSwitchProject: () => void;
-  onSessionRemoved?: (id: string) => void;
-  onBrowseSessions?: () => void;
-  /** Prevents the composer starting a turn while session metadata is changing. */
-  onMutationBusyChange?: (busy: boolean) => void;
-  /** A running turn retains ownership until the host settles or interrupts it. */
-  navigationLocked?: boolean;
+  onSessionRemoved: (id: string) => void;
+  onBrowseSessions: () => void;
+  /** The session, or workspace folder, being changed: no turn may start in it. */
+  onMutation: (target: string | null) => void;
+  /** Set while switching would race with something in progress; says with what. */
+  lockReason: string | null;
+  /** Absent when the app-server does not serve workspaces. */
+  workspaces?: Workspaces;
+  onNewSessionIn: (cwd: string) => void;
+  onNewWorkspace: (params: WorkspaceCreateParams) => Promise<void>;
+  onWorkspaceArchived: (workspace: WorkspaceRecord) => void;
 }
 
 export function Sidebar({
   projectPath,
   activeSessionId,
+  statuses,
+  refreshKey,
   onPickSession,
   onNewSession,
   onSwitchProject,
   onSessionRemoved,
   onBrowseSessions,
-  onMutationBusyChange,
-  navigationLocked = false,
+  onMutation,
+  lockReason,
+  workspaces,
+  onNewSessionIn,
+  onNewWorkspace,
+  onWorkspaceArchived,
 }: SidebarProps): JSX.Element {
-  const { sessions, loading, error, reload } = useSessionList(activeSessionId, 8_000);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editValue, setEditValue] = useState('');
+  const { sessions, loading, error, reload } = useSessionList(
+    `${activeSessionId}:${refreshKey}`,
+    8_000,
+  );
   const [query, setQuery] = useState('');
   const [currentProjectOnly, setCurrentProjectOnly] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const [actionError, setActionError] = useState<{ title: string; reason: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const actionPending = useRef(false);
-  const activeSessionRef = useRef(activeSessionId);
-  activeSessionRef.current = activeSessionId;
-  const locked = navigationLocked || pendingId !== null;
-  const visible = selectSessions(sessions, query, currentProjectOnly ? projectPath : undefined);
+  const locked = lockReason !== null || pendingId !== null;
+
+  const list = workspaces?.list ?? [];
+  const workspace = workspaceAt(list, projectPath);
+  const source = newWorkspaceSource(list, projectPath);
+  const searching = query.trim() !== '';
+  const { groups, rest } = groupByWorkspace(list, selectSessions(sessions, query));
+  const visibleGroups = groups.filter(
+    (group) =>
+      (!currentProjectOnly || belongsToProject(group.workspace, source)) &&
+      (!searching || group.sessions.length > 0 || matches(group.workspace, query)),
+  );
+  const others = currentProjectOnly
+    ? rest.filter(({ cwd }) => sameProject(cwd, projectPath) || sameProject(cwd, source))
+    : rest;
   const now = new Date();
 
+  /** `mutates` is what the action changes on disk. False when it did not happen. */
   async function runAction(
     id: string,
     action: () => void | Promise<void>,
-    mutation = false,
-  ): Promise<void> {
-    if (locked || actionPending.current) return;
+    { mutates, failure = 'Session action failed' }: { mutates?: string; failure?: string } = {},
+  ): Promise<boolean> {
+    if (locked || actionPending.current) return false;
     actionPending.current = true;
     setPendingId(id);
     setActionError(null);
-    if (mutation) onMutationBusyChange?.(true);
+    setNotice(null);
+    if (mutates) onMutation(mutates);
     try {
       await action();
+      return true;
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : String(cause));
+      setActionError({
+        title: failure,
+        reason: reasonOf(cause),
+      });
+      return false;
     } finally {
       actionPending.current = false;
       setPendingId(null);
-      if (mutation) onMutationBusyChange?.(false);
+      if (mutates) onMutation(null);
     }
-  }
-
-  async function commitRename(id: string): Promise<void> {
-    await sessionSetTitle(id, editValue.trim());
-    setEditingId(null);
-    await reload();
   }
 
   async function removeSession(id: string, action: 'archive' | 'delete'): Promise<void> {
     await window.deepcode.sessions[action]({ id });
-    if (id === activeSessionRef.current) onSessionRemoved?.(id);
+    onSessionRemoved(id);
     await reload();
   }
+
+  async function archiveWorkspace(target: WorkspaceRecord): Promise<void> {
+    const { keptBranch } = await workspaces!.archive(target.id);
+    setNotice(`Archived ${target.name}. Branch ${keptBranch} is kept.`);
+    onWorkspaceArchived(target);
+  }
+
+  const row = (session: SessionListEntry, within: string): JSX.Element => (
+    <SessionRow
+      key={session.id}
+      session={session}
+      active={session.id === activeSessionId}
+      status={statuses[session.id]}
+      within={within}
+      now={now}
+      locked={locked}
+      pending={pendingId === session.id}
+      onOpen={() => void runAction(session.id, () => onPickSession(session.id))}
+      onRename={(title) =>
+        runAction(
+          session.id,
+          async () => {
+            await sessionSetTitle(session.id, title);
+            await reload();
+          },
+          { mutates: session.id },
+        )
+      }
+      onRemove={(action) =>
+        void runAction(session.id, () => removeSession(session.id, action), {
+          mutates: session.id,
+        })
+      }
+    />
+  );
 
   return (
     <aside className="sidebar session-navigation" aria-label="Session navigation">
@@ -109,8 +189,8 @@ export function Sidebar({
           />
         </svg>
         <span className="sb-project-name">
-          <small>Project</small>
-          {projectName(projectPath)}
+          <small>{workspace ? `Workspace of ${projectName(source)}` : 'Project'}</small>
+          {workspace?.name ?? projectName(projectPath)}
         </span>
         <button
           type="button"
@@ -128,16 +208,32 @@ export function Sidebar({
         <span>+ New session</span>
         <kbd>⌘N</kbd>
       </button>
+      {workspaces &&
+        (creatingWorkspace ? (
+          <NewWorkspaceForm
+            source={source}
+            onCreate={onNewWorkspace}
+            onClose={() => setCreatingWorkspace(false)}
+          />
+        ) : (
+          <button
+            type="button"
+            className="ws-new"
+            disabled={locked}
+            onClick={() => setCreatingWorkspace(true)}
+          >
+            <IconBranch />
+            New session in a new workspace
+          </button>
+        ))}
 
       <div className="sb-list-heading">
         <span>
           Sessions <span className="sb-count">{sessions.length}</span>
         </span>
-        {onBrowseSessions && (
-          <button type="button" onClick={onBrowseSessions}>
-            All sessions ↗
-          </button>
-        )}
+        <button type="button" onClick={onBrowseSessions}>
+          All sessions ↗
+        </button>
       </div>
 
       <div className="sb-search">
@@ -175,23 +271,34 @@ export function Sidebar({
         This project only
       </label>
 
-      {navigationLocked && (
+      {(lockReason ?? notice) && (
         <p className="sb-notice" role="status">
-          Finish or stop the running turn to switch sessions.
+          {lockReason ?? notice}
         </p>
       )}
-      {(error || actionError) && (
+      {(error || actionError || workspaces?.error) && (
         <div className="navigation-error" role="alert">
-          <strong>{actionError ? 'Session action failed' : 'Could not refresh sessions'}</strong>
-          <span>{actionError || error}</span>
-          {error && (
-            <button type="button" onClick={() => void reload()}>
-              Retry loading
-            </button>
-          )}
-          {actionError && (
+          <strong>
+            {actionError
+              ? actionError.title
+              : error
+                ? 'Could not refresh sessions'
+                : 'Could not refresh workspaces'}
+          </strong>
+          <span>{actionError?.reason ?? error ?? workspaces?.error}</span>
+          {actionError ? (
             <button type="button" onClick={() => setActionError(null)}>
               Dismiss
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                void reload();
+                void workspaces?.reload();
+              }}
+            >
+              Retry loading
             </button>
           )}
         </div>
@@ -203,17 +310,94 @@ export function Sidebar({
             Loading sessions…
           </p>
         )}
-        {!loading && visible.length === 0 && !error && (
+        {visibleGroups.map((group) => {
+          const { id, name, branch, path, port } = group.workspace;
+          const flag = workspaceNotice(group.workspace);
+          const progress = workspaceProgress(workspaces?.status[id]);
+          const running = group.sessions.some((session) => isRunning(statuses[session.id]));
+          const archivable = group.workspace.state !== 'creating';
+          return (
+            <section key={id} className="ws-group" aria-label={`Workspace ${name}`}>
+              <div className="ws-head" title={`${path}${port ? ` · ports from ${port}` : ''}`}>
+                <h2>{name}</h2>
+                <span className="ws-actions">
+                  <button
+                    type="button"
+                    disabled={locked || !isUsable(group.workspace)}
+                    aria-label={`New session in workspace ${name}`}
+                    title="New session here"
+                    onClick={() => onNewSessionIn(path)}
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    disabled={locked || running || !archivable}
+                    aria-label={`Archive workspace ${name}`}
+                    title={
+                      running
+                        ? 'Archive workspace — available when its turns end'
+                        : 'Archive workspace'
+                    }
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `Archive workspace "${name}"? Its folder is removed and branch ${branch} is kept.`,
+                        )
+                      )
+                        void runAction(id, () => archiveWorkspace(group.workspace), {
+                          mutates: path,
+                          failure: `${name} was not archived`,
+                        });
+                    }}
+                  >
+                    ↓
+                  </button>
+                </span>
+                <span className="ws-branch" title={branch}>
+                  <IconBranch size={11} />
+                  <span>{branch}</span>
+                </span>
+                {progress && <span className="ws-progress">{progress}</span>}
+                {flag && (
+                  <span className={`ws-flag ${flag.tone}`} title={flag.text}>
+                    {pendingId === id ? 'Archiving…' : flag.label}
+                  </span>
+                )}
+              </div>
+              {group.sessions.length > 0 ? (
+                group.sessions.map((session) => row(session, path))
+              ) : (
+                <p className="ws-empty">No sessions yet</p>
+              )}
+            </section>
+          );
+        })}
+        {visibleGroups.length > 0 && !searching && (
+          <div className="ws-rest">
+            <h2>Outside workspaces</h2>
+            <button
+              type="button"
+              disabled={locked}
+              aria-label={`New session in ${projectName(source)}`}
+              title={`New session in ${source}`}
+              onClick={() => onNewSessionIn(source)}
+            >
+              +
+            </button>
+          </div>
+        )}
+        {!loading && visibleGroups.length === 0 && others.length === 0 && !error && (
           <div className="sb-empty" role="status">
             <strong>
-              {query.trim()
+              {searching
                 ? 'No matching sessions'
                 : currentProjectOnly
                   ? 'No sessions for this project'
                   : 'Start your first session'}
             </strong>
             <span>
-              {query.trim()
+              {searching
                 ? 'Try a title, session ID or project path.'
                 : currentProjectOnly
                   ? 'Clear the project filter to include older sessions without a project.'
@@ -222,9 +406,7 @@ export function Sidebar({
           </div>
         )}
         {SESSION_BUCKETS.map((bucket) => {
-          const rows = visible.filter(
-            (session) => sessionBucket(session.updatedAt, now) === bucket,
-          );
+          const rows = others.filter((session) => sessionBucket(session.updatedAt, now) === bucket);
           if (!rows.length) return null;
           return (
             <section key={bucket} aria-label={bucket}>
@@ -232,131 +414,20 @@ export function Sidebar({
                 {bucket}
                 <span>{rows.length}</span>
               </h2>
-              {rows.map((session) => {
-                const label = sessionTitle(session);
-                return (
-                  <div
-                    key={session.id}
-                    className={'item' + (session.id === activeSessionId ? ' active' : '')}
-                  >
-                    {editingId === session.id ? (
-                      <form
-                        className="sb-rename"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void runAction(session.id, () => commitRename(session.id), true);
-                        }}
-                      >
-                        <input
-                          autoFocus
-                          aria-label="Session title"
-                          value={editValue}
-                          placeholder="Session name…"
-                          disabled={locked}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape') setEditingId(null);
-                          }}
-                        />
-                        <div>
-                          <button type="submit" disabled={locked}>
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            disabled={locked}
-                            onClick={() => setEditingId(null)}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="sb-session-main"
-                          aria-current={session.id === activeSessionId ? 'page' : undefined}
-                          disabled={locked}
-                          onClick={() =>
-                            void runAction(session.id, () => onPickSession(session.id))
-                          }
-                          title={`${label} · ${session.id}${session.cwd ? ` · ${session.cwd}` : ''}`}
-                        >
-                          <span className="dot" aria-hidden="true" />
-                          <span className="sb-session-copy">
-                            <span className="label">{label}</span>
-                            {session.cwd && !sameProject(session.cwd, projectPath) && (
-                              <small>{projectName(session.cwd)}</small>
-                            )}
-                          </span>
-                          <span className="meta">
-                            {pendingId === session.id
-                              ? '…'
-                              : sessionRelativeTime(session.updatedAt, now)}
-                          </span>
-                        </button>
-                        <span className="row-actions">
-                          <button
-                            type="button"
-                            className="row-act"
-                            disabled={locked}
-                            aria-label={`Rename session ${label}`}
-                            title="Rename session"
-                            onClick={() => {
-                              setEditingId(session.id);
-                              setEditValue(session.title?.trim() || '');
-                            }}
-                          >
-                            ✎
-                          </button>
-                          <button
-                            type="button"
-                            className="row-act"
-                            disabled={locked}
-                            aria-label={`Archive session ${label}`}
-                            title="Archive session"
-                            onClick={() =>
-                              void runAction(
-                                session.id,
-                                () => removeSession(session.id, 'archive'),
-                                true,
-                              )
-                            }
-                          >
-                            ↓
-                          </button>
-                          <button
-                            type="button"
-                            className="row-act danger"
-                            disabled={locked}
-                            aria-label={`Delete session ${label}`}
-                            title="Delete session"
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `Delete session "${label}"? This permanently removes its history.`,
-                                )
-                              )
-                                void runAction(
-                                  session.id,
-                                  () => removeSession(session.id, 'delete'),
-                                  true,
-                                );
-                            }}
-                          >
-                            ×
-                          </button>
-                        </span>
-                      </>
-                    )}
-                  </div>
-                );
-              })}
+              {rows.map((session) => row(session, projectPath))}
             </section>
           );
         })}
       </nav>
     </aside>
   );
+}
+
+function matches({ name, branch }: WorkspaceRecord, query: string): boolean {
+  const text = `${name} ${branch}`.toLocaleLowerCase();
+  return query
+    .trim()
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .every((term) => text.includes(term));
 }

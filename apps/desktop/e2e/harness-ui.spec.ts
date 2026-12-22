@@ -210,7 +210,8 @@ test('keeps approval visible on error and waits for terminal interruption before
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(page.locator('.chat-header')).toContainText('Cancelling');
   await expect(page.getByRole('button', { name: 'Allow once' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: /New session/ })).toBeDisabled();
+  // Only this conversation waits; others can be started and opened meanwhile.
+  await expect(page.getByRole('button', { name: /New session/ })).toBeEnabled();
   await expect(page.getByRole('textbox', { name: 'Message DeepCode' })).toBeDisabled();
   await fixture(page, 'finishInterrupt');
   await expect(page.locator('.chat-header')).toContainText('Interrupted');

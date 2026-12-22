@@ -3,7 +3,9 @@
 // Milestone: 0.1.2 — adds project-folder flow + inspector wiring + session refresh.
 
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
+import { isBlocking, type WorkspaceCreateParams, type WorkspaceRecord } from '@deepcode/protocol';
 import { contextWindowFor } from '@deepcode/core/dist/providers/model-metadata.js';
+import { AttentionPanel } from './components/AttentionPanel.js';
 import { ChangesPanel } from './components/ChangesPanel.js';
 import { FilePanel } from './components/FilePanel.js';
 import { InspectorPanel } from './components/InspectorPanel.js';
@@ -13,19 +15,19 @@ import { SETTINGS_FAMILY, SettingsLayout } from './components/SettingsLayout.js'
 import { Sidebar } from './components/Sidebar.js';
 import { UpdateBanner } from './components/UpdateBanner.js';
 import { registerShortcut } from './lib/keyboard.js';
-import { clearProtocolThread as clearAgentHistory } from './lib/protocol-agent.js';
+import type { AgentEvt } from './lib/conversation.js';
+import { setActiveSessionId } from './lib/mac-session.js';
 import { loadProjectPath, saveProjectPath } from './lib/project.js';
-import {
-  storedToMsgs,
-  threadReviewItems,
-  threadToMsgs,
-  type Msg,
-  type ThreadLike,
-} from './lib/repl-stream.js';
+import type { DesktopAgentEvent } from './lib/protocol-agent.js';
+import { SessionStore } from './lib/session-store.js';
 import { onUpdateDownloaded, startUpdaterPolling } from './lib/updater.js';
 import { changesBadge } from './lib/changes-reducer.js';
 import { useChanges } from './lib/use-changes.js';
 import { useFilePanel } from './lib/use-file-panel.js';
+import { useAttention, useCapabilities, useWorkspaces } from './lib/use-host.js';
+import { useMedia } from './lib/use-media.js';
+import { useConversationSummary, useSessions, useSessionStatuses } from './lib/use-sessions.js';
+import { workspaceAt } from './lib/workspaces.js';
 import { AboutScreen } from './screens/About.js';
 import { MCPManagerScreen } from './screens/MCPManager.js';
 import { OnboardingScreen } from './screens/Onboarding.js';
@@ -37,89 +39,102 @@ import { SettingsScreen } from './screens/Settings.js';
 import { SkillsScreen } from './screens/Skills.js';
 import type { ScreenName } from './types/screens.js';
 import type { UpdateInfo } from './types/global.js';
-import { emptyInspectorData, type InspectorData } from './types/inspector.js';
 
 export function App(): JSX.Element {
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [projectPath, setProjectPath] = useState<string | null | undefined>(undefined);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [screen, setScreen] = useState<ScreenName>('repl');
-  const [turnBusy, setTurnBusy] = useState(false);
-  const [switching, setSwitching] = useState(false);
-  const [mutationBusy, setMutationBusy] = useState(false);
-  const [reviewStarting, setReviewStarting] = useState(false);
   const [navigationError, setNavigationError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadEpoch, setLoadEpoch] = useState(0);
+
+  // Every open conversation lives in the store and keeps running there; this
+  // component decides which one is drawn.
+  const [store] = useState(() => new SessionStore(() => window.deepcode));
+  const activeKey = useSessions(store, (state) => state.activeKey);
+  const revision = useSessions(store, (state) => state.revision);
+  const activeSessionId = useSessions(
+    store,
+    ({ activeKey: key, conversations }) => (key && conversations[key]?.threadId) || null,
+  );
+  // Arrival in a conversation made for a new task goes straight to typing.
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+
+  // Switching sessions is free while turns run. What still waits its turn:
+  // reading a session (a second one would race it for the screen) and a review
+  // action, until its turn exists. Refs, so a click before the next render
+  // sees them too.
+  const [switching, setSwitching] = useState(false);
+  const [reviewStarting, setReviewStarting] = useState(false);
   const switchingRef = useRef(false);
-  const turnBusyRef = useRef(false);
-  const mutationBusyRef = useRef(false);
   const reviewStartingRef = useRef(false);
-  const reviewRequestRef = useRef<object | null>(null);
-  const navigationLocked = turnBusy || switching || mutationBusy || reviewStarting;
+  const lockReason = reviewStarting
+    ? 'Starting the review action…'
+    : switching
+      ? 'Opening session…'
+      : null;
   const isNavigationLocked = useCallback(
-    () =>
-      turnBusyRef.current ||
-      switchingRef.current ||
-      mutationBusyRef.current ||
-      reviewStartingRef.current,
+    () => switchingRef.current || reviewStartingRef.current,
     [],
   );
-  const handleTurnBusyChange = useCallback((busy: boolean) => {
-    turnBusyRef.current = busy;
-    setTurnBusy(busy);
-    // Once a turn event arrives, its lifecycle owns the lock. Diff refreshes
-    // can outlive the start request and must not disable approvals or Stop.
-    reviewRequestRef.current = null;
-    reviewStartingRef.current = false;
-    setReviewStarting(false);
-  }, []);
-  const handleMutationBusyChange = useCallback((busy: boolean) => {
-    mutationBusyRef.current = busy;
-    setMutationBusy(busy);
-  }, []);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  // Sidebar refreshes must not remount the active REPL: a completed turn is
-  // persisted asynchronously and refreshing the session list used to erase
-  // the just-streamed transcript. Only explicit session/project transitions
-  // advance the REPL epoch.
-  const [sidebarEpoch, setSidebarEpoch] = useState(0);
-  const [replEpoch, setReplEpoch] = useState(0);
-  // Reconstructed messages for a resumed session; seeded into ReplScreen on its
-  // next remount. Cleared when starting a fresh session.
-  const [resumedMessages, setResumedMessages] = useState<Msg[] | undefined>(undefined);
+  // The session or workspace folder whose files are being changed. Only the
+  // conversation in it has to hold still.
+  const [mutating, setMutating] = useState<string | null>(null);
+
+  const capabilities = useCapabilities();
+  const attention = useAttention(capabilities.attention);
+  const statuses = useSessionStatuses(store, attention.items);
+  const workspaces = useWorkspaces(capabilities.workspaces, revision);
+
   // Right side is an activity bar (48 px rail) that's always present; exactly
   // one panel opens to its left at a time (VS Code model). `inspectorOpen`
   // tracks the Inspector panel; the file panel tracks its own tabs + a collapse
   // flag so it can be hidden without discarding open files.
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [inspector, setInspector] = useState<InspectorData>(() => emptyInspectorData());
+  const [attentionOpen, setAttentionOpen] = useState(false);
+  // Below this width (workspace.css) a panel lies over the conversation.
+  const panelCovers = useMedia('(max-width: 1180px)');
   // Right-side file panel (§3.11): opens to the left of the rail.
   const fp = useFilePanel();
   const [filesCollapsed, setFilesCollapsed] = useState(false);
   // Changes panel (§ review): findings + working-tree diff, same right slot.
-  const changes = useChanges();
+  const activeThread = useCallback(() => store.active()?.threadId ?? null, [store]);
+  const conversation = useConversationSummary(store, activeKey);
+  const changes = useChanges(activeThread, conversation);
   const [changesOpen, setChangesOpen] = useState(false);
 
-  // Review actions start ordinary turns. Claim the same lock as Send before
-  // awaiting the RPC, including the gap before turn.started is delivered.
+  useEffect(
+    () =>
+      window.deepcode.agent.onEvent((raw) => {
+        const event = raw as DesktopAgentEvent;
+        if (event.kind === 'event' || event.kind === 'turn_done') store.receive(event as AgentEvt);
+        else if (event.kind === 'connected' && event.reconnected) store.reconnected();
+      }),
+    [store],
+  );
+  useEffect(() => store.hydrate(attention.items), [store, attention.items, activeKey]);
+
+  // The file panel reads the snapshots of the session on screen.
+  const publishedSession = useRef<string | null>(null);
+  useEffect(() => {
+    if (publishedSession.current === activeSessionId) return;
+    publishedSession.current = activeSessionId;
+    setActiveSessionId(activeSessionId);
+  }, [activeSessionId]);
+
+  // Review actions start ordinary turns. Hold navigation from the click until
+  // the turn exists; its events arrive before the reply does, so by then the
+  // conversation knows it is busy.
   async function runReview(action: () => Promise<boolean>): Promise<void> {
-    if (isNavigationLocked()) return;
-    const request = {};
-    reviewRequestRef.current = request;
+    if (isNavigationLocked() || store.active()?.busy) return;
     reviewStartingRef.current = true;
     setReviewStarting(true);
-    let started = false;
     try {
-      started = await action();
+      await action();
     } finally {
-      // Successful starts stay locked until the buffered turn.started event;
-      // failed requests have no turn lifecycle to release their lock.
-      if (!started && reviewRequestRef.current === request) {
-        reviewRequestRef.current = null;
-        reviewStartingRef.current = false;
-        setReviewStarting(false);
-      }
+      reviewStartingRef.current = false;
+      setReviewStarting(false);
     }
   }
 
@@ -147,11 +162,20 @@ export function App(): JSX.Element {
   const toggleInspector = useCallback(() => {
     setFilesCollapsed(true); // a visible inspector hides the file panel
     setChangesOpen(false);
+    setAttentionOpen(false);
     setInspectorOpen((v) => !v);
+  }, []);
+
+  const toggleAttention = useCallback(() => {
+    setFilesCollapsed(true);
+    setChangesOpen(false);
+    setInspectorOpen(false);
+    setAttentionOpen((v) => !v);
   }, []);
 
   const toggleFiles = useCallback(() => {
     setInspectorOpen(false);
+    setAttentionOpen(false);
     setChangesOpen(false);
     if (fp.isOpen) setFilesCollapsed((c) => !c);
     else void fp.openViaPicker(); // no tabs yet — let the user pick a file
@@ -159,20 +183,22 @@ export function App(): JSX.Element {
 
   const toggleChanges = useCallback(() => {
     setInspectorOpen(false);
+    setAttentionOpen(false);
     setFilesCollapsed(true);
-    setChangesOpen((open) => {
-      // Load on open rather than on mount: the diff is a Git call, and an
-      // unopened panel shouldn't pay for it.
-      if (!open) void changes.refresh();
-      return !open;
-    });
-  }, [changes.refresh]);
+    setChangesOpen((open) => !open);
+  }, []);
+  // Load while open rather than on mount: the diff is a Git call, and an
+  // unopened panel shouldn't pay for it. Another session is another tree.
+  useEffect(() => {
+    if (changesOpen) void changes.refresh();
+  }, [changesOpen, changes.refresh, activeKey]);
 
   // Open a specific file (chat tool card / inspector recent files): surface the
   // file panel and step the inspector aside for it.
   const openFile = useCallback(
     (path: string) => {
       setInspectorOpen(false);
+      setAttentionOpen(false);
       setChangesOpen(false);
       setFilesCollapsed(false);
       void fp.open(path);
@@ -180,54 +206,41 @@ export function App(): JSX.Element {
     [fp.open],
   );
 
-  // Merge the slice ReplScreen lifts up (usage / model / mode / files / todos).
-  // Stable identity so ReplScreen's sync effect doesn't refire every render.
-  const handleInspector = useCallback((patch: Partial<InspectorData>) => {
-    setInspector((prev) => ({ ...prev, ...patch }));
-  }, []);
+  /** Put an empty conversation in `cwd` on screen. */
+  const showDraft = useCallback(
+    (cwd: string, options?: { draft?: string; fresh?: boolean }): string => {
+      const key = store.startDraft({ cwd, ...options });
+      setNavigationError(null);
+      setProjectPath(cwd);
+      setScreen('repl');
+      return key;
+    },
+    [store],
+  );
 
-  const resetSession = useCallback(() => {
-    clearAgentHistory();
-    setNavigationError(null);
-    setResumedMessages(undefined);
-    setActiveSessionId(null);
-    setScreen('repl');
-    setInspector(emptyInspectorData());
-    changes.clear();
-    setSidebarEpoch((k) => k + 1);
-    setReplEpoch((k) => k + 1);
-  }, [changes.clear]);
-
+  const newSessionIn = useCallback(
+    (cwd: string) => {
+      if (!isNavigationLocked()) showDraft(cwd);
+    },
+    [showDraft, isNavigationLocked],
+  );
   const startNewSession = useCallback(() => {
-    if (isNavigationLocked()) return;
-    resetSession();
-  }, [resetSession, isNavigationLocked]);
+    if (projectPath) newSessionIn(projectPath);
+  }, [newSessionIn, projectPath]);
 
-  async function resumeSession(id: string): Promise<void> {
+  async function openSession(id: string): Promise<void> {
     if (isNavigationLocked()) return;
     if (id === activeSessionId) {
       setScreen('repl');
       return;
     }
+    setNavigationError(null);
     switchingRef.current = true;
     setSwitching(true);
-    setNavigationError(null);
     try {
-      const { history, thread } = await window.deepcode.sessions.resume({ id });
-      const snapshot = thread as (ThreadLike & { cwd?: string }) | undefined;
-      const hasItems = (snapshot?.turns ?? []).some((turn) => turn.items.length > 0);
-      setResumedMessages(
-        hasItems
-          ? threadToMsgs(snapshot!)
-          : storedToMsgs(history as Parameters<typeof storedToMsgs>[0]),
-      );
-      changes.clear();
-      if (snapshot) changes.adopt(threadReviewItems(snapshot));
-      if (snapshot?.cwd) setProjectPath(snapshot.cwd);
-      setInspector(emptyInspectorData());
-      setActiveSessionId(id);
+      if (!(await store.open(id, projectPath ?? undefined))) return;
+      setProjectPath(store.active()!.cwd);
       setScreen('repl');
-      setReplEpoch((k) => k + 1);
     } catch (error) {
       setNavigationError(
         `Could not open session: ${String(error)}. Your current conversation is still open.`,
@@ -238,15 +251,35 @@ export function App(): JSX.Element {
     }
   }
 
+  function handleSessionRemoved(id: string): void {
+    store.remove(id);
+    if (!store.active()) showDraft(projectPath!);
+  }
+
+  async function handleNewWorkspace(params: WorkspaceCreateParams): Promise<void> {
+    const workspace = await workspaces.create(params);
+    // Text typed before deciding where it should run comes along.
+    const current = store.active();
+    const draft = current && !current.threadId && !current.busy ? current.draft : '';
+    if (draft) store.edit(current!.key, { draft: '' });
+    setFocusKey(showDraft(workspace.path, { draft }));
+  }
+
+  function handleWorkspaceArchived(workspace: WorkspaceRecord): void {
+    // Its folder is gone, so nothing more can run there.
+    if (store.active()?.cwd === workspace.path) showDraft(workspace.source);
+  }
+
   useEffect(() => {
     setLoadError(null);
     void Promise.all([window.deepcode.creds.load(), loadProjectPath()])
       .then(([credentials, path]) => {
         setHasKey(credentials.hasKey);
+        if (path) store.startDraft({ cwd: path });
         setProjectPath(path ?? null);
       })
       .catch((error) => setLoadError(String(error)));
-  }, [loadEpoch]);
+  }, [loadEpoch, store]);
 
   useEffect(() => {
     const offShim = window.deepcode.onUpdateDownloaded((info) => setUpdate(info));
@@ -277,7 +310,7 @@ export function App(): JSX.Element {
 
   async function handlePickProject(path: string): Promise<void> {
     await saveProjectPath(path);
-    setProjectPath(path);
+    showDraft(path);
   }
 
   if (loadError)
@@ -319,26 +352,34 @@ export function App(): JSX.Element {
   }
 
   // No project picked yet → folder picker overlay
-  if (!projectPath) {
+  if (!projectPath || !activeKey) {
     return <ProjectPickerOverlay onPicked={handlePickProject} />;
   }
 
   // Main shell: 3-column grid. The right column is a 48 px rail by default and
   // a 320 px panel when expanded — the `inspector-open` modifier widens the
   // grid track so the panel squeezes the chat stream rather than overlaying it.
-  const planCount = inspector.todos.filter((t) => t.status !== 'completed').length;
-  const usedTokens = inspector.usage.inputTokens + inspector.usage.outputTokens;
-  const contextFill = usedTokens > 0 ? usedTokens / contextWindowFor(inspector.model) : undefined;
+  const workspace = workspaceAt(workspaces.list, projectPath);
+  const planCount = conversation.todos.filter((t) => t.status !== 'completed').length;
+  const usedTokens = conversation.usage.inputTokens + conversation.usage.outputTokens;
+  const contextFill =
+    usedTokens > 0 ? usedTokens / contextWindowFor(conversation.model) : undefined;
 
   // The rail is always the last 64px column. A panel (file OR inspector) opens
   // to its left, widening the grid so it squeezes chat rather than overlaying.
   const changesShowing = changesOpen && !filesVisible;
-  const inspectorShowing = inspectorOpen && !filesVisible && !changesShowing;
+  const attentionShowing =
+    capabilities.attention && attentionOpen && !filesVisible && !changesShowing;
+  const inspectorShowing = inspectorOpen && !filesVisible && !changesShowing && !attentionShowing;
   // The Changes panel reuses the file panel's wider grid track — it shows diff
   // hunks and needs the same room.
   const shellClass =
     'app-shell' +
-    (filesVisible || changesShowing ? ' file-open' : inspectorShowing ? ' inspector-open' : '');
+    (filesVisible || changesShowing
+      ? ' file-open'
+      : inspectorShowing || attentionShowing
+        ? ' inspector-open'
+        : '');
   // Name of the right-side panel currently showing — surfaced in the otherwise
   // empty macOS titlebar strip so the rail toggles gain a visible, labeled echo.
   const activePanelName = filesVisible
@@ -347,7 +388,9 @@ export function App(): JSX.Element {
       ? 'Changes'
       : inspectorShowing
         ? 'Inspector'
-        : null;
+        : attentionShowing
+          ? 'Needs me'
+          : null;
 
   return (
     <div className={shellClass}>
@@ -358,20 +401,23 @@ export function App(): JSX.Element {
       )}
       {update && <UpdateBanner info={update} />}
       <Sidebar
-        key={`sb-${sidebarEpoch}`}
         projectPath={projectPath}
         activeSessionId={activeSessionId}
-        navigationLocked={navigationLocked}
-        onMutationBusyChange={handleMutationBusyChange}
+        statuses={statuses}
+        refreshKey={revision}
+        lockReason={lockReason}
+        workspaces={capabilities.workspaces ? workspaces : undefined}
+        onMutation={setMutating}
         onBrowseSessions={() => setScreen('sessions')}
-        onPickSession={resumeSession}
+        onPickSession={openSession}
         onNewSession={startNewSession}
+        onNewSessionIn={newSessionIn}
+        onNewWorkspace={handleNewWorkspace}
+        onWorkspaceArchived={handleWorkspaceArchived}
         onSwitchProject={() => {
-          if (isNavigationLocked()) return;
-          startNewSession();
-          setProjectPath(null);
+          if (!isNavigationLocked()) setProjectPath(null);
         }}
-        onSessionRemoved={resetSession}
+        onSessionRemoved={handleSessionRemoved}
       />
       <main className="chat-main" aria-label="DeepCode workspace">
         {navigationError && (
@@ -391,33 +437,37 @@ export function App(): JSX.Element {
             <button type="button" onClick={() => setScreen('repl')}>
               ← Back to conversation
             </button>
-            {turnBusy && <span role="status">A turn is active · return to respond or stop</span>}
+            {conversation.busy && (
+              <span role="status">A turn is active · return to respond or stop</span>
+            )}
           </div>
         )}
         <div
           className="conversation-view"
-          inert={switching || mutationBusy || reviewStarting}
+          inert={
+            lockReason !== null ||
+            (mutating !== null && (mutating === activeSessionId || mutating === projectPath))
+          }
           hidden={screen !== 'repl'}
-          key={`repl-${replEpoch}`}
+          key={activeKey}
         >
           <ReplScreen
+            store={store}
+            conversationKey={activeKey}
             projectPath={projectPath}
+            workspace={workspace}
+            focusComposer={activeKey === focusKey}
             onNavigate={setScreen}
-            onTurnComplete={() => setSidebarEpoch((value) => value + 1)}
-            onSessionStarted={setActiveSessionId}
-            onNewSession={startNewSession}
-            initialMessages={resumedMessages}
-            onInspector={handleInspector}
+            onClear={() => showDraft(projectPath, { fresh: true })}
             onOpenFile={openFile}
-            onBusyChange={handleTurnBusyChange}
           />
         </div>
         {screen === 'sessions' && (
           <SessionsScreen
             projectPath={projectPath}
             activeSessionId={activeSessionId}
-            navigationLocked={navigationLocked}
-            onPick={resumeSession}
+            lockReason={lockReason}
+            onPick={openSession}
             onNew={startNewSession}
           />
         )}
@@ -430,7 +480,7 @@ export function App(): JSX.Element {
       {changesShowing ? (
         <ChangesPanel
           state={changes.state}
-          actionsDisabled={navigationLocked}
+          actionsDisabled={lockReason !== null || conversation.busy}
           width={fp.state.width}
           onRefresh={() => void changes.refresh()}
           onToggleFile={changes.toggleFile}
@@ -453,16 +503,37 @@ export function App(): JSX.Element {
           onSelectHistory={fp.selectHistory}
           onResizeStart={onFilePanelResizeStart}
         />
+      ) : attentionShowing ? (
+        <AttentionPanel
+          attention={attention}
+          workspaces={workspaces.list}
+          activeSessionId={screen === 'repl' && !panelCovers ? activeSessionId : null}
+          onReply={(item, reply) => store.resolve(item, reply)}
+          onOpen={(id) => {
+            if (panelCovers) setAttentionOpen(false);
+            void openSession(id);
+          }}
+          onCollapse={() => setAttentionOpen(false)}
+        />
       ) : inspectorShowing ? (
         <InspectorPanel
           projectPath={projectPath}
-          data={inspector}
+          data={conversation}
           focusSection={null}
           onCollapse={() => setInspectorOpen(false)}
           onOpenFile={openFile}
         />
       ) : null}
       <InspectorRail
+        attention={
+          capabilities.attention
+            ? {
+                active: attentionShowing,
+                waiting: attention.items.filter(isBlocking).length,
+                onToggle: toggleAttention,
+              }
+            : undefined
+        }
         inspectorActive={inspectorShowing}
         filesActive={filesVisible}
         changesActive={changesShowing}

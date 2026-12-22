@@ -1,0 +1,363 @@
+// One conversation's state, and how agent events change it.
+//
+// The REPL used to hold this in component state, so a turn's output existed
+// only while its conversation was on screen. Kept here as plain data, every
+// thread has its own transcript, running turn, pending requests and usage, and
+// an event for one can only ever touch that one.
+//
+// Pure: no React, no protocol calls. session-store.ts owns the collection.
+
+import { readToolLocations } from '@deepcode/core/dist/tools/presentation.js';
+import { estimateCost } from '@deepcode/core/dist/providers/pricing.js';
+import type { AttentionItem } from '@deepcode/protocol';
+import type { PendingInteraction } from './protocol-agent.js';
+import {
+  appendReasoningDelta,
+  appendTextDelta,
+  appendToolUse,
+  attachToolResult,
+  finalizeStreaming,
+  pickTarget,
+  type Msg,
+} from './repl-stream.js';
+import type { AgentMode, Effort } from './slash-commands.js';
+import type { TodoItem } from '../types/inspector.js';
+
+/** The renderer event bus, as the reducer reads it. */
+export interface AgentEvt {
+  kind: 'event' | 'turn_done';
+  threadId: string;
+  turnId: string;
+  type?: string;
+  text?: string;
+  name?: string;
+  input?: Record<string, unknown>;
+  result?: { content: string; isError?: boolean; data?: Record<string, unknown> };
+  error?: string;
+  stopReason?: string;
+  // usage event — emitted per provider round-trip with that turn's token counts
+  inputTokens?: number;
+  outputTokens?: number;
+  reasoningTokens?: number;
+  cacheReadTokens?: number;
+  // permission_request fields
+  requestId?: string;
+  toolName?: string;
+  reason?: string;
+  // ask_user fields (AskUserQuestion tool)
+  question?: string;
+  options?: Array<{ label: string; description: string }>;
+  multiSelect?: boolean;
+  // tool_use carries id; we use it on tool_result to attach output to the right card
+  id?: string;
+  // review_finding / review_action
+  payload?: Record<string, unknown>;
+}
+
+interface InteractionBase {
+  requestId: string;
+  turnId: string;
+  /** A reply is on its way to the server. */
+  responding: boolean;
+  error: string | null;
+}
+
+export interface PendingApproval extends InteractionBase {
+  kind: 'approval';
+  toolName: string;
+  reason: string;
+}
+
+export interface PendingQuestion extends InteractionBase {
+  kind: 'question';
+  question: string;
+  options: Array<{ label: string; description: string }>;
+  multiSelect?: boolean;
+  /** The half-written reply, so leaving the conversation does not lose it. */
+  choices: string[];
+  answer: string;
+}
+
+export type Interaction = PendingApproval | PendingQuestion;
+
+export interface Conversation {
+  /** Identity in the renderer. A new conversation has one before it has a thread. */
+  readonly key: string;
+  readonly threadId: string | null;
+  readonly cwd: string;
+  readonly messages: Msg[];
+  /** Unsent composer text. */
+  readonly draft: string;
+  readonly busy: boolean;
+  readonly activeTurnId: string | null;
+  readonly cancelling: boolean;
+  readonly outcome: string;
+  /** Requests the turn is waiting on, oldest first. */
+  readonly interactions: Interaction[];
+  /** Latest round-trip, ≈ the context footprint. */
+  readonly usage: { inputTokens: number; outputTokens: number };
+  /** Spend across every billed round-trip (¥); null once a price is unknown. */
+  readonly costYuan: number | null;
+  readonly recentFiles: string[];
+  readonly todos: TodoItem[];
+  readonly model: string;
+  readonly mode: AgentMode;
+  readonly effort: Effort;
+  /** The settings defaults were applied, or the user chose something else. */
+  readonly configured: boolean;
+  readonly findings: Record<string, unknown>[];
+  readonly reviewActions: Record<string, unknown>[];
+  /** Turns the transcript accounts for. */
+  readonly turnIds: string[];
+  /** Joined mid-turn: what the turn said before that is not in the transcript. */
+  readonly partial: boolean;
+  /** How a turn ended while another conversation was on screen. */
+  readonly unseen: 'finished' | 'failed' | null;
+}
+
+const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit']);
+const MAX_RECENT_FILES = 8;
+
+export function emptyConversation(key: string, cwd: string): Conversation {
+  return {
+    key,
+    threadId: null,
+    cwd,
+    messages: [],
+    draft: '',
+    busy: false,
+    activeTurnId: null,
+    cancelling: false,
+    outcome: 'Ready',
+    interactions: [],
+    usage: { inputTokens: 0, outputTokens: 0 },
+    costYuan: 0,
+    recentFiles: [],
+    todos: [],
+    model: 'deepseek-chat',
+    mode: 'default',
+    // 'high' (6k output) by default — 'medium' (3k) truncates multi-file writes.
+    effort: 'high',
+    configured: false,
+    findings: [],
+    reviewActions: [],
+    turnIds: [],
+    partial: false,
+    unseen: null,
+  };
+}
+
+/** Append a breadcrumb the conversation shows but the model never sees. */
+export function withNote(conversation: Conversation, text: string, level?: 'error'): Conversation {
+  return {
+    ...conversation,
+    messages: [...conversation.messages, { role: 'system', text, ...(level ? { level } : {}) }],
+  };
+}
+
+export function reduceConversation(state: Conversation, event: AgentEvt): Conversation {
+  if (event.kind === 'turn_done') return finishTurn(state, event);
+  switch (event.type) {
+    case 'turn_started':
+      return {
+        ...state,
+        busy: true,
+        activeTurnId: event.turnId,
+        turnIds: withTurn(state.turnIds, event.turnId),
+        unseen: null,
+      };
+    case 'text_delta':
+      return { ...state, messages: appendTextDelta(state.messages, event.text ?? '') };
+    case 'thinking_delta':
+      return { ...state, messages: appendReasoningDelta(state.messages, event.text ?? '') };
+    case 'tool_use':
+      return startTool(state, event);
+    case 'tool_result':
+      return {
+        ...state,
+        messages: attachToolResult(
+          state.messages,
+          event.id ?? '',
+          event.result?.content ?? '',
+          event.result?.isError ? 'err' : 'ok',
+          readToolLocations(event.result?.data),
+        ),
+      };
+    case 'usage':
+      return bill(state, event);
+    case 'error':
+      return withNote(state, `✕ ${event.error ?? 'unknown error'}`, 'error');
+    case 'permission_request':
+      if (!event.requestId || !event.toolName) return state;
+      return withInteraction(state, {
+        ...interactionBase(event.requestId, event.turnId),
+        kind: 'approval',
+        toolName: event.toolName,
+        reason: event.reason ?? `Approve ${event.toolName}?`,
+      });
+    case 'ask_user':
+      if (!event.requestId || !event.question) return state;
+      return withInteraction(state, {
+        ...interactionBase(event.requestId, event.turnId),
+        kind: 'question',
+        question: event.question,
+        options: event.options ?? [],
+        multiSelect: event.multiSelect,
+        choices: [],
+        answer: '',
+      });
+    case 'review_finding':
+      return { ...state, findings: withPayload(state.findings, event.payload, 'findingId') };
+    case 'review_action':
+      return {
+        ...state,
+        reviewActions: withPayload(state.reviewActions, event.payload, 'actionId'),
+      };
+    default:
+      return state;
+  }
+}
+
+function finishTurn(state: Conversation, event: AgentEvt): Conversation {
+  // An ending for a turn this conversation has moved on from changes nothing.
+  if (state.activeTurnId !== null && state.activeTurnId !== event.turnId) return state;
+  const interrupted = event.stopReason === 'aborted';
+  return {
+    ...state,
+    busy: false,
+    activeTurnId: null,
+    cancelling: false,
+    interactions: [],
+    outcome: interrupted ? 'Interrupted' : event.stopReason === 'error' ? 'Failed' : 'Completed',
+    messages: finalizeStreaming(state.messages, interrupted),
+    turnIds: withTurn(state.turnIds, event.turnId),
+  };
+}
+
+function startTool(state: Conversation, event: AgentEvt): Conversation {
+  const name = event.name ?? '?';
+  const input = event.input ?? {};
+  const file = input.file_path;
+  const todos = (input as { todos?: unknown }).todos;
+  return {
+    ...state,
+    messages: appendToolUse(state.messages, {
+      toolId: event.id ?? `tu-${Date.now()}`,
+      name,
+      input,
+      target: pickTarget(input),
+      status: 'running',
+    }),
+    // Inspector: Recent files — dedupe, most-recent-first, capped.
+    recentFiles:
+      FILE_WRITE_TOOLS.has(name) && typeof file === 'string'
+        ? [file, ...state.recentFiles.filter((f) => f !== file)].slice(0, MAX_RECENT_FILES)
+        : state.recentFiles,
+    // Inspector: Plan — TodoWrite carries the full list in its input.
+    todos: name === 'TodoWrite' && Array.isArray(todos) ? (todos as TodoItem[]) : state.todos,
+  };
+}
+
+function bill(state: Conversation, event: AgentEvt): Conversation {
+  // Emitted once per provider round-trip. The token counts arrive as top-level
+  // fields (inputTokens/outputTokens), NOT under `input` — reading the wrong
+  // field is why the ctx bar + cost were stuck at 0.
+  const inputTokens = event.inputTokens ?? 0;
+  const outputTokens = event.outputTokens ?? 0;
+  // estimateCost credits cheaper cache-hit input tokens (¥0.1/M vs ¥1/M) and
+  // applies the right per-model output + reasoning rates. The model is this
+  // conversation's own: another one may be running something dearer.
+  const cost = estimateCost(
+    {
+      inputTokens,
+      outputTokens,
+      reasoningTokens: event.reasoningTokens ?? 0,
+      cacheReadTokens: event.cacheReadTokens ?? 0,
+    },
+    state.model,
+  );
+  return {
+    ...state,
+    // The latest turn's input ≈ the current context footprint: overwrite it.
+    usage: { inputTokens, outputTokens },
+    // Cost bills every turn, so it accrues across the whole conversation.
+    costYuan: state.costYuan === null || !cost.available ? null : state.costYuan + cost.totalYuan,
+  };
+}
+
+function withTurn(turnIds: string[], turnId: string): string[] {
+  return turnIds.includes(turnId) ? turnIds : [...turnIds, turnId];
+}
+
+/** Findings and actions can be replayed when a thread is re-read; keep one. */
+function withPayload(
+  list: Record<string, unknown>[],
+  payload: Record<string, unknown> | undefined,
+  id: string,
+): Record<string, unknown>[] {
+  if (!payload || list.some((entry) => entry[id] === payload[id])) return list;
+  return [...list, payload];
+}
+
+// ── Requests waiting on the user ─────────────────────────────────────────
+
+function interactionBase(requestId: string, turnId: string): InteractionBase {
+  return { requestId, turnId, responding: false, error: null };
+}
+
+export function withInteraction(state: Conversation, interaction: Interaction): Conversation {
+  if (state.interactions.some((known) => known.requestId === interaction.requestId)) return state;
+  return { ...state, interactions: [...state.interactions, interaction] };
+}
+
+/** A request the agent layer kept while no conversation was loaded for it. */
+export function interactionFromPending(pending: PendingInteraction): Interaction {
+  const base = interactionBase(pending.requestId, pending.turnId);
+  return pending.kind === 'approval'
+    ? { ...base, kind: 'approval', toolName: pending.toolName, reason: pending.reason }
+    : {
+        ...base,
+        kind: 'question',
+        question: pending.question,
+        options: pending.options,
+        multiSelect: pending.multiSelect,
+        choices: [],
+        answer: '',
+      };
+}
+
+/** The same request as the queue describes it; null when nothing is asked. */
+export function interactionFromAttention(item: AttentionItem): Interaction | null {
+  if (item.kind === 'approval') return interactionFromPending(item);
+  if (item.kind === 'question') return interactionFromPending({ ...item, kind: 'user-input' });
+  return null;
+}
+
+/**
+ * The request to show. The newest one still needing an answer: while a reply is
+ * in flight the agent may already be asking the next thing. Earlier requests
+ * stay queued behind it and come back once it settles.
+ */
+export function currentInteraction(state: Conversation): Interaction | null {
+  const open = state.interactions.filter((interaction) => !interaction.responding);
+  return open.at(-1) ?? state.interactions.at(-1) ?? null;
+}
+
+// ── What a conversation looks like from outside ──────────────────────────
+
+export type ConversationStatus = 'approval' | 'question' | 'running' | 'failed' | 'finished';
+
+/** Null when there is nothing to say about a conversation that is not open. */
+export function conversationStatus(state: Conversation): ConversationStatus | null {
+  const waiting = currentInteraction(state);
+  if (waiting) return waiting.kind;
+  return state.busy ? 'running' : state.unseen;
+}
+
+export function conversationActivity(state: Conversation): string {
+  if (state.cancelling) return 'Cancelling';
+  const waiting = currentInteraction(state);
+  if (waiting) return waiting.kind === 'approval' ? 'Awaiting approval' : 'Awaiting input';
+  if (state.busy) return state.activeTurnId ? 'Working' : 'Starting';
+  return state.outcome;
+}

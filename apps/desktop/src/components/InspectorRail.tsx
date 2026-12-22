@@ -2,6 +2,7 @@
 //
 // Each icon opens its OWN distinct right-side panel (VS Code activity-bar
 // model), so it's no longer "everything opens the inspector":
+//   • ◔ Needs me  — what every session is waiting on; only when the server has it
 //   • ⓘ Inspector — plan / context / recent files / session (toggles the panel)
 //   • ▤ Files     — the file preview panel (Source / Diff / History)
 //   • ⑂ Changes   — review findings + the working-tree diff (apply / revert)
@@ -11,6 +12,13 @@
 import type { JSX } from 'react';
 
 interface InspectorRailProps {
+  /** Absent when the app-server does not serve the needs-me queue. */
+  attention?: {
+    active: boolean;
+    /** Requests an agent is stopped on. */
+    waiting: number;
+    onToggle: () => void;
+  };
   /** Inspector panel is the visible right panel. */
   inspectorActive: boolean;
   /** File preview panel is the visible right panel. */
@@ -32,6 +40,7 @@ interface InspectorRailProps {
 }
 
 export function InspectorRail({
+  attention,
   inspectorActive,
   filesActive,
   changesActive,
@@ -57,6 +66,24 @@ export function InspectorRail({
 
   return (
     <aside className="inspector-rail" aria-label="Workspace panels">
+      {attention && (
+        <button
+          type="button"
+          className={'rail-btn' + (attention.active ? ' active' : '')}
+          aria-pressed={attention.active}
+          aria-label={`Needs me, ${attention.waiting} waiting`}
+          title="Needs me — approvals, questions and results across sessions"
+          onClick={attention.onToggle}
+        >
+          <IconAttention />
+          <span className="rail-label">Needs me</span>
+          {attention.waiting > 0 && (
+            <span className="dot-badge waiting">
+              {attention.waiting > 99 ? '99+' : attention.waiting}
+            </span>
+          )}
+        </button>
+      )}
       <button
         type="button"
         className={'rail-btn' + (inspectorActive ? ' active' : '')}
@@ -107,6 +134,26 @@ export function InspectorRail({
         <span className="rail-label">Settings</span>
       </button>
     </aside>
+  );
+}
+
+/** Needs me — a tray with something in it. */
+function IconAttention(): JSX.Element {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.2 9.4 4 3.4h8l1.8 6v3.2a.7.7 0 0 1-.7.7H2.9a.7.7 0 0 1-.7-.7Z" />
+      <path d="M2.4 9.4h3.1c.3 1.2 1.2 1.9 2.5 1.9s2.2-.7 2.5-1.9h3.1" />
+    </svg>
   );
 }
 

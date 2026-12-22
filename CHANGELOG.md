@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Desktop sessions run side by side. Switching sessions, starting a new one or changing project no longer waits for the running turn; each session keeps its own transcript, draft, pending approval and usage, and the sidebar shows which ones are working, waiting or done.
+- Desktop "Needs me" panel and workspace groups in the sidebar, shown only when the app-server declares the `attention` and `workspaces` capabilities.
+
 ## [0.5.3] — 2026-11-18
 
 ### Added
