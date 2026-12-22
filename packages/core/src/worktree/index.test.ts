@@ -84,6 +84,15 @@ describe('createWorktree / removeWorktree', () => {
     runOrFail('git', ['worktree', 'remove', '--force', h.path], src);
   });
 
+  it('refuses to remove untracked files the user configured Git not to show', async () => {
+    const h = await createWorktree({ source: src, parentDir: parent });
+    runOrFail('git', ['config', 'status.showUntrackedFiles', 'no'], src);
+    await fs.writeFile(join(h.path, 'new.txt'), 'unsaved work');
+
+    await expect(removeWorktree(h)).rejects.toThrow(/untracked/);
+    expect(await fs.readFile(join(h.path, 'new.txt'), 'utf8')).toBe('unsaved work');
+  });
+
   it('honors baseRef from config', async () => {
     // Make a second commit, then branch from the FIRST.
     runOrFail('git', ['tag', 'v0'], src);

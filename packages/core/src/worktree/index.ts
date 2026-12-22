@@ -101,7 +101,10 @@ export async function removeWorktree(handle: WorktreeHandle): Promise<void> {
       // Missing or unreadable managed link: let Git perform the final check.
     }
   }
-  runGit(handle.source, ['worktree', 'remove', handle.path]);
+  // Git asks `git status` whether the worktree is clean, and that obeys the
+  // user's config: with `status.showUntrackedFiles=no` it would call a worktree
+  // full of new files clean, and delete them.
+  runGit(handle.source, ['-c', 'status.showUntrackedFiles=all', 'worktree', 'remove', handle.path]);
 }
 
 function runGit(cwd: string, args: string[]): void {
