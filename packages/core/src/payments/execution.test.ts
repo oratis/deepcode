@@ -26,10 +26,11 @@ import { connectMcpServer, type McpClientHandle } from '../mcp/client.js';
 import type { Provider } from '../providers/types.js';
 import { ToolExecutionService, type ToolExecutionOptions } from '../runtime/tool-execution.js';
 import { RuntimeHost } from '../runtime/host.js';
+import { AskUserQuestionTool } from '../tools/ask-user.js';
 import { ToolRegistry } from '../tools/registry.js';
 import { TaskTool } from '../tools/task.js';
 import { WebFetchTool } from '../tools/web-fetch.js';
-import type { ToolResult } from '../types.js';
+import type { ToolContext, ToolHandler, ToolResult } from '../types.js';
 import { PaymentLedger } from './ledger.js';
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -378,6 +379,99 @@ describe('who can approve a payment', () => {
     const { content } = (await paidTool.execute.mock.results[0]!.value) as ToolResult;
     expect(content).toContain('a tool started by a hook cannot pay');
     expect(approval).not.toHaveBeenCalled();
+  });
+});
+
+describe('the tool deadline', () => {
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const deadline = (ms: number) => ({ toolDeadlines: { defaultMs: ms } });
+  /** Does `work`, then hangs until it is stopped. */
+  const hanging = (work: (ctx: ToolContext) => Promise<unknown>): ToolHandler => ({
+    name: 'Hanging',
+    definition: { name: 'Hanging', description: '', inputSchema: {} },
+    execute: async (_input, ctx) => {
+      await work(ctx);
+      return new Promise((_, reject) =>
+        ctx.signal!.addEventListener('abort', () => reject(new Error('stopped'))),
+      );
+    },
+  });
+  const askToPay = (ctx: ToolContext) =>
+    ctx.payments!.authorize(
+      { channel: 'http', url: `${origin}/data`, quote: encode(quote(`${origin}/data`)) },
+      ctx.signal,
+    );
+
+  it('stands still while a payment waits for an answer or behind another prompt', async () => {
+    // Long enough to pay on a busy machine; both waits together are longer.
+    const limit = 4000;
+    const approval = vi.fn<Approval>(async () => {
+      if (approval.mock.calls.length === 1) await sleep(limit + 300);
+      return true;
+    });
+    const tools = service({ approval, ...deadline(limit) });
+    const results = await Promise.all([fetchPath(tools, '/1', 'a'), fetchPath(tools, '/2', 'b')]);
+    for (const result of results) expect(result.content).toContain('premium data');
+    expect(await ledger()).toMatchObject([{ state: 'settled' }, { state: 'settled' }]);
+  });
+
+  it('still stops a tool that hangs before asking', async () => {
+    handler = () => undefined;
+    const approval = yes();
+    const result = await fetchPath(service({ approval, ...deadline(300) }));
+    expect(result.content).toContain('did not return within');
+    expect(approval).not.toHaveBeenCalled();
+  });
+
+  it('still stops a tool that hangs after the answer', async () => {
+    let answered = 0;
+    const approval = vi.fn<Approval>(async () => {
+      await sleep(700);
+      answered = performance.now();
+      return false;
+    });
+    const tools = new ToolRegistry([hanging(askToPay)]);
+    const result = await service({ approval, tools, ...deadline(500) }).run('Hanging', {}, 'call');
+    expect(result.content).toContain('did not return within');
+    // Stopped by its own clock after the answer, not by one that ran out meanwhile.
+    expect(answered).toBeGreaterThan(0);
+    expect(performance.now() - answered).toBeGreaterThan(50);
+    expect(await signer.runs()).toBe(0);
+  });
+
+  it('treats a question to the user the same way', async () => {
+    const askUser = async () => {
+      await sleep(700);
+      return 'blue';
+    };
+    const input = { question: 'Which?', options: [] };
+    const asking = service({
+      askUser,
+      tools: new ToolRegistry([AskUserQuestionTool]),
+      ...deadline(500),
+    });
+    expect(await asking.run('AskUserQuestion', input, 'call')).toMatchObject({ content: 'blue' });
+    const tool = hanging((ctx) => ctx.askUser!({ question: 'Which?', options: [] }));
+    const hung = service({ askUser, tools: new ToolRegistry([tool]), ...deadline(500) });
+    expect((await hung.run('Hanging', {}, 'call')).content).toContain('did not return within');
+  });
+
+  it('lets a cancelled turn end the wait at once, and a late yes signs nothing', async () => {
+    let answer!: (value: boolean) => void;
+    const approval = vi.fn<Approval>(() => new Promise((resolve) => (answer = resolve)));
+    const controller = new AbortController();
+    const waiting = fetchPath(service({ approval, signal: controller.signal, ...deadline(5000) }));
+    const outcome = waiting.catch((error: Error) => error);
+    await vi.waitFor(() => expect(approval).toHaveBeenCalled(), 5000);
+    const cancelled = performance.now();
+    controller.abort();
+    expect(await outcome).toBeInstanceOf(Error);
+    expect(performance.now() - cancelled).toBeLessThan(1500);
+    answer(true);
+    await sleep(200);
+    expect(await signer.runs()).toBe(0);
+    expect(await ledger()).toEqual([]);
+    expect(hits.filter((hit) => hit.payment)).toEqual([]);
   });
 });
 

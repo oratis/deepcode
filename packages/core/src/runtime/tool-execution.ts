@@ -70,6 +70,50 @@ function freezeInput(input: Record<string, unknown>): Record<string, unknown> {
   return copy;
 }
 
+/**
+ * The deadline of one tool call. It is there for a tool that hangs, not for a
+ * person who takes their time, so it stands still while one is being asked.
+ */
+class DeadlineClock {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private startedAt = 0;
+  private asking = 0;
+  private closed = false;
+
+  constructor(
+    private remaining: number | undefined,
+    private readonly expire: () => void,
+  ) {
+    this.start();
+  }
+
+  async whileAsking<T>(ask: () => Promise<T>): Promise<T> {
+    if (this.asking++ === 0) this.stop();
+    try {
+      return await ask();
+    } finally {
+      if (--this.asking === 0) this.start();
+    }
+  }
+
+  close(): void {
+    this.closed = true;
+    clearTimeout(this.timer);
+  }
+
+  private start(): void {
+    if (this.remaining === undefined || this.closed) return;
+    this.startedAt = performance.now();
+    this.timer = setTimeout(this.expire, this.remaining);
+  }
+
+  private stop(): void {
+    clearTimeout(this.timer);
+    if (this.remaining !== undefined)
+      this.remaining = Math.max(0, this.remaining - (performance.now() - this.startedAt));
+  }
+}
+
 /** One policy, execution and settlement path for every host and engine. */
 export class ToolExecutionService {
   readonly signal: AbortSignal;
@@ -293,7 +337,7 @@ export class ToolExecutionService {
    * nested in; more than itself means a hook made the call, and a hook is not
    * the user asking for something.
    */
-  private paymentsFor(call: PreparedToolCall): PaymentBroker | undefined {
+  private paymentsFor(call: PreparedToolCall, clock: DeadlineClock): PaymentBroker | undefined {
     const { payments, session } = this.options;
     if (payments?.config.enabled !== true) return undefined;
     const nested = (stack.getStore()?.size ?? 0) > 1;
@@ -303,7 +347,7 @@ export class ToolExecutionService {
       approve: async (request, signal) =>
         nested
           ? 'a tool started by a hook cannot pay'
-          : this.approvePayment(call.id, request, signal ?? this.signal),
+          : clock.whileAsking(() => this.approvePayment(call.id, request, signal ?? this.signal)),
     });
   }
 
@@ -533,23 +577,27 @@ export class ToolExecutionService {
     const ms = resolveToolDeadlineMs(call.name, call.input, this.options.toolDeadlines);
     const controller = new AbortController();
     const signal = AbortSignal.any([callerSignal, controller.signal]);
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let clock!: DeadlineClock;
     let abort!: () => void;
     const interrupted = new Promise<'deadline' | 'aborted'>((resolve) => {
       abort = () => resolve('aborted');
       callerSignal.addEventListener('abort', abort, { once: true });
-      if (ms !== undefined)
-        timer = setTimeout(() => {
-          resolve('deadline');
-          controller.abort();
-        }, ms);
+      clock = new DeadlineClock(ms, () => {
+        resolve('deadline');
+        controller.abort();
+      });
     });
-    const payments = this.paymentsFor(call);
+    const payments = this.paymentsFor(call, clock);
+    const { askUser } = this.context;
+    const context: ToolContext = {
+      ...this.context,
+      signal,
+      payments,
+      askUser: askUser && ((request) => clock.whileAsking(() => askUser(request))),
+    };
     const execution = Promise.resolve().then(() => {
       this.check(signal);
-      return this.withInvocation(signal, () =>
-        handler.execute(call.input, { ...this.context, signal, payments }),
-      );
+      return this.withInvocation(signal, () => handler.execute(call.input, context));
     });
     try {
       const result = await Promise.race([execution, interrupted]);
@@ -567,7 +615,7 @@ export class ToolExecutionService {
       }
       return result;
     } finally {
-      clearTimeout(timer);
+      clock.close();
       callerSignal.removeEventListener('abort', abort);
     }
   }

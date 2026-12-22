@@ -4,10 +4,13 @@
 // deciding or a signer is running — so waiting for it is normally instant.
 //
 // `link()` publishes a complete owner file in one step and fails if one exists.
-// The delicate part is a lock whose owner died: two processes that both notice
-// must not end up removing each other's fresh lock. So removing the lock of owner
-// X first requires creating `lock.dead.X`, which exactly one process can do, and
-// which is never deleted. If creating it succeeds, the lock is still X's.
+// The delicate part is a lock whose owner died: whoever removes it must be sure
+// that it is still the dead owner's, and not one taken since. So removing the lock
+// of owner X first links it to `lock.dead.X`, which only one process can do, and
+// then reads that link. It names the very file that was the lock at that moment.
+// If that is X's, nobody else can remove or replace it: X is dead, and everyone
+// else needs the same link. If it is not, X had released it and someone new holds
+// it, so it stays.
 
 import { randomUUID } from 'node:crypto';
 import { link, readFile, unlink, writeFile } from 'node:fs/promises';
@@ -35,28 +38,35 @@ function isAlive(pid: number): boolean {
   }
 }
 
-async function removeDeadLock(directory: string, path: string): Promise<void> {
-  let owner: Owner;
+/** Undefined when it was released meanwhile, or cannot be read. */
+async function readOwner(path: string): Promise<Owner | undefined> {
   try {
-    owner = JSON.parse(await readFile(path, 'utf8')) as Owner;
+    return JSON.parse(await readFile(path, 'utf8')) as Owner;
   } catch {
-    return; // released meanwhile, or unreadable: keep waiting, then give up
+    return undefined;
   }
+}
+
+async function removeDeadLock(directory: string, path: string): Promise<void> {
+  const owner = await readOwner(path);
   if (
-    !/^[a-f0-9-]{36}$/.test(owner?.token) ||
+    !owner ||
+    !/^[a-f0-9-]{36}$/.test(owner.token) ||
     !Number.isSafeInteger(owner.pid) ||
     owner.pid < 1 ||
     owner.host !== hostname() ||
     isAlive(owner.pid)
   )
     return;
+  const dead = join(directory, `lock.dead.${owner.token}`);
   try {
-    await link(path, join(directory, `lock.dead.${owner.token}`));
+    await link(path, dead);
   } catch (error) {
     if (hasCode(error, 'EEXIST') || hasCode(error, 'ENOENT')) return;
     throw error;
   }
-  await unlink(path);
+  const linked = await readOwner(dead);
+  await unlink(linked?.token === owner.token ? path : dead);
 }
 
 export async function withDirectoryLock<T>(
