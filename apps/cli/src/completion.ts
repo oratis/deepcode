@@ -62,6 +62,7 @@ const SUBCOMMANDS = [
   'cron',
   'contract',
   'ledger',
+  'payments',
   'scheduler',
   'setup-token',
   'completion',

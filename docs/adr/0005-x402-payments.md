@@ -2,7 +2,7 @@
 
 - 日期：2026-12-22
 - 状态：**Accepted，付款侧实施中；收款侧未决定**
-- 方案：[Web3 与加密货币支付接入方案](../WEB3_PAYMENTS_PLAN.md)
+- 方案：[Web3 与加密货币支付接入方案](../WEB3_PAYMENTS_PLAN.md)，用法：[用 USDC 支付付费资源](../web3-payments.md)
 
 ## 决策
 

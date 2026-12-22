@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Pay for web pages and MCP tools that answer HTTP 402, in USDC with x402. Off by default and testnet-only by default; every payment needs an approval that no permission mode can skip, limits are enforced across processes, and DeepCode never holds a private key. See `docs/web3-payments.md`.
+- `deepcode payments status` and `deepcode payments history`.
+
 ## [0.5.3] — 2026-11-18
 
 ### Added

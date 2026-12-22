@@ -71,6 +71,7 @@ decreasing order of operator severity:
 | 9   | Unattended job runs with a permissive mode inherited from interactive settings | Mitigated        | Trigger profile clamp + `onApprovalRequired`                                                                               |
 | 10  | User cannot audit or undo what the agent wrote                                 | Mitigated        | Change ledger + `deepcode ledger rollback` through the apply ceremony                                                      |
 | 11  | An MCP peer calls DeepCode's own tools without any policy                      | Mitigated        | `mcp serve` routes every call through `ToolExecutionService`; `ask` is refused (see below)                                 |
+| 12  | A server, a repository or the model spends the user's money                    | Partly mitigated | Payment broker: user-layer settings, per-payment approval, limits (see below); Bash can still run the signer               |
 
 ### `deepcode mcp serve` runs with nobody attached
 
@@ -96,6 +97,45 @@ Every call now goes through `ToolExecutionService` and its mandatory `dispatchTo
 The practical consequence: a peer can do what `permissions.allow` says it can,
 and nothing else. That is a real reduction in capability for anyone who was
 relying on the old behaviour, and it is the point.
+
+### Payments: who can spend
+
+With `payments.enabled`, a tool that is answered with HTTP 402 may pay in USDC
+through [x402](web3-payments.md). Off by default; the code is
+[`packages/core/src/payments`](../packages/core/src/payments/broker.ts).
+
+Three parties must not be able to spend: the **server** that wrote the quote, the
+**repository**, and the **model**.
+
+- **Settings come from the user layer only.** The loader drops `payments` from
+  project and local settings even in a trusted directory, and hosts read the user
+  layer directly, so `--settings` does not reach it either.
+- **Only a person can approve, one payment at a time.** The broker calls the
+  host's approval callback itself. Deny rules, hooks, plan mode and `dontAsk` can
+  refuse; `bypassPermissions`, allow rules, a hook's `allow` and the auto-mode
+  classifier cannot grant. `always` counts once and is never stored. A run without
+  an approver, a sub-agent and a tool started by a hook cannot pay.
+- **The prompt contains no server text.** Network, token contract, decimals and
+  EIP-712 domain come from a built-in table. A quote for another URL or another
+  MCP tool, a non-HTTPS address, or an unknown token is refused before anyone is
+  asked.
+- **DeepCode never holds a key.** It runs `signerCommand` without a shell, outside
+  the project directory, with a minimal environment, a time limit and an output
+  limit, and passes everything that came from a server on stdin.
+- **Limits fail closed.** An amount is reserved under a cross-process lock before
+  signing. Once signed it counts for 24 hours, whatever the server replies,
+  because the server can redeem the signature until it expires. A ledger that
+  cannot be read stops payments.
+- **A signature goes to one address once.** The paid request does not follow
+  redirects and passes the SSRF check again.
+
+**What this does not cover.** The limits are DeepCode's, not the wallet's. Anything
+that can start the signer can sign without them, and an approved Bash command is
+such a thing: the sandbox blocks writes to the ledger (unless the workspace
+contains the data directory) but not running a program the user can run. Reading the key material can be blocked with
+`sandbox.filesystem.denyRead`, for Bash only. That is why the user guide asks for a
+dedicated wallet with a small balance, and prefers signers that ask on their own
+screen. A settlement receipt is the server's claim and is not checked on chain.
 
 ### Residual risk: the file contract is policy, not a boundary
 

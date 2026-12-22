@@ -21,6 +21,8 @@ deepcode upgrade                        # CLI self-update
 | `-v`, `--version`        | Print version                                                       | M2 ✅     |
 | `doctor`                 | Health check (runtime, credentials, config provenance/trust/issues) | M2 ✅     |
 | `upgrade`                | Print `npm i -g @oratis/deepcode@latest` hint                       | M2 ✅     |
+| `payments status`        | x402 payment settings, limits and use ([guide](web3-payments.md))   | ✅        |
+| `payments history [n]`   | The latest payments; both take `--json`                             | ✅        |
 | `-p`, `--print <prompt>` | Headless one-shot                                                   | M8        |
 
 ## Session shaping
