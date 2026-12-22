@@ -19,6 +19,7 @@ import {
   AppBootstrap,
   ConfiguredProvider,
   loadProfileLayers,
+  runtimePayments,
 } from '@deepcode/core';
 import { capabilitiesFor, runAppServer } from '@deepcode/app-server';
 import { homedir } from 'node:os';
@@ -143,6 +144,7 @@ async function main(): Promise<number> {
       output: process.stdout,
       profileId: args.profile,
       home: process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode'),
+      payments: runtimePayments,
     });
     return 0;
   }

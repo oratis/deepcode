@@ -8,10 +8,9 @@
 // read out of a quote, so there is no path by which they reach an approval.
 
 import { Buffer } from 'node:buffer';
+import type { McpToolResult } from './port.js';
 
 export const X402_VERSION = 2;
-export const MCP_PAYMENT_META = 'x402/payment';
-export const MCP_RECEIPT_META = 'x402/payment-response';
 
 /** Base64 length. Node drops a response whose headers exceed 16 KiB anyway. */
 const MAX_HEADER_CHARS = 16 * 1024;
@@ -127,11 +126,7 @@ function parseOption(value: unknown): PaymentOption {
  * `content[0].text`; clients prefer the first. Only an error result counts, so a
  * tool that merely returns x402-shaped data is not mistaken for a bill.
  */
-export function mcpQuote(result: {
-  isError?: boolean;
-  structuredContent?: unknown;
-  content?: Array<{ type?: string; text?: string }>;
-}): unknown {
+export function mcpQuote(result: McpToolResult): unknown {
   if (result.isError !== true) return undefined;
   if (looksLikeQuote(result.structuredContent)) {
     return JSON.stringify(result.structuredContent).length <= MAX_MCP_QUOTE_CHARS

@@ -19,6 +19,8 @@
 | `deepcode -p`、定时任务、`mcp serve` | 否，没有人能批准                          |
 | 给 DeepSeek 等模型厂商充值           | 否，厂商不收加密货币，DeepCode 也改变不了 |
 
+能付款的程序是命令行、桌面端和 `deepcode app-server`。**VS Code 和其他通过 LSP 接入的编辑器不付款**：编辑器扩展有体积上限，没有带上付款代码。在那里即使打开了 `payments.enabled`，402 也只是普通错误。
+
 ## 配置
 
 写在**用户**设置 `~/.deepcode/settings.json` 里。项目里的 `payments` 和 `--settings` 传入的 `payments` 一律无效，所以仓库不能替你打开付款或提高上限。
@@ -117,7 +119,7 @@ Pay 0.01 USDC on Base Sepolia (testnet) to 0x2096…（完整地址） for https
 Paid from 0x857b…（完整地址）. It cannot be undone. Last 24 hours: 0 of 1 USDC used.
 ```
 
-主网会写明 `REAL MONEY`。在编辑器或桌面端选“总是允许”也只算这一次，不会写进规则。`permissions.deny` 里写 `payment.send` 可以全部拒绝，写 `payment.send(domain:example.com)` 可以拒绝某个网站；写进 `allow` 没有作用。
+主网会写明 `REAL MONEY`。在桌面端选“总是允许”也只算这一次，不会写进规则。`permissions.deny` 里写 `payment.send` 可以全部拒绝，写 `payment.send(domain:example.com)` 可以拒绝某个网站；写进 `allow` 没有作用。
 
 付款前 DeepCode 已经检查过：资产是该网络的官方 USDC 合约，网络在你的列表里，金额在上限内，报价对应的正是刚才请求的地址或工具。任何一条不满足就直接拒绝，不会来问你。
 
@@ -143,7 +145,7 @@ deepcode payments history --json
 
 同一个请求在上一笔签名过期前不会再付。过期后如果再试，批准提示会说明上一笔没有得到确认。
 
-付款途中按停止时，命令行会提示钱可能已经花了；桌面端和编辑器目前不显示这条提示，请查 `deepcode payments history`。
+付款途中按停止时，命令行会提示钱可能已经花了；桌面端目前不显示这条提示，请查 `deepcode payments history`。
 
 账本在 `~/.deepcode/payments/ledger.jsonl`，不含签名，也不记网址里的查询参数。它损坏时 DeepCode 会拒绝付款，而不是当作没花过钱。如果设了 `DEEPCODE_HOME`，app-server 用那个目录下的配置和账本，两处的上限分开计算。
 

@@ -7,7 +7,12 @@ import {
   HookTrustStore,
   loadSettings,
 } from '@deepcode/core/config';
-import { ConfiguredProvider, defaultModel, runtimePayments } from '@deepcode/core';
+import {
+  ConfiguredProvider,
+  defaultModel,
+  type LoadedSettings,
+  type RuntimePayments,
+} from '@deepcode/core';
 import {
   RuntimeHost,
   SAFE_READONLY_TOOLS,
@@ -19,9 +24,22 @@ import { SessionManager } from '@deepcode/core/sessions';
 import { RuntimeHostExecutor } from './runtime-executor.js';
 import { composeRuntime, resolveComposedMode } from './runtime-composition.js';
 
+/**
+ * `runtimePayments`, from a host that pays. A parameter and not an import,
+ * because the editor bundle starts here too and must not carry that code.
+ */
+export type PaymentsFactory = (
+  loaded: LoadedSettings,
+  directory: string,
+) => RuntimePayments | undefined;
+
 export function createDefaultTurnExecutor(
   home?: string,
-  options: { forceFileCredentials?: boolean; profileId?: RuntimeProfileId } = {},
+  options: {
+    forceFileCredentials?: boolean;
+    profileId?: RuntimeProfileId;
+    payments?: PaymentsFactory;
+  } = {},
 ): RuntimeHostExecutor {
   const trustStore = new DirectoryTrustStore({ directory: home });
   const hookTrustStore = new HookTrustStore({ directory: home });
@@ -79,7 +97,7 @@ export function createDefaultTurnExecutor(
           cwd,
         ),
         pluginDirs: composition.pluginDirs,
-        payments: runtimePayments(loaded, home ?? `${homedir()}/.deepcode`),
+        payments: options.payments?.(loaded, home ?? `${homedir()}/.deepcode`),
       });
       try {
         await host.bootstrap.start();

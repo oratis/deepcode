@@ -1,8 +1,10 @@
 // Paying for resources that answer HTTP 402, with x402 and USDC.
+// This file leads to all of the code that pays; ./port.ts leads to none of it.
 // Plan: docs/WEB3_PAYMENTS_PLAN.md · Docs: docs/web3-payments.md
 
 import type { LoadedSettings } from '../config/loader.js';
-import type { PaymentsConfig } from '../config/types.js';
+import { PaymentBroker } from './broker.js';
+import type { RuntimePayments } from './port.js';
 
 export { formatUsdc, parseUsdc } from './amount.js';
 export {
@@ -12,31 +14,13 @@ export {
   type PaymentAsset,
 } from './assets.js';
 export {
-  PAYMENT_ACTION,
-  PaymentBroker,
-  type AuthorizedPayment,
-  type PaymentApproval,
-  type PaymentBrokerOptions,
-  type PaymentDecision,
-  type PaymentOutcome,
-  type PaymentRequest,
-  type ToolPayments,
-} from './broker.js';
-export {
   PaymentLedger,
   paymentLedgerPath,
   type PaymentEntry,
   type PaymentState,
 } from './ledger.js';
 export { resolvePaymentPolicy, type PaymentPolicy } from './policy.js';
-export { mcpQuote, MCP_PAYMENT_META, MCP_RECEIPT_META } from './x402.js';
-
-/** What a host hands to the runtime. Absent means a 402 is an ordinary error. */
-export interface RuntimePayments {
-  config: PaymentsConfig;
-  /** DeepCode data directory, where the payment ledger lives. */
-  directory: string;
-}
+export { PAYMENT_ACTION, type RuntimePayments } from './port.js';
 
 /**
  * Take payment settings from the user's own file and nowhere else. The loader
@@ -48,5 +32,10 @@ export function runtimePayments(
   directory: string,
 ): RuntimePayments | undefined {
   const config = loaded.layers.user?.payments;
-  return config?.enabled === true ? { config: structuredClone(config), directory } : undefined;
+  if (config?.enabled !== true) return undefined;
+  const settings = structuredClone(config);
+  return {
+    open: ({ sessionId, approve }) =>
+      new PaymentBroker({ config: settings, directory, sessionId, approve }),
+  };
 }

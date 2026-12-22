@@ -20,11 +20,21 @@ import {
   type PaymentPolicy,
   type SelectedOption,
 } from './policy.js';
+import type {
+  AuthorizedPayment,
+  PaymentApproval,
+  PaymentDecision,
+  PaymentOutcome,
+  PaymentPort,
+  PaymentPortOptions,
+  PaymentRequest,
+} from './port.js';
 import { SIGNER_TIMEOUT_MS, signTypedData, transferTypedData } from './signer.js';
 import {
   buildPaymentPayload,
   encodePaymentHeader,
   fitsPaymentHeader,
+  mcpQuote,
   parseHttpQuote,
   parseHttpReceipt,
   parseQuote,
@@ -34,75 +44,15 @@ import {
   type TransferAuthorization,
 } from './x402.js';
 
-/** The name approvals, permission rules, hooks and capabilities know this by. */
-export const PAYMENT_ACTION = 'payment.send';
-
 /** A quote may ask for a longer-lived signature. It does not get one. */
 const MAX_VALIDITY_S = 600;
 /** Facilitators reject an authorization with less than this left. */
 const MIN_REMAINING_S = 6;
 
-export type PaymentRequest =
-  | {
-      channel: 'http';
-      /** The URL that answered 402, after redirects. */
-      url: string;
-      /** Value of its `PAYMENT-REQUIRED` header. */
-      quote: string | null;
-    }
-  | {
-      channel: 'mcp';
-      server: string;
-      tool: string;
-      args: Record<string, unknown>;
-      /** Absent for a stdio server, which is a local program the user configured. */
-      endpoint?: string;
-      quote: unknown;
-    };
-
-export type PaymentOutcome =
-  /** The signature never left: the amount is given back. */
-  | { kind: 'unsent' }
-  /** Sent, then no answer. */
-  | { kind: 'lost' }
-  | {
-      kind: 'answered';
-      /** The server asked for payment again instead of delivering. */
-      stillUnpaid: boolean;
-      /** `PAYMENT-RESPONSE` header, or the MCP `_meta` value. */
-      receipt: unknown;
-    };
-
-export interface AuthorizedPayment {
-  /** MCP `_meta["x402/payment"]`. */
-  payload: Record<string, unknown>;
-  /** HTTP `PAYMENT-SIGNATURE`. */
-  header: string;
-  /** Record what happened. Returns a sentence for the tool result. */
-  finish(outcome: PaymentOutcome): Promise<string>;
-}
-
-export type PaymentDecision =
-  { paid: true; payment: AuthorizedPayment } | { paid: false; message: string };
-
-/** What a tool sees. */
-export interface ToolPayments {
-  authorize(request: PaymentRequest, signal?: AbortSignal): Promise<PaymentDecision>;
-}
-
-export interface PaymentApproval {
-  /** Complete on its own: some clients show nothing else. Holds no server text. */
-  reason: string;
-  input: Record<string, unknown>;
-}
-
-export interface PaymentBrokerOptions {
+export interface PaymentBrokerOptions extends PaymentPortOptions {
   config: PaymentsConfig;
   /** DeepCode data directory. */
   directory: string;
-  sessionId?: string;
-  /** Undefined means a person said yes to exactly this payment. */
-  approve: (request: PaymentApproval, signal?: AbortSignal) => Promise<string | undefined>;
   /** Tests only. */
   now?: () => number;
   home?: string;
@@ -121,7 +71,8 @@ interface Target {
   input: Record<string, unknown>;
 }
 
-export class PaymentBroker implements ToolPayments {
+export class PaymentBroker implements PaymentPort {
+  readonly mcpQuote = mcpQuote;
   private readonly ledger: PaymentLedger;
   private readonly now: () => number;
   /** Signed payments whose outcome is not known yet, for whoever has to give up waiting. */
@@ -132,7 +83,6 @@ export class PaymentBroker implements ToolPayments {
     this.ledger = new PaymentLedger(options.directory, this.now);
   }
 
-  /** A warning when the call was cut off after a signature had been handed out. */
   openPaymentWarning(): string | undefined {
     return this.open.size > 0 ? [...this.open.values()].join('\n') : undefined;
   }

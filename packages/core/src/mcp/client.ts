@@ -17,12 +17,7 @@ import {
 } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { McpServerConfig } from '../config/types.js';
-import {
-  mcpQuote,
-  MCP_PAYMENT_META,
-  MCP_RECEIPT_META,
-  type ToolPayments,
-} from '../payments/index.js';
+import { MCP_PAYMENT_META, MCP_RECEIPT_META, type ToolPayments } from '../payments/port.js';
 import type { ToolContext, ToolDefinition, ToolHandler, ToolResult } from '../types.js';
 import { createMcpOAuthProvider, type DeepCodeOAuthProvider } from './oauth.js';
 
@@ -240,7 +235,7 @@ async function callPayableTool(
     )) as McpCallResult;
 
   const first = await call();
-  const quote = mcpQuote(first);
+  const quote = payments.mcpQuote(first);
   if (quote === undefined) return { result: first };
   const decision = await payments.authorize({ channel: 'mcp', ...target, args, quote }, signal);
   if (!decision.paid) return { result: first, note: decision.message };
@@ -255,7 +250,7 @@ async function callPayableTool(
   }
   const note = await payment.finish({
     kind: 'answered',
-    stillUnpaid: mcpQuote(result) !== undefined,
+    stillUnpaid: payments.mcpQuote(result) !== undefined,
     receipt: result._meta?.[MCP_RECEIPT_META],
   });
   return { result, note };

@@ -31,7 +31,9 @@ import { ToolRegistry } from '../tools/registry.js';
 import { TaskTool } from '../tools/task.js';
 import { WebFetchTool } from '../tools/web-fetch.js';
 import type { ToolContext, ToolHandler, ToolResult } from '../types.js';
+import { runtimePayments } from './index.js';
 import { PaymentLedger } from './ledger.js';
+import type { AuthorizedPayment, PaymentPort, RuntimePayments } from './port.js';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -85,12 +87,15 @@ afterEach(async () => {
   await rm(signer.home, { recursive: true, force: true });
 });
 
+const payingWith = (config: PaymentsConfig = {}) =>
+  runtimePayments({ layers: { user: { payments: paymentsConfig(signer, config) } } }, directory);
+
 function service(more: Partial<ToolExecutionOptions> = {}, config: PaymentsConfig = {}) {
   return new ToolExecutionService({
     cwd: directory,
     tools: new ToolRegistry([WebFetchTool]),
     mode: 'bypassPermissions',
-    payments: { config: paymentsConfig(signer, config), directory },
+    payments: payingWith(config),
     ...more,
   });
 }
@@ -127,12 +132,43 @@ describe('WebFetch and HTTP 402', () => {
 
   it('is an ordinary error when payments are off', async () => {
     const approval = yes();
-    for (const payments of [undefined, { config: {}, directory }]) {
+    for (const payments of [undefined, payingWith({ enabled: false })]) {
       const result = await fetchPath(service({ approval, payments }));
       expect(result).toMatchObject({ content: '{}', isError: true, data: { status: 402 } });
     }
     expect(approval).not.toHaveBeenCalled();
     expect(hits).toHaveLength(2);
+  });
+
+  it('pays nothing that this service did not ask a person about', async () => {
+    const payment: AuthorizedPayment = {
+      payload: {},
+      header: 'unapproved',
+      finish: async () => 'done',
+    };
+    const port: Omit<PaymentPort, 'authorize'> = {
+      mcpQuote: () => undefined,
+      openPaymentWarning: () => undefined,
+    };
+    const approval = vi.fn<Approval>(async () => false);
+    // One never asks, and one ignores the answer.
+    const silent = { open: () => ({ ...port, authorize: async () => ({ paid: true, payment }) }) };
+    const deaf: RuntimePayments = {
+      open: ({ approve }) => ({
+        ...port,
+        authorize: async () => {
+          await approve({ reason: 'pay', input: {} });
+          return { paid: true, payment };
+        },
+      }),
+    };
+    for (const payments of [silent as RuntimePayments, deaf]) {
+      const result = await fetchPath(service({ approval, payments }));
+      expect(result).toMatchObject({ isError: true });
+      expect(result.content).toMatch(/^Payment required, not paid: nobody approved it/);
+    }
+    expect(approval).toHaveBeenCalledTimes(1);
+    expect(hits.map((hit) => hit.payment)).toEqual([undefined, undefined]);
   });
 
   it('pays the address that asked, after redirects, and only that one', async () => {
@@ -627,7 +663,7 @@ describe('through a host', () => {
       mode: 'bypassPermissions',
       provider: provider(pick),
       disableLedger: true,
-      payments: { config: paymentsConfig(signer), directory },
+      payments: payingWith(),
     });
     try {
       return await host.run({

@@ -38,7 +38,7 @@
 
 ### 4.1 不接触私钥
 
-DeepCode 把 EIP-712 数据交给用户配置的 `signerCommand`（标准输入进、标准输出出），拿回签名。私钥留在用户自己的钱包工具里，例如 Foundry 的 keystore。好处是不需要引入 `viem`（解包后约 31 MB），也不会让 app-server 超出体积预算。
+DeepCode 把 EIP-712 数据交给用户配置的 `signerCommand`（标准输入进、标准输出出），拿回签名。私钥留在用户自己的钱包工具里，例如 Foundry 的 keystore。好处是不需要引入 `viem`（解包后约 31 MB），依赖也不会把 app-server 撑过体积预算。DeepCode 自己的付款代码约 20 KB，编辑器的包仍然放不下，所以由宿主传入：命令行、桌面端和 `deepcode app-server` 能付款，VS Code 与 LSP 不能。
 
 ### 4.2 策略
 

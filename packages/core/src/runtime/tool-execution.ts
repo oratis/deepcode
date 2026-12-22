@@ -8,7 +8,7 @@ import { applySpillPolicy } from '../spill/index.js';
 import { createLocalSpillStore } from '../spill/local.js';
 import { buildToolCallRecord, ledgerKindForTool, readPathFor } from '../ledger/record-tool-call.js';
 import { deadlineMessage, resolveToolDeadlineMs } from '../guard/tool-deadline.js';
-import { PAYMENT_ACTION, PaymentBroker, type PaymentApproval } from '../payments/index.js';
+import { PAYMENT_ACTION, type PaymentApproval, type PaymentPort } from '../payments/port.js';
 import type { ToolContext, ToolHandler, ToolResult } from '../types.js';
 
 export type ToolExecutionOptions = Pick<
@@ -336,19 +336,37 @@ export class ToolExecutionService {
    * The payment port for one tool call. `stack` holds the calls this one is
    * nested in; more than itself means a hook made the call, and a hook is not
    * the user asking for something.
+   *
+   * The host decides how a payment is made, but not whether: `approve` is ours,
+   * and a payment that comes back without having asked goes no further.
    */
-  private paymentsFor(call: PreparedToolCall, clock: DeadlineClock): PaymentBroker | undefined {
+  private paymentsFor(call: PreparedToolCall, clock: DeadlineClock): PaymentPort | undefined {
     const { payments, session } = this.options;
-    if (payments?.config.enabled !== true) return undefined;
+    if (!payments) return undefined;
     const nested = (stack.getStore()?.size ?? 0) > 1;
-    return new PaymentBroker({
-      ...payments,
+    let approved = 0;
+    const port = payments.open({
       sessionId: session?.id,
-      approve: async (request, signal) =>
-        nested
+      approve: async (request, signal) => {
+        const refusal = nested
           ? 'a tool started by a hook cannot pay'
-          : clock.whileAsking(() => this.approvePayment(call.id, request, signal ?? this.signal)),
+          : await clock.whileAsking(() =>
+              this.approvePayment(call.id, request, signal ?? this.signal),
+            );
+        if (refusal === undefined) approved++;
+        return refusal;
+      },
     });
+    return {
+      mcpQuote: (result) => port.mcpQuote(result),
+      openPaymentWarning: () => port.openPaymentWarning(),
+      authorize: async (request, signal) => {
+        const decision = await port.authorize(request, signal);
+        return decision.paid && approved-- < 1
+          ? { paid: false, message: 'Payment required, not paid: nobody approved it.' }
+          : decision;
+      },
+    };
   }
 
   /**

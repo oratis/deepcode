@@ -6,7 +6,7 @@ import type { ProtocolNotification } from '@deepcode/protocol';
 import { diagnoseSettings, DirectoryTrustStore } from '@deepcode/core/config';
 
 import { capabilitiesFor } from './capabilities.js';
-import { createDefaultTurnExecutor } from './default-runtime.js';
+import { createDefaultTurnExecutor, type PaymentsFactory } from './default-runtime.js';
 import { AppServer, type TurnExecutor } from './server.js';
 import { CanonicalThreadStore } from './store.js';
 import { ProtocolLineWriter, serveStdio } from './stdio.js';
@@ -21,6 +21,8 @@ export interface RunAppServerOptions {
   profileId?: RuntimeProfileId;
   executor?: TurnExecutor;
   forceFileCredentials?: boolean;
+  /** Pass `runtimePayments` to pay for HTTP 402. Without it a 402 is a plain error. */
+  payments?: PaymentsFactory;
 }
 
 export async function runAppServer(options: RunAppServerOptions): Promise<void> {
@@ -39,6 +41,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
       createDefaultTurnExecutor(options.home, {
         forceFileCredentials: options.forceFileCredentials,
         profileId: options.profileId,
+        payments: options.payments,
       }),
     store: new CanonicalThreadStore(
       join(options.home, 'threads-v1'),

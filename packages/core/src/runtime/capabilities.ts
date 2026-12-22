@@ -12,7 +12,7 @@
 // and tool execution are not a unified runtime capability") testable rather
 // than aspirational.
 
-import { PAYMENT_ACTION } from '../payments/index.js';
+import { PAYMENT_ACTION } from '../payments/port.js';
 import { resolveSandboxMode } from '../sandbox/policy.js';
 import type { PermissionRules, SandboxConfig, SandboxMode } from '../config/types.js';
 import type { FileContractStatus } from '../config/file-contract-loader.js';

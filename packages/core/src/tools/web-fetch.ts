@@ -13,7 +13,7 @@
 //     `ctx.payments`, which asks them. The paid request goes once, to the URL that
 //     answered 402, and never follows a redirect. See ../payments/broker.ts.
 
-import type { ToolPayments } from '../payments/index.js';
+import type { ToolPayments } from '../payments/port.js';
 import type { ToolContext, ToolHandler, ToolResult } from '../types.js';
 import { fetchPolicyFromEnv, ssrfCheckUrl } from './ssrf.js';
 

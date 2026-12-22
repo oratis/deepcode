@@ -107,7 +107,7 @@ export interface RunAgentOptions {
    * error. Deliberately not handed to sub-agents: they can run in the
    * background, where a payment prompt would appear out of nowhere.
    */
-  payments?: import('./payments/index.js').RuntimePayments;
+  payments?: import('./payments/port.js').RuntimePayments;
   /** M3.5: passed through to Bash tool ctx for sandbox wrapping. */
   sandboxConfig?: import('./config/types.js').SandboxConfig;
   /** Sandbox mode applied when settings name none. Hosts pass workspace-write. */

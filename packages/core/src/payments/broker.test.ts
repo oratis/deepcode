@@ -16,15 +16,10 @@ import {
   type FakeSigner,
 } from '../../test/payments-fixture.js';
 import type { PaymentsConfig } from '../config/types.js';
-import {
-  PaymentBroker,
-  type AuthorizedPayment,
-  type PaymentApproval,
-  type PaymentBrokerOptions,
-  type PaymentRequest,
-} from './broker.js';
-import { PaymentLedger } from './ledger.js';
+import { PaymentBroker, type PaymentBrokerOptions } from './broker.js';
 import { runtimePayments } from './index.js';
+import { PaymentLedger } from './ledger.js';
+import type { AuthorizedPayment, PaymentApproval, PaymentRequest } from './port.js';
 
 // Every payment syncs the ledger to disk several times.
 vi.setConfig({ testTimeout: 30_000 });
@@ -319,9 +314,19 @@ describe('payment broker', () => {
 
 describe('host settings', () => {
   const config = { enabled: true, maxPerPayment: '1' };
-  it('come from the user layer, whatever was merged in', () => {
-    const layers = { user: { payments: config }, project: { payments: { enabled: true } } };
-    expect(runtimePayments({ layers }, '/data')).toEqual({ config, directory: '/data' });
+  it('come from the user layer, whatever was merged in', async () => {
+    const user = paymentsConfig(signer);
+    const project = paymentsConfig(signer, { maxPerPayment: '0.001', payer: PAY_TO });
+    const layers = { user: { payments: user }, project: { payments: project } };
+    const payments = runtimePayments({ layers }, directory)!;
+    user.maxPerPayment = 'changed later';
+    const approve = vi.fn(async () => undefined);
+    const port = payments.open({ sessionId: 'one', approve });
+    expect(await port.authorize(http())).toMatchObject({ paid: true });
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(await new PaymentLedger(directory).entries()).toMatchObject([
+      { payer: PAYER, sessionId: 'one', state: 'signed' },
+    ]);
     expect(runtimePayments({ layers: { project: { payments: config } } }, '/data')).toBeUndefined();
   });
   it('are nothing unless payments are on', () => {

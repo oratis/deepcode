@@ -12,6 +12,7 @@
 4. **配置只读用户层**。仓库不能打开付款，也不能提高上限。
 5. **默认关闭，默认 Base Sepolia 测试网**。主网要用户自己写进配置。
 6. **不加运行时依赖**。app-server 与 VSIX 有体积预算。
+7. **付款代码由宿主传入**，核心只认接口（`payments/port.ts`）。命令行、桌面端和 `deepcode app-server` 传入；VS Code 与 LSP 不传，编辑器的包里没有付款代码。批准不在接口的可替换部分里，始终由 `ToolExecutionService` 提供。
 
 ## 备选
 

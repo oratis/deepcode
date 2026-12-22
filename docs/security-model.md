@@ -115,6 +115,11 @@ Three parties must not be able to spend: the **server** that wrote the quote, th
   refuse; `bypassPermissions`, allow rules, a hook's `allow` and the auto-mode
   classifier cannot grant. `always` counts once and is never stored. A run without
   an approver, a sub-agent and a tool started by a hook cannot pay.
+- **The runtime asks, not the host's payment code.** A host passes in the part that
+  makes a payment (`runtimePayments`), never the approval. The execution service
+  supplies that and drops a payment it did not see approved. The CLI, the desktop
+  sidecar and `deepcode app-server` pass it in; the VS Code bundle and the
+  app-server behind the LSP server do not, and there a 402 stays a plain error.
 - **The prompt contains no server text.** Network, token contract, decimals and
   EIP-712 domain come from a built-in table. A quote for another URL or another
   MCP tool, a non-HTTPS address, or an unknown token is refused before anyone is

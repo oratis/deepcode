@@ -23,13 +23,17 @@ export interface PaymentAsset {
   readonly domainVersion: string;
 }
 
+// `@__PURE__` lets a bundle that never pays leave these tables out.
+
 /** One value for every row, so amounts on different networks can be added up. */
 export const USDC_DECIMALS = 6;
 
-export const DEFAULT_PAYMENT_NETWORKS: readonly string[] = Object.freeze(['eip155:84532']);
+export const DEFAULT_PAYMENT_NETWORKS: readonly string[] = /* @__PURE__ */ Object.freeze([
+  'eip155:84532',
+]);
 
-export const PAYMENT_ASSETS: readonly PaymentAsset[] = Object.freeze([
-  Object.freeze({
+export const PAYMENT_ASSETS: readonly PaymentAsset[] = /* @__PURE__ */ Object.freeze([
+  /* @__PURE__ */ Object.freeze({
     network: 'eip155:84532',
     networkName: 'Base Sepolia',
     testnet: true,
@@ -39,7 +43,7 @@ export const PAYMENT_ASSETS: readonly PaymentAsset[] = Object.freeze([
     domainName: 'USDC',
     domainVersion: '2',
   } as const),
-  Object.freeze({
+  /* @__PURE__ */ Object.freeze({
     network: 'eip155:8453',
     networkName: 'Base',
     testnet: false,

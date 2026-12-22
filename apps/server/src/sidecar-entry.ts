@@ -1,5 +1,7 @@
 import process from 'node:process';
 
+import { runtimePayments } from '@deepcode/core';
+
 import { runAppServer } from './run.js';
 
 const home = process.env.DEEPCODE_HOME ?? `${process.env.HOME ?? process.cwd()}/.deepcode`;
@@ -10,6 +12,7 @@ runAppServer({
   home,
   profileId: 'desktop',
   forceFileCredentials: true,
+  payments: runtimePayments,
 }).catch((error) => {
   process.stderr.write(`DeepCode app-server fatal: ${(error as Error).message ?? String(error)}\n`);
   process.exitCode = 1;

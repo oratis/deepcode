@@ -199,7 +199,7 @@ export interface ToolContext {
    * with HTTP 402 may ask for a payment here; policy, approval, limits and the
    * signer are on the other side. Supplied by ToolExecutionService alone.
    */
-  payments?: import('./payments/index.js').ToolPayments;
+  payments?: import('./payments/port.js').ToolPayments;
 }
 
 export interface ToolResult {

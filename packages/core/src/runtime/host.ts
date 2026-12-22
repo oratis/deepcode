@@ -21,7 +21,7 @@ import { FileLedger, ledgerPath, type LedgerSink } from '../ledger/index.js';
 import { buildRuntimeCapabilities, type RuntimeCapabilities } from './capabilities.js';
 import { resolveSandboxMode } from '../sandbox/policy.js';
 import type { HookDispatcher } from '../hooks/index.js';
-import type { RuntimePayments } from '../payments/index.js';
+import type { RuntimePayments } from '../payments/port.js';
 import type { Provider } from '../providers/types.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { Mode } from '../types.js';
