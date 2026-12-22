@@ -19,8 +19,11 @@ import {
   AppBootstrap,
   ConfiguredProvider,
   loadProfileLayers,
+  enterWorkspace,
+  WorkspaceManager,
+  workspaceVariables,
 } from '@deepcode/core';
-import { capabilitiesFor, runAppServer } from '@deepcode/app-server';
+import { capabilitiesFor, runAppServer, workspacePrompt } from '@deepcode/app-server';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { runDiagnosticsCommand } from './diagnostics-cmd.js';
@@ -38,6 +41,7 @@ import { runPluginsCommand, runSkillsCommand } from './list-cmd.js';
 import { runSetupToken } from './setup-token.js';
 import { runCompletion } from './completion.js';
 import { runHooksCommand } from './hooks-cmd.js';
+import { runWorkspaceCommand } from './workspace-cmd.js';
 
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
@@ -137,11 +141,13 @@ async function main(): Promise<number> {
     return 0;
   }
   if (args.positional[0] === 'app-server') {
+    const home = process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode');
     await runAppServer({
       input: process.stdin,
       output: process.stdout,
       profileId: args.profile,
-      home: process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode'),
+      home,
+      workspaces: new WorkspaceManager(home),
     });
     return 0;
   }
@@ -164,6 +170,15 @@ async function main(): Promise<number> {
   if (args.positional[0] === 'ledger') {
     return runLedgerCommand(args.positional.slice(1), {
       cwd: process.cwd(),
+      output: process.stdout,
+      errOutput: process.stderr,
+      json: args.json,
+    });
+  }
+  if (args.workspace) {
+    return runWorkspaceCommand(args.workspace, {
+      cwd: process.cwd(),
+      directory: process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode'),
       output: process.stdout,
       errOutput: process.stderr,
       json: args.json,
@@ -207,6 +222,18 @@ async function main(): Promise<number> {
       errOutput: process.stderr,
     });
   }
+
+  // In a workspace: export its variables to every command, and keep it from
+  // being archived until this process exits.
+  const home = process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode');
+  const variables = await workspaceVariables(home, process.cwd());
+  if (variables) {
+    Object.assign(process.env, variables);
+    args.appendSystemPrompt = [workspacePrompt(variables), args.appendSystemPrompt]
+      .filter(Boolean)
+      .join('\n\n');
+  }
+  await enterWorkspace(home, process.cwd());
 
   // Headless one-shot (-p / --print)
   if (args.prompt !== undefined) {

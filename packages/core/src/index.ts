@@ -319,6 +319,7 @@ export {
 // Sandbox (M3.5 — macOS sandbox-exec + Linux bwrap; M3.5-ext — slirp4netns
 // selective per-domain network allowlist)
 export {
+  allClausesExcluded,
   wrapBashCommand,
   buildMacOsProfile,
   buildLinuxBwrapArgs,
@@ -500,6 +501,21 @@ export {
   type WorktreeHandle,
   type CreateWorktreeOpts,
 } from './worktree/index.js';
+
+// Parallel workspaces — long-lived worktrees, one per task (ADR 0004)
+export {
+  WorkspaceManager,
+  WorkspaceError,
+  PORT_BLOCK,
+  enterWorkspace,
+  findRepository,
+  workspaceVariables,
+  reviewSetup,
+  approveSetup,
+  type CreateWorkspaceOptions,
+  type SetupReview,
+  type WorkspaceRecord,
+} from './workspaces/index.js';
 
 // Scrubbed environment for spawning `git` against an explicit cwd (strips
 // inherited GIT_* so a leaked GIT_DIR can't redirect the call).

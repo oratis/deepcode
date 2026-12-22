@@ -58,6 +58,7 @@ export async function serveStdio(
   const writer =
     destination instanceof ProtocolLineWriter ? destination : new ProtocolLineWriter(destination);
   const lines = createInterface({ input, crlfDelay: Infinity });
+  const background = new Set<Promise<void>>();
   for await (const line of lines) {
     if (!line.trim()) continue;
     let request: ProtocolRequest;
@@ -70,9 +71,17 @@ export async function serveStdio(
       });
       continue;
     }
-    await writer.enqueue(await server.handle(request));
+    const reply = server.handle(request).then((response) => writer.enqueue(response));
+    if (request.method.startsWith('workspaces/')) {
+      // A checkout or removal can take a while. Approvals and interrupts for
+      // other sessions must not wait behind it. Write failures surface in flush.
+      const task = reply.catch(() => undefined);
+      background.add(task);
+      void task.then(() => background.delete(task));
+    } else await reply;
   }
   await server.shutdown();
+  await Promise.all(background);
   await writer.flush();
 }
 

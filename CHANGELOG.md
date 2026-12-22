@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Parallel workspaces: `deepcode workspace create|list|status|archive|setup`, and `workspaces/*` in the app-server. Each task gets its own Git worktree and branch, a block of ports, and the ignored files named in `.worktreeinclude`. A setup script runs only after its exact text is approved. Archiving never forces and always keeps the branch. See [docs/workspaces.md](docs/workspaces.md).
+- App-server queue of what needs the user across all sessions (`attention/list`, `attention/ack`, `attention.changed`).
+- `workspaces.maxParallelTurns` (default 4) limits how many turns the app-server runs at once; further turns wait.
+
+### Fixed
+
+- `ExitWorktree` could delete untracked files without warning when Git was configured with `status.showUntrackedFiles=no`. It now refuses, as it does for any other uncommitted work.
+
 ## [0.5.3] — 2026-11-18
 
 ### Added

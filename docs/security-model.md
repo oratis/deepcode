@@ -359,7 +359,29 @@ permission error while protecting nothing.
 
 A linked git worktree's git directories live outside the workspace, so they are
 added to the writable set — otherwise every git command fails inside the
-worktrees DeepCode's own `EnterWorktree` tool creates.
+worktrees DeepCode's own `EnterWorktree` tool and [workspaces](workspaces.md)
+create. The main repository's `.git` is therefore writable from every worktree,
+including its hooks and configuration, as it already is from the main checkout. A
+hostile command could plant something there that runs the next time you use Git
+in that repository. DeepCode's own Git calls for workspaces ignore repository
+hooks and `core.fsmonitor`; yours do not.
+
+### Workspace setup scripts and copied files
+
+`workspaces.setup` and `.worktreeinclude` come from the repository, so both are
+treated as hostile.
+
+- The setup script runs only if the user approved the SHA-256 of its exact text
+  for that repository. Directory trust is required as well for a script from
+  project settings, but never sufficient. Approvals live in `hook-trust.json`.
+- It runs in the sandbox, without provider API keys, and its whole process group
+  ends with it. Other environment variables do reach it. The log replaces
+  environment values with their names.
+- `.worktreeinclude` can only copy existing regular files that Git ignores from
+  inside the repository to the same path in the workspace. Paths that leave the
+  repository and symbolic links on either side are refused.
+- `workspaces.maxParallelTurns` is read from user settings only, so a repository
+  cannot raise how much runs, and is billed, at once.
 
 ### Verified on macOS
 

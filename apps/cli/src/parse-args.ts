@@ -76,6 +76,9 @@ export interface ParsedArgs {
    */
   unimplementedFlags: string[];
 
+  /** Everything after `workspace`, which parses its own flags. */
+  workspace?: string[];
+
   // Positional args (rarely used)
   positional: string[];
 }
@@ -155,6 +158,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
       case a === 'upgrade':
         out.upgrade = true;
         break;
+      case a === 'workspace' && out.positional.length === 0:
+        out.workspace = argv.slice(i + 1);
+        return out;
       case a === '-p' || a === '--print':
         out.prompt = next();
         break;
@@ -333,6 +339,7 @@ USAGE
   deepcode cron <cmd>                   Scheduled tasks: install/uninstall/list/status
   deepcode contract <show|init|check>   Inspect or create the path-axis file contract
   deepcode ledger <list|show|export>    Audit what the agent changed
+  deepcode workspace <cmd>              Parallel workspaces: create/list/status/archive/setup
   deepcode scheduler run                Run due scheduled jobs (invoked by launchd)
   deepcode mcp serve                    Expose DeepCode tools as an MCP server (stdio)
   deepcode app-server                  Run the experimental lifecycle server (JSONL stdio)

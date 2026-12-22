@@ -49,6 +49,12 @@ by expecting partial deltas to replay.
 | `workspace/diff`       | `threadId`                      | bounded structured workspace diff                                   |
 | `review/apply`         | `threadId`, `findingIds`        | permission-gated review action turn                                 |
 | `review/revert`        | `threadId`, `actionId`          | conflict-safe restore action turn                                   |
+| `workspaces/list`      | none                            | every workspace on record, archived ones included                   |
+| `workspaces/create`    | `source`                        | the new workspace record; optional `name`, `branch`, `baseRef`      |
+| `workspaces/status`    | `workspaceId`                   | uncommitted files and commits since the base                        |
+| `workspaces/archive`   | `workspaceId`                   | confirmation and the name of the branch that was kept               |
+| `attention/list`       | none                            | the current queue and its revision                                  |
+| `attention/ack`        | `id`                            | `{ acknowledged: true }`, also when the item is already gone        |
 
 `turn/start` returns before model work finishes. The server emits transient deltas while the turn
 runs, then persists new provider-history messages as completed items before emitting exactly one
@@ -57,6 +63,31 @@ terminal turn event.
 If a process crashes after persisting an in-progress turn, the next `thread/resume` marks that
 orphaned turn interrupted. Version 1 does not attempt to resurrect an unknown provider request or
 tool process after a crash.
+
+### Workspaces and the needs-me queue
+
+`initialize` declares `workspaces` only when the host passed a workspace service. The server bundled
+with the editor extension does not: it has no screens for it and a fixed size budget. Every server
+still marks a workspace as in use while a turn runs in it, so none can archive it underneath
+another. A refusal (uncommitted files, a running turn, an unknown id) is an `invalid_state` error
+whose message is written for the user.
+
+Requests are answered in order, except `workspaces/*`: a checkout can take a while, and an approval
+or interrupt must not wait behind it. Clients match responses by id.
+
+`workspaces/create` returns once the checkout is usable. An approved setup script may still be
+running then (`setup: "running"`); there is no event for its end, so read `workspaces/list` again.
+Approving a script is not a protocol method: it is done with `deepcode workspace setup`.
+
+A turn above `maxParallelTurns` is accepted, saved as `in_progress` and started in order of arrival.
+Interrupting it, or shutting down, ends it as `interrupted` without starting it. In the queue it
+appears as `running`; the contract has no separate kind for it.
+
+`attention.changed` carries only a revision, which increases with every change; read
+`attention/list` for the content. A turn waiting for an answer appears once, as that approval or
+question. `attention/ack` removes failed and finished items and rejects anything else with
+`invalid_request`. Starting another turn in a thread clears its earlier outcome. The queue is held
+in memory and starts empty with the process.
 
 `review/apply` resolves every id from durable `review_finding` items already stored in the target
 thread, then generates the bounded verification prompt inside the app-server. Its `review_action`

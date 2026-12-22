@@ -3,11 +3,12 @@ import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
 import type { ProtocolNotification } from '@deepcode/protocol';
-import { diagnoseSettings, DirectoryTrustStore } from '@deepcode/core/config';
+import { enterWorkspace, workspaceVariables } from '@deepcode/core';
+import { diagnoseSettings, DirectoryTrustStore, loadSettings } from '@deepcode/core/config';
 
 import { capabilitiesFor } from './capabilities.js';
 import { createDefaultTurnExecutor } from './default-runtime.js';
-import { AppServer, type TurnExecutor } from './server.js';
+import { AppServer, type TurnExecutor, type WorkspaceService } from './server.js';
 import { CanonicalThreadStore } from './store.js';
 import { ProtocolLineWriter, serveStdio } from './stdio.js';
 import { exportDiagnosticBundle } from './diagnostic-export.js';
@@ -21,6 +22,11 @@ export interface RunAppServerOptions {
   profileId?: RuntimeProfileId;
   executor?: TurnExecutor;
   forceFileCredentials?: boolean;
+  /**
+   * Serve `workspaces/*`. The editor bundle leaves it out: it has no screens
+   * for it, and its size budget is tight. Turns there still respect workspaces.
+   */
+  workspaces?: WorkspaceService;
 }
 
 export async function runAppServer(options: RunAppServerOptions): Promise<void> {
@@ -39,6 +45,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
       createDefaultTurnExecutor(options.home, {
         forceFileCredentials: options.forceFileCredentials,
         profileId: options.profileId,
+        workspaceVariables: (cwd) => workspaceVariables(options.home, cwd),
       }),
     store: new CanonicalThreadStore(
       join(options.home, 'threads-v1'),
@@ -56,6 +63,12 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
       });
     },
     workspaceDiff: collectWorkspaceDiff,
+    workspaces: options.workspaces,
+    enterWorkspace: (cwd) => enterWorkspace(options.home, cwd),
+    // One limit for the whole server, so it is the user's to set, not a project's.
+    maxParallelTurns: async () =>
+      (await loadSettings({ cwd: options.home, directory: options.home })).layers.user?.workspaces
+        ?.maxParallelTurns,
     onTrace: (record) => {
       logger.record(
         record,

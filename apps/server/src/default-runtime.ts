@@ -21,7 +21,12 @@ import { composeRuntime, resolveComposedMode } from './runtime-composition.js';
 
 export function createDefaultTurnExecutor(
   home?: string,
-  options: { forceFileCredentials?: boolean; profileId?: RuntimeProfileId } = {},
+  options: {
+    forceFileCredentials?: boolean;
+    profileId?: RuntimeProfileId;
+    /** `DEEPCODE_*` variables for commands in a workspace; nothing elsewhere. */
+    workspaceVariables?: (cwd: string) => Promise<Record<string, string> | undefined>;
+  } = {},
 ): RuntimeHostExecutor {
   const trustStore = new DirectoryTrustStore({ directory: home });
   const hookTrustStore = new HookTrustStore({ directory: home });
@@ -56,6 +61,7 @@ export function createDefaultTurnExecutor(
         requestApproval: context.requestApproval,
         signal: context.signal,
         includeReviewRestore: context.reviewAction?.kind === 'revert',
+        workspaceVariables: await options.workspaceVariables?.(cwd),
       });
       const host = new RuntimeHost({
         profileId,

@@ -53,6 +53,14 @@ DeepCode 目前是“一次看一个会话的 agent”。Orca 和 Mira 是“同
 - 队列由服务端汇总；超过 `maxParallelTurns` 的回合排队。
 - CLI：`deepcode workspace create|list|status|archive`。
 
+状态（2026-12-22）：以上各项均已实现，有边界测试，用法见[工作区文档](workspaces.md)。与原计划的出入：
+
+- 多了 `deepcode workspace setup`，用来查看、批准和补跑准备脚本。协议里没有批准脚本的方法，桌面端只能显示“等待批准”。
+- 编辑器扩展自带的 app-server 不声明 `workspaces`，因为体积预算不够，编辑器也没有对应界面。它仍会标记工作区正在使用，回合上限和队列照常可用。
+- 队列只在内存里，服务重启后清空。排队中的回合显示为“运行中”，契约里没有单独的类型。
+- 新工作区默认是未受信任的目录，不继承主仓库的信任。是否继承留待产品决定。
+- 所有 worktree 共用一个 `.git`，沙箱内的命令能改它的 hook 和配置。这是原有行为，尚未收紧，见[安全模型](security-model.md)。
+
 **W2 桌面端**（`apps/desktop/src`）
 
 - 切换会话不再打断正在跑的回合；后台会话的事件继续归档到各自的状态里。

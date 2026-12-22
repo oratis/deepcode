@@ -233,6 +233,25 @@
         "bgIsolation": { "type": "boolean" }
       }
     },
+    "workspaces": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "Folder for parallel workspaces. Default: ~/.deepcode/worktrees."
+        },
+        "setup": {
+          "type": "string",
+          "description": "Shell command run once in a new workspace, after you approve its exact text."
+        },
+        "maxParallelTurns": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Turns that may run at once across all sessions. User settings only. Default: 4."
+        }
+      }
+    },
     "voice": {
       "type": "object",
       "additionalProperties": false,
