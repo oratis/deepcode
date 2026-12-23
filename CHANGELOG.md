@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **Sandboxed commands could plant code for Git to run outside the sandbox.** Under `workspace-write`, a Bash command could write `.git/hooks` and `.git/config`, including those of the main repository from a linked worktree, and Git would run the result the next time you used it. Hooks, config and the pointers between git directories are now read-only to sandboxed commands. Some routes remain open; [the security model](docs/security-model.md#git-control-files) lists them.
+- **Sandboxed commands could plant code for Git to run outside the sandbox.** Under `workspace-write`, a Bash command could write `.git/hooks` and `.git/config`, including those of the main repository from a linked worktree, and Git would run the result the next time you used it. Hooks, config and the pointers between git directories are now read-only to sandboxed commands, and `Write`, `Edit` and `NotebookEdit` refuse them in every permission mode. Some routes remain open; [the security model](docs/security-model.md#git-control-files) lists them.
 - A sandboxed command could write a `.git` file naming any directory, and the next command could then write there. The named directory now has to point back to the checkout.
 
 ### Changed

@@ -100,26 +100,40 @@ export function linkedGitDirs(cwd: string): string[] {
   return [];
 }
 
-/** SBPL rules. They must come last: the last matching rule wins. */
-export function gitGuardRules(guard: GitGuard, quote: (path: string) => string): string[] {
-  const frozen = new Set<string>();
-  const fixed = new Set<string>();
-  // The kernel matches resolved paths. Rules also cover names that don't exist
-  // yet, hard links, swaps, and case variants on a case-insensitive volume.
+/** The resolved control paths, whether or not they exist yet. */
+function controlPaths(guard: GitGuard): string[] {
+  const paths = new Set<string>();
   for (const path of guard.dirs) {
     const dir = real(path);
-    if (!dir) continue;
-    for (const name of CONTROL_NAMES) frozen.add(join(dir, name));
-    for (let p = dir; p !== dirname(p); p = dirname(p)) fixed.add(p);
+    if (dir) for (const name of CONTROL_NAMES) paths.add(join(dir, name));
   }
   for (const path of guard.pointers) {
     const dir = real(dirname(path));
-    if (!dir) continue;
-    frozen.add(join(dir, basename(path)));
-    for (let p = dir; p !== dirname(p); p = dirname(p)) fixed.add(p);
+    if (dir) paths.add(join(dir, basename(path)));
   }
+  return [...paths];
+}
+
+/**
+ * The same boundary for tools that write files from the host process. `target`
+ * must be resolved. A name that doesn't exist yet is still spelled as given, so
+ * spellings a case-insensitive volume treats as equal are compared as equal.
+ */
+export function isGitControlPath(target: string, roots: string[]): boolean {
+  const fold = (path: string): string => path.normalize('NFKC').toLowerCase();
+  return controlPaths(findGitGuard(roots)).some((path) => contains(fold(path), fold(target)));
+}
+
+/** SBPL rules. They must come last: the last matching rule wins. */
+export function gitGuardRules(guard: GitGuard, quote: (path: string) => string): string[] {
+  // The kernel matches resolved paths. Rules also cover names that don't exist
+  // yet, hard links, swaps, and case variants on a case-insensitive volume.
+  const frozen = controlPaths(guard);
+  const fixed = new Set<string>();
+  for (const path of frozen)
+    for (let p = dirname(path); p !== dirname(p); p = dirname(p)) fixed.add(p);
   return [
-    ...[...frozen].map((path) => `(deny file-write* (subpath "${quote(path)}"))`),
+    ...frozen.map((path) => `(deny file-write* (subpath "${quote(path)}"))`),
     // Renaming a parent would leave room for a replacement with other contents.
     ...[...fixed].map((path) => `(deny file-write-unlink (literal "${quote(path)}"))`),
   ];

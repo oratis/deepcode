@@ -299,10 +299,11 @@ etc.) as **untrusted**. We:
   - write inside the rw-bound cwd succeeds; write to `/etc` is read-only-denied
   - `/usr` readable (sandbox is usable); deny-all-net blocks outbound
   - block write outside cwd (host file never created)
-- **Git control files** (macOS and Linux CI, `git-guard.test.ts`):
+- **Git control files** (macOS and Linux CI, `git-guard.test.ts` and `file-policy.test.ts`):
   - attempts to change, replace, rename or link away hooks, config and pointers,
     from an ordinary checkout and from a linked worktree
   - ordinary Git commands still work in both
+  - the file tools refuse the same paths, however they are spelled
 - **selective net allowlist e2e** (Linux CI, `netns-integration.test.ts`):
   - an allowlisted domain returns HTTP 200; a non-allowlisted domain NXDOMAINs
   - the sandbox resolv.conf points at the slirp gateway
@@ -389,6 +390,10 @@ whose top level is listed in `additionalDirectories` or `filesystem.allowWrite`.
 No setting turns it off; `excludedCommands` and `danger-full-access` skip the
 sandbox entirely.
 
+`Write`, `Edit` and `NotebookEdit` refuse the same files, whatever the permission
+mode, unless the sandbox mode is `danger-full-access`. They don't run in the sandbox,
+so DeepCode checks the resolved path itself.
+
 A `.git` file makes the directory it names writable only if that directory names
 the checkout in return. Otherwise a command could write a `.git` file to open any
 directory to the next command. A checkout made with `--separate-git-dir` has no
@@ -418,8 +423,6 @@ such back reference: list its git directory in `filesystem.allowWrite`.
 - **Repositories deeper inside a writable directory**, other than submodules.
 - **A long-running shell** keeps the protection worked out when it started. It
   doesn't cover repositories or worktrees added later.
-- **The `Write` and `Edit` tools.** They go through permission rules, not this
-  sandbox, and can change files in `.git`.
 - **On Linux, a new `commondir` in an ordinary git directory**, and a `.git` that is
   itself a symbolic link. bwrap can only protect a path that exists and isn't a
   link, and Git refuses to run with an empty `commondir`.
