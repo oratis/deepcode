@@ -17,6 +17,7 @@ import type {
 } from '@deepcode/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AttentionQueue } from './attention.js';
 import { runAppServer } from './run.js';
 import type { TurnExecutor, WorkspaceService } from './server.js';
 import { withWorkspaceVariables, workspacePrompt } from './workspace-tools.js';
@@ -62,7 +63,14 @@ function serve(executor: TurnExecutor, workspaces?: WorkspaceService) {
     const response = JSON.parse(line) as ProtocolResponse;
     if (typeof response.id === 'number') pending.get(response.id)?.(response);
   });
-  const done = runAppServer({ input, output, home, executor, workspaces });
+  const done = runAppServer({
+    input,
+    output,
+    home,
+    executor,
+    workspaces,
+    attention: AttentionQueue,
+  });
   let id = 0;
   const call = async <T>(method: ProtocolMethod, params: Record<string, unknown> = {}) => {
     const mine = ++id;

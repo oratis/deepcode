@@ -66,8 +66,9 @@ tool process after a crash.
 
 ### Workspaces and the needs-me queue
 
-`initialize` declares `workspaces` only when the host passed a workspace service. The server bundled
-with the editor extension does not: it has no screens for it and a fixed size budget. Every server
+`initialize` declares `workspaces` and `attention` only when the host passed them in. The server
+bundled with the editor extension has neither: it has no screens for them and a fixed size budget.
+There the methods are refused as `invalid_request` and `attention.changed` is never sent. Every server
 still marks a workspace as in use while a turn runs in it, so none can archive it underneath
 another. A refusal (uncommitted files, a running turn, an unknown id) is an `invalid_state` error
 whose message is written for the user.

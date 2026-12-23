@@ -12,6 +12,7 @@ import type {
 } from '@deepcode/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AttentionQueue } from './attention.js';
 import { AppServer, type AppServerOptions, type TurnExecutionArgs } from './server.js';
 import { CanonicalThreadStore } from './store.js';
 
@@ -43,6 +44,7 @@ function harness(options: Partial<AppServerOptions> = {}) {
           args.signal.addEventListener('abort', () => end(), { once: true });
         }),
     },
+    attention: AttentionQueue,
     ...options,
   });
   let id = 0;
@@ -255,5 +257,44 @@ describe('the needs-me queue', () => {
     expect(without.capabilities.attention).toBe(true);
     expect(without.capabilities).not.toHaveProperty('workspaces');
     await expect(harness().call('workspaces/list')).rejects.toThrow(/not available/);
+  });
+
+  it('stays silent in a host without it, where turns and approvals still work', async () => {
+    const { server, events, running, call, begin, statuses } = harness({
+      attention: undefined,
+      store: durable(),
+    });
+    const { capabilities } = await call<InitializeResult>('initialize');
+    expect(capabilities).not.toHaveProperty('attention');
+    await expect(call('attention/list')).rejects.toThrow(/invalid_request.*not available/);
+    await expect(call('attention/ack', { id: 'x' })).rejects.toThrow(/not available/);
+
+    const { threadId, turnId } = await begin('first');
+    await until(() => expect(running.size).toBe(1));
+    const { args, end } = running.get(threadId)!;
+    const decision = args.requestApproval('Bash', 'why');
+    const answer = args.requestUserInput({ question: 'Which?', options: [] });
+    const requestId = (type: ProtocolEvent['type']) =>
+      (events.find((event) => event.type === type) as { requestId: string }).requestId;
+    await call('approval/respond', {
+      threadId,
+      turnId,
+      requestId: requestId('approval.requested'),
+      decision: 'allow',
+    });
+    await call('user-input/respond', {
+      threadId,
+      turnId,
+      requestId: requestId('user-input.requested'),
+      answer: 'this',
+    });
+    expect([await decision, await answer]).toEqual(['allow', 'this']);
+    end();
+    await server.waitForIdle();
+    expect(await statuses(threadId)).toEqual(['completed']);
+    await call('thread/rename', { threadId, title: 'Renamed' });
+    await call('thread/archive', { threadId });
+    expect(events.map(({ type }) => type)).not.toContain('attention.changed');
+    await server.shutdown();
   });
 });

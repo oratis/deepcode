@@ -9,6 +9,7 @@ export * from './runtime-composition.js';
 export * from './structured-logger.js';
 export * from './diagnostic-export.js';
 export * from './workspace-diff.js';
+export { AttentionQueue } from './attention.js';
 export { capabilitiesFor } from './capabilities.js';
 export { workspacePrompt } from './workspace-tools.js';
 

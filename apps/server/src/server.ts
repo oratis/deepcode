@@ -26,7 +26,7 @@ import {
   type WorkspaceStatusResult,
 } from '@deepcode/protocol';
 
-import { AttentionQueue } from './attention.js';
+import type { AttentionQueue } from './attention.js';
 import { DEFAULT_PARALLEL_TURNS, TurnSlots } from './turn-slots.js';
 
 export interface TurnExecutionItem {
@@ -89,6 +89,8 @@ export interface AppServerOptions {
   workspaceDiff?: (cwd: string) => Promise<WorkspaceDiffResult>;
   /** Without it `workspaces/*` is neither served nor advertised. */
   workspaces?: WorkspaceService;
+  /** Without it `attention/*` is neither served nor advertised, and sends no events. */
+  attention?: typeof AttentionQueue;
   /** Keep the workspace containing `cwd`, if any, from being archived. */
   enterWorkspace?: (cwd: string) => Promise<(() => Promise<void>) | undefined>;
   /** Read before each turn, so a changed setting needs no restart. Default 4. */
@@ -137,7 +139,7 @@ export class AppServer {
   private readonly terminalTransitions = new Map<string, Promise<TurnSnapshot>>();
   private readonly pendingInteractions = new Map<string, PendingInteraction>();
   private readonly slots = new TurnSlots();
-  private readonly attention: AttentionQueue;
+  private readonly attention?: AttentionQueue;
   private interactionSequence = 0;
   private readonly newTraceId: () => string;
 
@@ -145,9 +147,11 @@ export class AppServer {
     this.newTraceId =
       options.newTraceId ??
       (() => `trace-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
-    this.attention = new AttentionQueue((revision) =>
-      options.onEvent?.({ type: 'attention.changed', revision }),
-    );
+    this.attention =
+      options.attention &&
+      new options.attention((revision) =>
+        options.onEvent?.({ type: 'attention.changed', revision }),
+      );
     this.lifecycle = new ProtocolRuntime({
       store: options.store ?? new MemoryThreadStore(),
       now: options.now,
@@ -164,7 +168,7 @@ export class AppServer {
       reviewActions: true,
       reasoningDeltas: true,
       workspaces: options.workspaces !== undefined,
-      attention: true,
+      attention: options.attention !== undefined,
     });
   }
 
@@ -241,7 +245,7 @@ export class AppServer {
           throw new RequestValidationError('Invalid session title');
         const threadId = requiredId(request.params, 'threadId');
         await this.options.store.rename(threadId, title);
-        this.attention.rename(threadId, title || undefined);
+        this.attention?.rename(threadId, title || undefined);
         return { renamed: true };
       }
       case 'session/snapshots': {
@@ -296,7 +300,7 @@ export class AppServer {
         const result = await (request.method === 'thread/archive'
           ? this.lifecycle.archiveThread(threadId)
           : this.lifecycle.deleteThread(threadId));
-        this.attention.forget(threadId);
+        this.attention?.forget(threadId);
         return result;
       }
       case 'turn/start':
@@ -313,11 +317,8 @@ export class AppServer {
       case 'workspaces/archive':
         return this.dispatchWorkspaces(request);
       case 'attention/list':
-        return this.attention.list();
       case 'attention/ack':
-        if (!this.attention.acknowledge(requiredId(request.params, 'id')))
-          throw new RequestValidationError('Only failed and finished items can be acknowledged');
-        return { acknowledged: true };
+        return this.dispatchAttention(request);
     }
   }
 
@@ -338,15 +339,24 @@ export class AppServer {
       : workspaces.archive(workspaceId);
   }
 
+  private dispatchAttention({ method, params }: ProtocolRequest): unknown {
+    const { attention } = this;
+    if (!attention) throw new RequestValidationError('The attention queue is not available');
+    if (method === 'attention/list') return attention.list();
+    if (!attention.acknowledge(requiredId(params, 'id')))
+      throw new RequestValidationError('Only failed and finished items can be acknowledged');
+    return { acknowledged: true };
+  }
+
   private trackOutcome(event: ProtocolEvent): void {
     if (event.type === 'turn.completed' || event.type === 'turn.failed')
-      this.attention.ended(
+      this.attention?.ended(
         event.turn.id,
         event.type === 'turn.completed' ? 'finished' : 'failed',
         event.turn.completedAt ?? this.now(),
       );
     else if (event.type === 'turn.interrupted')
-      this.attention.ended(event.turn.id, undefined, this.now());
+      this.attention?.ended(event.turn.id, undefined, this.now());
   }
 
   private now(): string {
@@ -473,7 +483,7 @@ export class AppServer {
           );
           ownedTurnId = turn.id;
           this.activeTurns.set(turn.id, { threadId, controller, task: done.promise });
-          this.attention.started({
+          this.attention?.started({
             threadId,
             turnId: turn.id,
             cwd: thread.cwd,
@@ -501,7 +511,7 @@ export class AppServer {
           if (!ownedTurnId) return;
           this.activeTurns.delete(ownedTurnId);
           // Only still listed when the terminal state could not be saved.
-          this.attention.ended(ownedTurnId, 'failed', this.now());
+          this.attention?.ended(ownedTurnId, 'failed', this.now());
         });
     });
   }
@@ -688,7 +698,7 @@ export class AppServer {
       toolName,
       reason,
     });
-    this.attention.approval(requestId, turnId, this.now(), toolName, reason);
+    this.attention?.approval(requestId, turnId, this.now(), toolName, reason);
     return response;
   }
 
@@ -719,7 +729,7 @@ export class AppServer {
       requestId,
       ...request,
     });
-    this.attention.question(requestId, turnId, this.now(), request);
+    this.attention?.question(requestId, turnId, this.now(), request);
     return response;
   }
 
@@ -772,7 +782,7 @@ export class AppServer {
 
   private settleInteraction(requestId: string): void {
     this.pendingInteractions.delete(requestId);
-    this.attention.answered(requestId);
+    this.attention?.answered(requestId);
   }
 
   private nextInteractionId(): string {

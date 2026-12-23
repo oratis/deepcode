@@ -24,7 +24,12 @@ import {
   WorkspaceManager,
   workspaceVariables,
 } from '@deepcode/core';
-import { capabilitiesFor, runAppServer, workspacePrompt } from '@deepcode/app-server';
+import {
+  AttentionQueue,
+  capabilitiesFor,
+  runAppServer,
+  workspacePrompt,
+} from '@deepcode/app-server';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { runDiagnosticsCommand } from './diagnostics-cmd.js';
@@ -150,6 +155,7 @@ async function main(): Promise<number> {
       profileId: args.profile,
       home,
       workspaces: new WorkspaceManager(home),
+      attention: AttentionQueue,
       payments: runtimePayments,
     });
     return 0;

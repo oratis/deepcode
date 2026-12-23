@@ -4,6 +4,7 @@ import process from 'node:process';
 
 import { WorkspaceManager } from '@deepcode/core';
 
+import { AttentionQueue } from './attention.js';
 import { runAppServer } from './run.js';
 
 const home = process.env.DEEPCODE_HOME ?? `${process.env.HOME ?? process.cwd()}/.deepcode`;
@@ -15,4 +16,5 @@ await runAppServer({
   output: process.stdout,
   home,
   workspaces: new WorkspaceManager(home),
+  attention: AttentionQueue,
 });

@@ -6,6 +6,7 @@ import type { ProtocolNotification } from '@deepcode/protocol';
 import { enterWorkspace, workspaceVariables } from '@deepcode/core';
 import { diagnoseSettings, DirectoryTrustStore, loadSettings } from '@deepcode/core/config';
 
+import type { AttentionQueue } from './attention.js';
 import { capabilitiesFor } from './capabilities.js';
 import { createDefaultTurnExecutor, type PaymentsFactory } from './default-runtime.js';
 import { AppServer, type TurnExecutor, type WorkspaceService } from './server.js';
@@ -27,6 +28,8 @@ export interface RunAppServerOptions {
    * for it, and its size budget is tight. Turns there still respect workspaces.
    */
   workspaces?: WorkspaceService;
+  /** Pass `AttentionQueue` to serve `attention/*`. Editors have no screen for it either. */
+  attention?: typeof AttentionQueue;
   /** Pass `runtimePayments` to pay for HTTP 402. Without it a 402 is a plain error. */
   payments?: PaymentsFactory;
 }
@@ -67,6 +70,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
     },
     workspaceDiff: collectWorkspaceDiff,
     workspaces: options.workspaces,
+    attention: options.attention,
     enterWorkspace: (cwd) => enterWorkspace(options.home, cwd),
     // One limit for the whole server, so it is the user's to set, not a project's.
     maxParallelTurns: async () =>
