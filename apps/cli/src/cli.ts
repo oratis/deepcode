@@ -29,6 +29,7 @@ import {
   capabilitiesFor,
   runAppServer,
   workspacePrompt,
+  WorkspaceRequests,
 } from '@deepcode/app-server';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
@@ -154,7 +155,7 @@ async function main(): Promise<number> {
       output: process.stdout,
       profileId: args.profile,
       home,
-      workspaces: new WorkspaceManager(home),
+      workspaces: new WorkspaceRequests(new WorkspaceManager(home)),
       attention: AttentionQueue,
       payments: runtimePayments,
     });

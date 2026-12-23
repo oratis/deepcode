@@ -19,7 +19,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AttentionQueue } from './attention.js';
 import { runAppServer } from './run.js';
-import type { TurnExecutor, WorkspaceService } from './server.js';
+import type { TurnExecutor } from './server.js';
+import { WorkspaceRequests, type WorkspaceService } from './workspace-requests.js';
 import { withWorkspaceVariables, workspacePrompt } from './workspace-tools.js';
 
 // Each test runs dozens of real Git processes.
@@ -68,7 +69,7 @@ function serve(executor: TurnExecutor, workspaces?: WorkspaceService) {
     output,
     home,
     executor,
-    workspaces,
+    workspaces: workspaces && new WorkspaceRequests(workspaces),
     attention: AttentionQueue,
   });
   let id = 0;

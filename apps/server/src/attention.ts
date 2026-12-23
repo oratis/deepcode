@@ -1,9 +1,16 @@
 import {
   compareAttention,
   isBlocking,
+  threadTitle,
   type AttentionItem,
   type AttentionListResult,
+  type ProtocolEvent,
+  type ProtocolRequest,
+  type ThreadSnapshot,
+  type TurnSnapshot,
 } from '@deepcode/protocol';
+
+import { RequestValidationError, requiredId } from './request-params.js';
 
 type TurnInfo = Pick<AttentionItem, 'threadId' | 'turnId' | 'cwd' | 'title' | 'since'>;
 
@@ -19,6 +26,25 @@ export class AttentionQueue {
 
   constructor(private readonly changed: (revision: number) => void) {}
 
+  /** Answers `attention/*`. */
+  handle({ method, params }: ProtocolRequest): unknown {
+    if (method === 'attention/list') return this.list();
+    if (!this.acknowledge(requiredId(params, 'id')))
+      throw new RequestValidationError('Only failed and finished items can be acknowledged');
+    return { acknowledged: true };
+  }
+
+  /** Every event of the server comes through here; only the end of a turn matters. */
+  observe(event: ProtocolEvent, now: () => string): void {
+    if (event.type === 'turn.completed' || event.type === 'turn.failed')
+      this.ended(
+        event.turn.id,
+        event.type === 'turn.completed' ? 'finished' : 'failed',
+        event.turn.completedAt ?? now(),
+      );
+    else if (event.type === 'turn.interrupted') this.ended(event.turn.id, undefined, now());
+  }
+
   list(): AttentionListResult {
     const items = [...this.items.values()];
     // A turn waiting for an answer is not also "running".
@@ -32,9 +58,17 @@ export class AttentionQueue {
   }
 
   /** Continuing a thread means its last outcome has been seen. */
-  started(turn: TurnInfo): void {
-    this.drop((item) => item.threadId === turn.threadId && isOutcome(item));
-    this.put({ ...turn, id: `running-${turn.turnId}`, kind: 'running' });
+  started(thread: ThreadSnapshot, turn: TurnSnapshot): void {
+    this.drop((item) => item.threadId === thread.id && isOutcome(item));
+    this.put({
+      threadId: thread.id,
+      turnId: turn.id,
+      cwd: thread.cwd,
+      title: thread.title ?? threadTitle({ ...thread, turns: [...thread.turns, turn] }),
+      since: turn.startedAt,
+      id: `running-${turn.id}`,
+      kind: 'running',
+    });
   }
 
   /** An interrupted turn leaves nothing behind: the user stopped it. */

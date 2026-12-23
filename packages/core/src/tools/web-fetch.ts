@@ -11,9 +11,9 @@
 //     at MAX_REDIRECTS). See ./ssrf.ts.
 //   · HTTP 402: paid only when the user has turned payments on, and only through
 //     `ctx.payments`, which asks them. The paid request goes once, to the URL that
-//     answered 402, and never follows a redirect. See ../payments/broker.ts.
+//     answered 402, and never follows a redirect. See ../payments/http.ts.
 
-import type { ToolPayments } from '../payments/port.js';
+import type { HttpTrace } from '../payments/port.js';
 import type { ToolContext, ToolHandler, ToolResult } from '../types.js';
 import { fetchPolicyFromEnv, ssrfCheckUrl } from './ssrf.js';
 
@@ -66,21 +66,18 @@ export const WebFetchTool: ToolHandler = {
       };
     }
 
-    const trace: FetchTrace = {};
+    const trace: HttpTrace = {};
     const result = await get(parsed, input, ctx.signal, trace);
-    return trace.answer?.status === 402 && ctx.payments
-      ? payAndRetry(trace.answer, result, input, ctx.payments, ctx.signal)
-      : result;
+    const { answer } = trace;
+    if (answer?.status !== 402 || !ctx.payments) return result;
+    return ctx.payments.payForHttp(
+      answer,
+      result,
+      (retried, signature) => get(answer.url, input, ctx.signal, retried, signature),
+      ctx.signal,
+    );
   },
 };
-
-/** What a payment needs to know about a request besides the text it produced. */
-interface FetchTrace {
-  /** The request left this machine, whether or not anything came back. */
-  sent?: boolean;
-  /** The last response, kept even if reading its body then failed. */
-  answer?: { url: URL; status: number; headers: Headers };
-}
 
 /**
  * One GET with its own time limit.
@@ -92,7 +89,7 @@ async function get(
   parsed: URL,
   input: FetchInput,
   signal: AbortSignal | undefined,
-  trace: FetchTrace,
+  trace: HttpTrace,
   payment?: string,
 ): Promise<ToolResult> {
   const maxBytes = Number(process.env['DEEPCODE_WEBFETCH_MAX_BYTES'] ?? DEFAULT_MAX_BYTES);
@@ -208,40 +205,4 @@ async function get(
     clearTimeout(tid);
     if (signal) signal.removeEventListener('abort', linkedAbort);
   }
-}
-
-/** Pay for a 402 once, retry once, and say plainly what became of the money. */
-async function payAndRetry(
-  bill: NonNullable<FetchTrace['answer']>,
-  unpaid: ToolResult,
-  input: FetchInput,
-  payments: ToolPayments,
-  signal: AbortSignal | undefined,
-): Promise<ToolResult> {
-  const note = (text: string, result: ToolResult): ToolResult => ({
-    ...result,
-    content: `${text}\n\n${result.content}`,
-  });
-  const decision = await payments.authorize(
-    { channel: 'http', url: bill.url.toString(), quote: bill.headers.get('payment-required') },
-    signal,
-  );
-  if (!decision.paid) return note(decision.message, unpaid);
-
-  const { payment } = decision;
-  const trace: FetchTrace = {};
-  const result = await get(bill.url, input, signal, trace, payment.header);
-  const { answer } = trace;
-  const outcome = await payment.finish(
-    answer
-      ? {
-          kind: 'answered',
-          stillUnpaid: answer.status === 402,
-          receipt: answer.headers.get('payment-response'),
-        }
-      : { kind: trace.sent ? 'lost' : 'unsent' },
-  );
-  if (answer && answer.status >= 300 && answer.status < 400)
-    return note(`${outcome} The server answered with a redirect, which was not followed.`, result);
-  return note(outcome, result);
 }

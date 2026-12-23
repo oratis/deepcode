@@ -377,7 +377,8 @@ export class ToolExecutionService {
           : decision;
       },
     };
-    return { ...port, payForMcp: (...call) => payments.payForMcp(port, ...call) };
+    // Ours come last: what the host adds must not replace the check above.
+    return { ...payments.forTools(port), ...port };
   }
 
   /** For the model requests of the main loop, and never handed to a sub-agent. */

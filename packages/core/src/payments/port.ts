@@ -5,6 +5,8 @@
 // `runtimePayments()` in ./index.ts is the way from here to the broker, and only
 // a host that pays imports it.
 
+import type { ToolResult } from '../types.js';
+
 /** The name approvals, permission rules, hooks and capabilities know this by. */
 export const PAYMENT_ACTION = 'payment.send';
 
@@ -78,8 +80,29 @@ export interface McpToolResult {
 /** What a tool sees. */
 export interface ToolPayments {
   authorize(request: ToolPaymentRequest, signal?: AbortSignal): Promise<PaymentDecision>;
+  payForHttp: HttpPayments;
   payForMcp: McpPayments;
 }
+
+/** How far an HTTP request got, besides the text it produced. */
+export interface HttpTrace {
+  /** The request left this machine, whether or not anything came back. */
+  sent?: boolean;
+  /** The last response, kept even if reading its body then failed. */
+  answer?: { url: URL; status: number; headers: Headers };
+}
+
+/**
+ * Pay for a 402 once, and make the request once more. `retry` sends the header it
+ * is given to `bill.url` and nowhere else, and notes in its trace how far it got.
+ * The result says plainly what became of the money.
+ */
+export type HttpPayments = (
+  bill: NonNullable<HttpTrace['answer']>,
+  unpaid: ToolResult,
+  retry: (trace: HttpTrace, signature: string) => Promise<ToolResult>,
+  signal?: AbortSignal,
+) => Promise<ToolResult>;
 
 /**
  * Make an MCP call, and if the answer is a bill, pay it and call once more.
@@ -130,11 +153,8 @@ export interface PaymentPortOptions {
  */
 export interface RuntimePayments {
   open(options: PaymentPortOptions): PaymentPort;
-  // The two ways to pay that need more than `authorize`, given a port to pay with.
-  payForMcp(
-    port: Pick<PaymentPort, 'authorize'>,
-    ...call: Parameters<McpPayments>
-  ): ReturnType<McpPayments>;
+  // The ways to pay, each given a port to pay with.
+  forTools(port: Pick<PaymentPort, 'authorize'>): Pick<ToolPayments, 'payForHttp' | 'payForMcp'>;
   payForModel<T>(
     port: Pick<PaymentPort, 'authorize'>,
     run: (fetch: Fetch) => Promise<T>,

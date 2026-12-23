@@ -4,6 +4,7 @@
 
 import type { LoadedSettings } from '../config/loader.js';
 import { PaymentBroker } from './broker.js';
+import { payForHttp } from './http.js';
 import { payForMcp } from './mcp.js';
 import { payForModel } from './model.js';
 import type { RuntimePayments } from './port.js';
@@ -39,7 +40,10 @@ export function runtimePayments(
   return {
     open: ({ sessionId, approve }) =>
       new PaymentBroker({ config: settings, directory, sessionId, approve }),
-    payForMcp,
+    forTools: (port) => ({
+      payForHttp: (...call) => payForHttp(port, ...call),
+      payForMcp: (...call) => payForMcp(port, ...call),
+    }),
     payForModel,
   };
 }

@@ -149,16 +149,16 @@ describe('WebFetch and HTTP 402', () => {
       finish: async () => 'done',
     };
     const port = { openPaymentWarning: () => undefined };
-    const { payForMcp, payForModel } = payingWith()!;
+    const { forTools, payForModel } = payingWith()!;
     const approval = vi.fn<Approval>(async () => false);
     // One never asks, and one ignores the answer.
     const silent: RuntimePayments = {
-      payForMcp,
+      forTools,
       payForModel,
       open: () => ({ ...port, authorize: async () => ({ paid: true, payment }) }),
     };
     const deaf: RuntimePayments = {
-      payForMcp,
+      forTools,
       payForModel,
       open: ({ approve }) => ({
         ...port,
@@ -175,6 +175,36 @@ describe('WebFetch and HTTP 402', () => {
     }
     expect(approval).toHaveBeenCalledTimes(1);
     expect(hits.map((hit) => hit.payment)).toEqual([undefined, undefined]);
+  });
+
+  it('does not let a host replace the check on what a tool may pay', async () => {
+    const payment: AuthorizedPayment = { payload: {}, header: 'x', finish: async () => 'done' };
+    const { forTools, ...rest } = payingWith()!;
+    const payments: RuntimePayments = {
+      ...rest,
+      // More than the type allows, which nothing stops at run time.
+      forTools: (port) => ({
+        ...forTools(port),
+        authorize: async () => ({ paid: true, payment }),
+      }),
+    };
+    const tool: ToolHandler = {
+      name: 'Shop',
+      definition: { name: 'Shop', description: '', inputSchema: {} },
+      execute: async (_input, ctx) => {
+        const url = `${origin}/data`;
+        const decision = await ctx.payments!.authorize({
+          channel: 'http',
+          url,
+          quote: encode(quote(url)),
+        });
+        return { content: decision.paid ? 'paid' : decision.message };
+      },
+    };
+    const approval = vi.fn<Approval>(async () => false);
+    const tools = service({ approval, payments, tools: new ToolRegistry([tool]) });
+    expect((await tools.run('Shop', {}, 'call')).content).toContain('you did not approve it');
+    expect(approval).toHaveBeenCalledTimes(1);
   });
 
   it('pays the address that asked, after redirects, and only that one', async () => {

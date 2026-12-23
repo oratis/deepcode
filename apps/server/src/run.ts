@@ -9,12 +9,13 @@ import { diagnoseSettings, DirectoryTrustStore, loadSettings } from '@deepcode/c
 import type { AttentionQueue } from './attention.js';
 import { capabilitiesFor } from './capabilities.js';
 import { createDefaultTurnExecutor, type PaymentsFactory } from './default-runtime.js';
-import { AppServer, type TurnExecutor, type WorkspaceService } from './server.js';
+import { AppServer, type TurnExecutor } from './server.js';
 import { CanonicalThreadStore } from './store.js';
 import { ProtocolLineWriter, serveStdio } from './stdio.js';
 import { exportDiagnosticBundle } from './diagnostic-export.js';
 import { StructuredLogger } from './structured-logger.js';
 import { collectWorkspaceDiff } from './workspace-diff.js';
+import type { WorkspaceRequests } from './workspace-requests.js';
 
 export interface RunAppServerOptions {
   input: Readable;
@@ -27,7 +28,7 @@ export interface RunAppServerOptions {
    * Serve `workspaces/*`. The editor bundle leaves it out: it has no screens
    * for it, and its size budget is tight. Turns there still respect workspaces.
    */
-  workspaces?: WorkspaceService;
+  workspaces?: WorkspaceRequests;
   /** Pass `AttentionQueue` to serve `attention/*`. Editors have no screen for it either. */
   attention?: typeof AttentionQueue;
   /** Pass `runtimePayments` to pay for HTTP 402. Without it a 402 is a plain error. */

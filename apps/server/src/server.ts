@@ -5,7 +5,6 @@ import {
   ProtocolRuntime,
   reviewApplyManyPrompt,
   reviewRevertPrompt,
-  threadTitle,
   type CompletedItemType,
   type ConfigDiagnosticsResult,
   type RuntimeCapabilitiesResult,
@@ -19,14 +18,12 @@ import {
   type ThreadSnapshot,
   type ThreadStore,
   type TurnSnapshot,
-  type WorkspaceArchiveResult,
-  type WorkspaceCreateParams,
   type WorkspaceDiffResult,
-  type WorkspaceRecord,
-  type WorkspaceStatusResult,
 } from '@deepcode/protocol';
 
 import type { AttentionQueue } from './attention.js';
+import type { WorkspaceRequests } from './workspace-requests.js';
+import { RequestValidationError, requiredId, requiredString } from './request-params.js';
 import { DEFAULT_PARALLEL_TURNS, TurnSlots } from './turn-slots.js';
 
 export interface TurnExecutionItem {
@@ -66,15 +63,6 @@ export interface TurnExecutor {
   execute(args: TurnExecutionArgs): Promise<TurnExecutionResult>;
 }
 
-/** Parallel workspaces, as the server needs them. Core's manager implements it. */
-export interface WorkspaceService {
-  list(): Promise<WorkspaceRecord[]>;
-  create(params: WorkspaceCreateParams): Promise<WorkspaceRecord>;
-  status(workspaceId: string): Promise<WorkspaceStatusResult>;
-  archive(workspaceId: string): Promise<WorkspaceArchiveResult>;
-  close(): Promise<void>;
-}
-
 export interface AppServerOptions {
   executor: TurnExecutor;
   store?: ThreadStore;
@@ -88,7 +76,7 @@ export interface AppServerOptions {
   diagnosticExport?: (cwd: string) => Promise<DiagnosticExportResult>;
   workspaceDiff?: (cwd: string) => Promise<WorkspaceDiffResult>;
   /** Without it `workspaces/*` is neither served nor advertised. */
-  workspaces?: WorkspaceService;
+  workspaces?: WorkspaceRequests;
   /** Without it `attention/*` is neither served nor advertised, and sends no events. */
   attention?: typeof AttentionQueue;
   /** Keep the workspace containing `cwd`, if any, from being archived. */
@@ -131,8 +119,6 @@ type PendingInteraction =
       resolve: (answer: string) => void;
     };
 
-class RequestValidationError extends Error {}
-
 export class AppServer {
   private readonly lifecycle: ProtocolRuntime;
   private readonly activeTurns = new Map<string, ActiveTurn>();
@@ -159,7 +145,7 @@ export class AppServer {
       newTraceId: this.newTraceId,
       onEvent: (event) => {
         options.onEvent?.(event);
-        this.trackOutcome(event);
+        this.attention?.observe(event, () => this.now());
       },
       configDiagnostics: options.configDiagnostics !== undefined,
       runtimeCapabilities: options.runtimeCapabilities !== undefined,
@@ -315,48 +301,11 @@ export class AppServer {
       case 'workspaces/create':
       case 'workspaces/status':
       case 'workspaces/archive':
-        return this.dispatchWorkspaces(request);
+        return handledBy(this.options.workspaces, 'Workspaces are').handle(request);
       case 'attention/list':
       case 'attention/ack':
-        return this.dispatchAttention(request);
+        return handledBy(this.attention, 'The attention queue is').handle(request);
     }
-  }
-
-  private async dispatchWorkspaces({ method, params }: ProtocolRequest): Promise<unknown> {
-    const { workspaces } = this.options;
-    if (!workspaces) throw new RequestValidationError('Workspaces are not available');
-    if (method === 'workspaces/list') return { workspaces: await workspaces.list() };
-    if (method === 'workspaces/create')
-      return workspaces.create({
-        source: requiredString(params, 'source'),
-        name: optionalString(params, 'name'),
-        branch: optionalString(params, 'branch'),
-        baseRef: optionalString(params, 'baseRef'),
-      });
-    const workspaceId = requiredId(params, 'workspaceId');
-    return method === 'workspaces/status'
-      ? workspaces.status(workspaceId)
-      : workspaces.archive(workspaceId);
-  }
-
-  private dispatchAttention({ method, params }: ProtocolRequest): unknown {
-    const { attention } = this;
-    if (!attention) throw new RequestValidationError('The attention queue is not available');
-    if (method === 'attention/list') return attention.list();
-    if (!attention.acknowledge(requiredId(params, 'id')))
-      throw new RequestValidationError('Only failed and finished items can be acknowledged');
-    return { acknowledged: true };
-  }
-
-  private trackOutcome(event: ProtocolEvent): void {
-    if (event.type === 'turn.completed' || event.type === 'turn.failed')
-      this.attention?.ended(
-        event.turn.id,
-        event.type === 'turn.completed' ? 'finished' : 'failed',
-        event.turn.completedAt ?? this.now(),
-      );
-    else if (event.type === 'turn.interrupted')
-      this.attention?.ended(event.turn.id, undefined, this.now());
   }
 
   private now(): string {
@@ -483,13 +432,7 @@ export class AppServer {
           );
           ownedTurnId = turn.id;
           this.activeTurns.set(turn.id, { threadId, controller, task: done.promise });
-          this.attention?.started({
-            threadId,
-            turnId: turn.id,
-            cwd: thread.cwd,
-            title: thread.title ?? threadTitle({ ...thread, turns: [...thread.turns, turn] }),
-            since: turn.startedAt,
-          });
+          this.attention?.started(thread, turn);
           resolve(turn);
           await task;
         } finally {
@@ -815,31 +758,17 @@ export class AppServer {
   }
 }
 
+/** For methods that only some hosts serve. The others do not advertise them. */
+function handledBy<T>(handler: T | undefined, what: string): T {
+  if (!handler) throw new RequestValidationError(`${what} not available`);
+  return handler;
+}
+
 function errorCode(error: unknown): string {
   if (error instanceof ProtocolInvariantError) return 'invalid_state';
   if (error instanceof RequestValidationError) return 'invalid_request';
   if (error instanceof Error && error.name === 'AbortError') return 'aborted';
   return 'internal_error';
-}
-
-function requiredString(params: Record<string, unknown>, key: string): string {
-  const value = params[key];
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new RequestValidationError(`${key} is required`);
-  }
-  return value;
-}
-
-function optionalString(params: Record<string, unknown>, key: string): string | undefined {
-  return params[key] === undefined ? undefined : requiredString(params, key);
-}
-
-function requiredId(params: Record<string, unknown>, key: string): string {
-  const value = requiredString(params, key);
-  if (value.length > 200 || !/^[a-zA-Z0-9._-]+$/.test(value)) {
-    throw new RequestValidationError(`${key} is invalid`);
-  }
-  return value;
 }
 
 function requiredRecord(params: Record<string, unknown>, key: string): Record<string, unknown> {
