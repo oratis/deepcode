@@ -56,7 +56,7 @@ let linked: string;
 let other: string;
 let origin: string;
 
-beforeAll(() => {
+function createFixture(): void {
   root = mkdtempSync(join(homedir(), '.deepcode-git-guard-'));
   [main, linked, other, origin] = ['main', 'linked', 'other', 'origin.git'].map((name) =>
     join(root, name),
@@ -78,8 +78,11 @@ beforeAll(() => {
   git(main, 'fetch', '-q', 'origin');
   git(main, 'worktree', 'add', '-q', '-b', 'linked', linked);
   git(main, 'worktree', 'add', '-q', '-b', 'other', other);
-});
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+}
+const removeFixture = (): void => rmSync(root, { recursive: true, force: true });
+
+beforeAll(createFixture);
+afterAll(removeFixture);
 
 async function sandboxed(cwd: string, userCommand: string) {
   const wrapped = await wrapBashCommand({
@@ -213,6 +216,13 @@ describe.runIf(hasSandbox)('git control files under the platform sandbox', () =>
   });
 
   describe.each(['main', 'linked'])('git still works from the %s checkout', (checkout) => {
+    // The attacks above may wreck the repository, only not what Git executes:
+    // under bwrap, `mv "$C" gone` crosses mounts, so mv copies and then deletes.
+    beforeAll(() => {
+      removeFixture();
+      createFixture();
+    });
+
     it.each([
       ['add and commit', 'echo 1 > "$B" && git add "$B" && git commit -qm 1'],
       ['checkout -b', 'git checkout -qb "$B-topic" && git commit -q --allow-empty -m t'],
