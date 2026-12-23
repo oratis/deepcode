@@ -353,6 +353,11 @@ etc.) as **untrusted**. We:
   - write inside the rw-bound cwd succeeds; write to `/etc` is read-only-denied
   - `/usr` readable (sandbox is usable); deny-all-net blocks outbound
   - block write outside cwd (host file never created)
+- **Git control files** (macOS and Linux CI, `git-guard.test.ts` and `file-policy.test.ts`):
+  - attempts to change, replace, rename or link away hooks, config and pointers,
+    from an ordinary checkout and from a linked worktree
+  - ordinary Git commands still work in both
+  - the file tools refuse the same paths, however they are spelled
 - **selective net allowlist e2e** (Linux CI, `netns-integration.test.ts`):
   - an allowlisted domain returns HTTP 200; a non-allowlisted domain NXDOMAINs
   - the sandbox resolv.conf points at the slirp gateway
@@ -366,6 +371,7 @@ etc.) as **untrusted**. We:
 | Allowlist where `127.0.0.1:53` can't be bound      | fails closed to deny-all-net (documented)      |
 | OS sandbox wrapping the plugin subprocess          | M5.1-ext                                       |
 | Pipeline analysis (`git ... && rm -rf /`)          | M5.2                                           |
+| Some ways to make Git run planted code             | see "Git control files" below                  |
 | Image input prompt injection (model multimodal)    | v1.1                                           |
 | Side-channel timing leaks (e.g. via exec duration) | Out of scope                                   |
 | Local malicious binaries already on $PATH          | Out of scope (assume host is trusted)          |
@@ -415,10 +421,10 @@ A linked git worktree's git directories live outside the workspace, so they are
 added to the writable set — otherwise every git command fails inside the
 worktrees DeepCode's own `EnterWorktree` tool and [workspaces](workspaces.md)
 create. The main repository's `.git` is therefore writable from every worktree,
-including its hooks and configuration, as it already is from the main checkout. A
-hostile command could plant something there that runs the next time you use Git
-in that repository. DeepCode's own Git calls for workspaces ignore repository
-hooks and `core.fsmonitor`; yours do not.
+as it already is from the main checkout, except for its hooks, its configuration
+and the other [Git control files](#git-control-files). DeepCode's own Git calls
+for workspaces also ignore repository hooks and `core.fsmonitor`, which matters
+for the routes listed there as still open.
 
 ### Workspace setup scripts and copied files
 
@@ -444,3 +450,59 @@ Under `workspace-write`: workspace read/write, temp writes, `git`, `node`,
 reads of `~/.ssh` are denied. Under `read-only` the same holds except workspace
 writes are denied. Linux (bwrap) already bound cwd read-write and is unchanged
 apart from the shared mode resolution.
+
+### Git control files
+
+Git runs hooks and some config values as programs. A command that could write
+them would get its code run outside the sandbox the next time you use Git. So
+under `workspace-write` the git directory stays writable except for `hooks`,
+`config`, `config.worktree`, `commondir` and `gitdir`. These can't be created,
+changed, renamed or replaced, and neither can the directories that hold them or the
+workspace's own `.git` file.
+
+This covers the workspace's own git directory, the shared one behind a linked
+worktree, every worktree and submodule registered in either, and any repository
+whose top level is listed in `additionalDirectories` or `filesystem.allowWrite`.
+No setting turns it off; `excludedCommands` and `danger-full-access` skip the
+sandbox entirely.
+
+`Write`, `Edit` and `NotebookEdit` refuse the same files, whatever the permission
+mode, unless the sandbox mode is `danger-full-access`. They don't run in the sandbox,
+so DeepCode checks the resolved path itself.
+
+A `.git` file makes the directory it names writable only if that directory names
+the checkout in return. Otherwise a command could write a `.git` file to open any
+directory to the next command. A checkout made with `--separate-git-dir` has no
+such back reference: list its git directory in `filesystem.allowWrite`.
+
+| Git command in the sandbox                                                                                     | Result                                                                              |
+| -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `add`, `commit`, `checkout -b`, `merge`, `rebase`, `stash`, `fetch`, `worktree add`, `gc`                      | Works                                                                               |
+| `checkout -b x origin/main`, `push -u`, `branch -d`                                                            | Works, but reports "could not write config file" and leaves upstream settings as is |
+| `config`, `remote add`, `branch -m`, `submodule update` in a cloned submodule, hook installers such as `husky` | Fails; run it yourself. `branch -m` does rename the branch first                    |
+| `worktree remove`, `worktree prune`                                                                            | Leaves the registration behind; run `git worktree prune` yourself                   |
+| `init` or `clone` into a new directory                                                                         | Works, including `config` in the same command                                       |
+
+`git checkout -b x --no-track origin/main` avoids the message.
+
+**Still open.** These can still get code run outside the sandbox:
+
+- **Another repository inside the workspace**: one the command creates, or a
+  submodule or worktree whose `.git` file it rewrites. If it is in your index, a
+  plain `git status` in your repository runs its `core.fsmonitor`. Look first with
+  `git -c core.fsmonitor=false status`.
+- **Workspace files your Git config points to**: an in-tree `core.hooksPath` such
+  as `.husky`, an `include.path`, or a hook that links into the workspace. They
+  stay writable because `checkout` and `merge` must be able to update them.
+- **A rebase left in progress.** Its todo list can contain `exec` lines, which
+  `git rebase --continue` runs.
+- **Repositories deeper inside a writable directory**, other than submodules.
+- **A long-running shell** keeps the protection worked out when it started. It
+  doesn't cover repositories or worktrees added later.
+- **On Linux, a new `commondir` in an ordinary git directory**, and a `.git` that is
+  itself a symbolic link. bwrap can only protect a path that exists and isn't a
+  link, and Git refuses to run with an empty `commondir`.
+
+On Linux, missing `hooks` and `config.worktree` entries are created empty so that
+they can be protected; Git ignores them. If one of the protected names is a link
+that leads out of the workspace, the whole git directory becomes read-only.

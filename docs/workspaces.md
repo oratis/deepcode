@@ -143,5 +143,7 @@ that server since it started; it is empty after a restart.
   DeepCode processes on one machine. Do not put it on a network share.
 - Windows is untested.
 - All worktrees share one `.git`. A sandboxed command must be able to write there
-  to commit, and so it can also change the repository's Git hooks and
-  configuration. See [security-model.md](security-model.md).
+  to commit, so it can also change branches and other worktrees' Git state. It
+  cannot change hooks or configuration, so `git config` and `git remote add` fail
+  there; run them yourself. See
+  [security-model.md](security-model.md#git-control-files).

@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
+import { isGitControlPath } from './git-guard.js';
 import { resolveSandboxMode } from './policy.js';
 
 async function resolvedTarget(path: string): Promise<string> {
@@ -41,8 +42,11 @@ export async function fileWriteDenial(
       if (contains(await resolvedTarget(resolve(cwd, root)), target))
         return 'File write is excluded by sandbox.filesystem.denyWrite';
     }
-    for (const root of [cwd, ...(config?.filesystem?.allowWrite ?? [])]) {
-      const resolvedRoot = await resolvedTarget(resolve(cwd, root));
+    const roots = [cwd, ...(config?.filesystem?.allowWrite ?? [])].map((r) => resolve(cwd, r));
+    if (isGitControlPath(target, roots))
+      return 'This is a Git hook, config or pointer file. Git runs programs from it outside the sandbox, so the user has to change it';
+    for (const root of roots) {
+      const resolvedRoot = await resolvedTarget(root);
       if (contains(resolvedRoot, target)) return;
     }
     return 'File write escapes the writable workspace (including symlinks)';

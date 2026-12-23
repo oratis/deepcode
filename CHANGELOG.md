@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Sandboxed commands could plant code for Git to run outside the sandbox.** Under `workspace-write`, a Bash command could write `.git/hooks` and `.git/config`, including those of the main repository from a linked worktree, and Git would run the result the next time you used it. Hooks, config and the pointers between git directories are now read-only to sandboxed commands, and `Write`, `Edit` and `NotebookEdit` refuse them in every permission mode. Some routes remain open; [the security model](docs/security-model.md#git-control-files) lists them.
+- A sandboxed command could write a `.git` file naming any directory, and the next command could then write there. The named directory now has to point back to the checkout.
+
 ### Added
 
 - Parallel workspaces: `deepcode workspace create|list|status|archive|setup`, and `workspaces/*` in the app-server. Each task gets its own Git worktree and branch, a block of ports, and the ignored files named in `.worktreeinclude`. A setup script runs only after its exact text is approved. Archiving never forces and always keeps the branch. See [docs/workspaces.md](docs/workspaces.md).
@@ -17,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pay for web pages and MCP tools that answer HTTP 402, in USDC with x402. Off by default and testnet-only by default; every payment needs an approval that no permission mode can skip, limits are enforced across processes, and DeepCode never holds a private key. Works in the CLI, the desktop app and `deepcode app-server`; VS Code and LSP editors do not pay. See `docs/web3-payments.md`.
 - Pay a model gateway that charges per request, from a budget that you approve once per session (`payments.maxPerSession`). Without that setting model requests are never paid for.
 - `deepcode payments status` and `deepcode payments history`.
+
+### Changed
+
+- Git commands that write repository config no longer can in the sandbox. `git checkout -b x origin/main` still works but doesn't record the upstream; `git config`, `git remote add`, `git branch -m` and `git submodule update` fail and have to be run outside it. A checkout made with `--separate-git-dir` needs its git directory in `sandbox.filesystem.allowWrite`.
 
 ### Fixed
 
