@@ -203,7 +203,6 @@ const scenarios: Record<string, Scenario> = {
   'no answer in a given time': { steps: [silent, ok], timeout: 1_000 },
   'cancelled before': { steps: [ok], abortAfter: 0 },
   'cancelled while waiting': { steps: [silent], abortAfter: 50 },
-  'cancelled between attempts': { steps: [status(500)], abortAfter: 50 },
   'cancelled during the answer': { steps: [stuck], abortAfter: 50 },
 };
 for (const code of [401, 402, 403, 404, 408, 409, 418, 422, 429, 500, 503])
@@ -212,6 +211,14 @@ for (const code of [401, 402, 403, 404, 408, 409, 418, 422, 429, 500, 503])
 it.each(Object.entries(scenarios))('behaves like the SDK with %s', async (_name, scenario) => {
   const sdk = await observe('sdk', scenario);
   expect(await observe('ours', scenario)).toEqual(sdk);
+});
+
+// The one intended difference. When the SDK learns this too, the first line fails.
+it('ends a pause as soon as it is cancelled, which the SDK does not', async () => {
+  const scenario = { steps: [status(500, '', { 'retry-after': '60' })], abortAfter: 50 };
+  const sdk = await observe('sdk', scenario);
+  expect(sdk.took).toBe(60_000);
+  expect(await observe('ours', scenario)).toEqual({ ...sdk, took: 50 });
 });
 
 it('sends the headers that the SDK takes from the environment', async () => {

@@ -1,6 +1,7 @@
 // What the provider does on the wire: streaming, retries, cancellation,
 // timeouts and the text of its errors. A loopback server plays the endpoint.
 
+import { getEventListeners } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -358,15 +359,40 @@ describe('without an answer', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('sends no repeat when it is cancelled between two attempts', async () => {
-    const fetch = vi.fn(async () => new Response('', { status: 500 }));
+  it.each<[string, () => Promise<Response>]>([
+    ['a failure', async () => new Response('', { status: 500, headers: { 'retry-after': '60' } })],
+    ['a broken connection', async () => Promise.reject(new TypeError('fetch failed'))],
+  ])('ends the pause after %s at once when it is cancelled', async (_name, answer) => {
+    const fetch = vi.fn(answer);
     const controller = new AbortController();
     const settled = failure(run({ signal: controller.signal }, { fetch }));
     await vi.advanceTimersByTimeAsync(100);
+    expect(vi.getTimerCount()).toBe(1);
     controller.abort();
-    await vi.runAllTimersAsync();
+    // No timer runs from here on.
     expect((await settled).message).toBe('Request was aborted.');
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not begin a pause when it is cancelled just before', async () => {
+    const controller = new AbortController();
+    const body = new ReadableStream({ cancel: () => controller.abort() });
+    const fetch = vi.fn(async () => new Response(body, { status: 500 }));
+    const error = await failure(run({ signal: controller.signal }, { fetch }));
+    expect(error.message).toBe('Request was aborted.');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves nothing behind on the signal after a pause', async () => {
+    const { signal } = new AbortController();
+    let answered = 0;
+    const fetch = async () =>
+      answered++ ? new Response(text('hello') + end()) : new Response('', { status: 500 });
+    const result = run({ signal }, { fetch });
+    await vi.runAllTimersAsync();
+    expect(await result).toMatchObject(HELLO);
+    expect(getEventListeners(signal, 'abort')).toEqual([]);
   });
 });
 

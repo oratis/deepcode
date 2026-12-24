@@ -4,8 +4,9 @@
 // The SDK's `OpenAI` class pulls every API it knows into the bundle, about
 // 150 KB, and the editor's app-server has a fixed size budget. Only the SDK's
 // stream decoder and error classes are used here, from the paths the package
-// exports. The request loop is our own and behaves like the SDK's:
-// chat-completions.test.ts runs both and compares them.
+// exports. The request loop is our own and behaves like the SDK's, except that
+// cancelling also ends the pause before a repeat: chat-completions.test.ts runs
+// both and compares them.
 
 import {
   APIConnectionError,
@@ -76,8 +77,7 @@ export async function streamChatCompletion(
     if (retries === MAX_RETRIES || (response && !shouldRetry(response)))
       throw response ? await statusError(response) : connectionError(failure);
     await response?.body?.cancel();
-    const pause = pauseBefore(retries, response?.headers);
-    await new Promise((resolve) => setTimeout(resolve, pause));
+    await sleep(pauseBefore(retries, response?.headers), signal);
   }
 }
 
@@ -126,6 +126,20 @@ function pauseBefore(retries: number, headers?: Headers): number {
   ].find((ms) => !Number.isNaN(ms));
   if (asked !== undefined && asked >= 0 && asked <= MAX_PAUSE_MS) return asked;
   return 500 * 2 ** retries * (1 - Math.random() * 0.25);
+}
+
+/** Also ends when the request is cancelled; the caller looks at the signal. */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done);
+    if (signal?.aborted) done();
+  });
 }
 
 function userAbort(signal: AbortSignal): Error {
