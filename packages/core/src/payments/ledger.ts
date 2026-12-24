@@ -288,15 +288,15 @@ function evaluate(
     return {
       ...checked,
       refusal:
-        `${formatUsdc(amount)} USDC would exceed payments.maxPerDay: ${formatUsdc(used)} of ` +
-        `${formatUsdc(limits.perDay)} USDC is already used or pending in the last 24 hours`,
+        `${formatUsdc(amount)} USD would exceed payments.maxPerDay: ${formatUsdc(used)} of ` +
+        `${formatUsdc(limits.perDay)} USD is already used or pending in the last 24 hours`,
     };
   if (limits.perSession !== undefined && usedBySession + amount > limits.perSession)
     return {
       ...checked,
       refusal:
-        `${formatUsdc(amount)} USDC would exceed payments.maxPerSession: ` +
-        `${formatUsdc(usedBySession)} of ${formatUsdc(limits.perSession)} USDC is already used ` +
+        `${formatUsdc(amount)} USD would exceed payments.maxPerSession: ` +
+        `${formatUsdc(usedBySession)} of ${formatUsdc(limits.perSession)} USD is already used ` +
         `or pending for model requests in this session`,
     };
   return checked;

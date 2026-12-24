@@ -51,10 +51,28 @@ describe('payment settings', () => {
     ['no networks', { networks: [] }, 'networks'],
     ['an unknown network', { networks: ['eip155:84532', 'eip155:1'] }, 'networks'],
     ['networks as text', { networks: 'eip155:8453' }, 'networks'],
+    ['an unknown token', { tokens: ['USDC', 'DAI'] }, 'payments.tokens'],
+    ['no tokens', { tokens: [] }, 'payments.tokens'],
+    ['a token its network lacks', { tokens: ['USDT0'] }, 'no token that DeepCode knows on eip155'],
+    ['an XKO address with 0x', { payer: `XKO0x${'ab'.repeat(20)}` }, 'payer'],
+    ['a short XKO address', { payer: `XKO${'ab'.repeat(19)}` }, 'payer'],
+    ['the zero address as XKO', { payer: `XKO${'0'.repeat(40)}` }, 'payer'],
+    ['an unknown wallet', { signerCommand: undefined, wallet: 'other' }, 'payments.wallet'],
+    ['two ways to sign', { wallet: 'okx' }, 'cannot be used together'],
   ])('refuse everything when there is %s', (_name, more, mention) => {
     const resolved = resolvePaymentPolicy(paymentsConfig(SIGNER, more as PaymentsConfig));
     expect(resolved.ok).toBe(false);
     if (!resolved.ok) expect(resolved.problems.join()).toContain(mention);
+  });
+
+  it('take an XKO address for the same account in the 0x form', () => {
+    const body = '70586BeEB7b7Aa2e7966DF9c8493C6CbFd75C625';
+    for (const prefix of ['XKO', 'xko', 'Xko', '0x'])
+      expect(policy({ payer: `${prefix}${body}` }).payer).toBe(`0x${body}`);
+  });
+
+  it('can name the OKX Wallet instead of a program', () => {
+    expect(policy({ signerCommand: undefined, wallet: 'okx' }).signer).toEqual({ wallet: 'okx' });
   });
 
   it('refuse everything when there are none', () => {
@@ -131,6 +149,32 @@ describe('choosing how to pay', () => {
     expect(select([cheap, BASE], both)).toMatchObject({ asset: { networkName: 'Base' } });
     expect(select([cheap, BASE], { networks: [...both.networks].reverse() })).toMatchObject({
       asset: { networkName: 'Base Sepolia' },
+    });
+  });
+
+  it('pays with the tokens in the settings only, in that order', () => {
+    const usdc = option({
+      network: 'eip155:196',
+      asset: '0xB6CEceAB302E2E4948951eE7843FC24E92933061',
+    });
+    const usdt = option({
+      network: 'eip155:196',
+      asset: '0x779Ded0c9e1022225f8E0630b35a9b54bE713736',
+      extra: { name: 'USD₮0', version: '1' },
+    });
+    const pick = (tokens: string[] | undefined, ...options: Record<string, unknown>[]) =>
+      select(options, { networks: ['eip155:196'], tokens });
+    expect(pick(undefined, usdt, usdc)).toMatchObject({ asset: { symbol: 'USDC' } });
+    expect(pick(['USDT0', 'USDC'], usdc, usdt)).toMatchObject({ asset: { symbol: 'USDT0' } });
+    expect(pick(undefined, usdt)).toEqual({ refusal: 'USDT0 is not in payments.tokens' });
+    // The bridged token that calls itself USDC on X Layer.
+    const bridged = {
+      ...usdc,
+      asset: '0x74b7f16337b8972027f6196a17a631ac6de26d22',
+      extra: { name: 'USD Coin', version: '2' },
+    };
+    expect(pick(['USDC', 'USDT0'], bridged)).toEqual({
+      refusal: 'the token is not the official USDC or USDT0 contract on X Layer',
     });
   });
 

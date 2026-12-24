@@ -10,8 +10,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { PaymentsConfig } from '../config/types.js';
 import { formatUsdc } from './amount.js';
-import type { PaymentAsset } from './assets.js';
+import { paymentAsset, type PaymentAsset } from './assets.js';
 import { PaymentLedger, type LedgerCheck, type Reservation } from './ledger.js';
+import { OKX_TIMEOUT_MS, signWithOkxWallet, type OkxSignOptions } from './okx-wallet.js';
 import {
   endpointRefusal,
   quotedUrlRefusal,
@@ -56,6 +57,7 @@ export interface PaymentBrokerOptions extends PaymentPortOptions {
   now?: () => number;
   home?: string;
   signerTimeoutMs?: number;
+  openBrowser?: OkxSignOptions['open'];
 }
 
 class Refusal extends Error {}
@@ -105,6 +107,11 @@ export class PaymentBroker implements PaymentPort {
         throw new Refusal('paying for model requests needs payments.maxPerSession in the settings');
       if (!this.options.sessionId)
         throw new Refusal('model requests are only paid for inside a session');
+      if ('wallet' in policy.signer)
+        throw new Refusal(
+          'OKX Wallet asks about every signature, which does not work for model requests; ' +
+            'they need payments.signerCommand',
+        );
     }
     const quote =
       request.channel === 'mcp' ? parseQuote(request.quote) : parseHttpQuote(request.quote);
@@ -113,7 +120,9 @@ export class PaymentBroker implements PaymentPort {
     const target = describeTarget(request, quote, selected);
 
     const validity = Math.min(selected.option.maxTimeoutSeconds, MAX_VALIDITY_S);
-    const timeoutMs = this.options.signerTimeoutMs ?? SIGNER_TIMEOUT_MS;
+    const timeoutMs =
+      this.options.signerTimeoutMs ??
+      ('wallet' in policy.signer ? OKX_TIMEOUT_MS : SIGNER_TIMEOUT_MS);
     const reservation = (): Reservation => ({
       network: selected.asset.network,
       asset: selected.asset.address,
@@ -147,37 +156,55 @@ export class PaymentBroker implements PaymentPort {
     if ('refusal' in reserved) throw new Refusal(reserved.refusal);
     const { id } = reserved;
 
-    const authorization: TransferAuthorization = {
-      from: policy.payer,
-      to: selected.option.payTo,
-      value: selected.amount.toString(),
-      validAfter: '0',
-      validBefore: String(Math.floor(this.now() / 1000) + validity),
-      nonce: `0x${randomBytes(32).toString('hex')}`,
+    // One nonce, however often a wallet is asked: the token accepts it only once.
+    const nonce = `0x${randomBytes(32).toString('hex')}`;
+    let authorization!: TransferAuthorization;
+    const prepare = () => {
+      authorization = {
+        from: policy.payer,
+        to: selected.option.payTo,
+        value: selected.amount.toString(),
+        validAfter: '0',
+        validBefore: String(Math.floor(this.now() / 1000) + validity),
+        nonce,
+      };
+      return transferTypedData(selected.asset, authorization);
     };
-    const expires = Number(authorization.validBefore);
+    const summary = describePayment(selected);
     let signature: string;
+    let expires: number;
     try {
-      signature = await signTypedData({
-        program: policy.signer,
-        typedData: transferTypedData(selected.asset, authorization),
-        signal,
-        timeoutMs,
-        home: this.options.home,
-      });
+      signature =
+        'wallet' in policy.signer
+          ? await signWithOkxWallet({
+              payer: policy.payer,
+              asset: selected.asset,
+              summary: `Pay ${summary}`,
+              prepare,
+              signal,
+              timeoutMs,
+              open: this.options.openBrowser,
+            })
+          : await signTypedData({
+              program: policy.signer,
+              typedData: prepare(),
+              signal,
+              timeoutMs,
+              home: this.options.home,
+            });
+      expires = Number(authorization.validBefore);
       if (this.now() / 1000 + MIN_REMAINING_S > expires)
         throw new Refusal(
           `signing took longer than the ${validity} s the server allows, so nothing was sent`,
         );
       // On disk before the caller can send it. From here on it counts as spent.
-      await this.ledger.update(id, { type: 'signed', expires, nonce: authorization.nonce });
+      await this.ledger.update(id, { type: 'signed', expires, nonce });
       stopIfCancelled();
     } catch (error) {
       // The signature, if there is one, has not left this function.
       await this.ledger.update(id, { type: 'released', reason: 'not sent' });
       throw error;
     }
-    const summary = describePayment(selected);
     this.open.set(id, mayBeSpent(summary, policy.payer, expires));
 
     const payload = buildPaymentPayload(quote, selected.option, authorization, signature);
@@ -212,24 +239,25 @@ export class PaymentBroker implements PaymentPort {
     { used, usedBySession }: LedgerCheck,
   ): PaymentApproval {
     const { asset, option, amount } = selected;
-    const usdc = (value: bigint) => `${formatUsdc(value)} USDC`;
+    const token = (value: bigint) => `${formatUsdc(value)} ${asset.symbol}`;
     const perRequest = policy.maxPerPayment < perSession ? policy.maxPerPayment : perSession;
     return {
       reason: [
         `Let this session pay for model requests to ${target.shown} without asking each time:`,
-        `up to ${usdc(perSession)} in total and ${usdc(perRequest)} per request,`,
+        `up to ${token(perSession)} in total and ${token(perRequest)} per request,`,
         `on ${networkLabel(asset)} to ${option.payTo}.`,
-        `The first request costs ${usdc(amount)}. ${usdc(usedBySession)} of the total is already used.`,
+        `The first request costs ${token(amount)}. ${formatUsdc(usedBySession)} USD of the total is already used.`,
         `Paid from ${policy.payer}. It cannot be undone.`,
-        `Last 24 hours: ${formatUsdc(used)} of ${usdc(policy.maxPerDay)} used.`,
+        describeDay(used, policy),
         'It ends with this session or when DeepCode exits, at the latest after 24 hours.',
       ].join(' '),
-      input: { ...describeInput(target, selected, policy), maxPerSession: usdc(perSession) },
+      input: { ...describeInput(target, selected, policy), maxPerSession: token(perSession) },
       // Everything the text above promises, so that a change of any of it asks again.
       budget: JSON.stringify([
         this.options.directory,
         target.shown,
         asset.network,
+        asset.symbol,
         option.payTo.toLowerCase(),
         policy.payer.toLowerCase(),
         String(perSession),
@@ -316,6 +344,10 @@ function describePayment({ amount, asset, option }: SelectedOption): string {
   return `${formatUsdc(amount)} ${asset.symbol} on ${networkLabel(asset)} to ${option.payTo}`;
 }
 
+function describeDay(used: bigint, { maxPerDay }: PaymentPolicy): string {
+  return `Last 24 hours: ${formatUsdc(used)} of ${formatUsdc(maxPerDay)} USD used.`;
+}
+
 function describeApproval(
   target: Target,
   selected: SelectedOption,
@@ -326,12 +358,16 @@ function describeApproval(
     reason: [
       `Pay ${describePayment(selected)} for ${target.shown}.`,
       `Paid from ${policy.payer}. It cannot be undone.`,
-      `Last 24 hours: ${formatUsdc(used)} of ${formatUsdc(policy.maxPerDay)} USDC used.`,
+      describeDay(used, policy),
       ...(earlier
         ? [
-            `You already signed ${formatUsdc(BigInt(earlier.amount))} USDC for this same request at ` +
+            `You already signed ${formatUsdc(BigInt(earlier.amount))} ` +
+              `${paymentAsset(earlier.network, earlier.asset)?.symbol ?? 'USD'} for this same request at ` +
               `${earlier.at}, and it was never confirmed.`,
           ]
+        : []),
+      ...('wallet' in policy.signer
+        ? ['After this a page opens in your browser, where OKX Wallet asks you to sign.']
         : []),
       'This approves one payment only, even if you choose "always".',
     ].join(' '),

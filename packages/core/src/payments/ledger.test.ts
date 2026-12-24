@@ -95,7 +95,7 @@ describe('payment ledger', () => {
     await reserve(reservation({ amount: '60000', request: 'b' }));
     const result = await ledger.reserve(reservation({ amount: '1', request: 'c' }), limits);
     expect(result).toHaveProperty('refusal');
-    expect((result as { refusal: string }).refusal).toContain('0.1 of 0.1 USDC');
+    expect((result as { refusal: string }).refusal).toContain('0.1 of 0.1 USD');
   });
 
   it('counts a payment for a day from the last moment it can move money', async () => {

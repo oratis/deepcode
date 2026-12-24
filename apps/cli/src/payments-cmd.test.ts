@@ -81,10 +81,10 @@ describe('deepcode payments', () => {
     await pay('https://api.example.com/b', 'unconfirmed');
     const { out } = await run(['status']);
     expect(out).toMatch(/^Payments: on\n/);
-    expect(out).toContain('Base Sepolia (testnet), Base (REAL MONEY)');
-    expect(out).toContain('0.05 USDC per payment, 1 USDC per 24 hours');
+    expect(out).toContain('USDC on Base Sepolia (testnet), USDC on Base (REAL MONEY)');
+    expect(out).toContain('0.05 USD per payment, 1 USD per 24 hours');
     expect(out).toContain('payments.maxPerSession is not set');
-    expect(out).toContain('0.02 USDC in the last 24 hours, 0.98 left');
+    expect(out).toContain('0.02 USD in the last 24 hours, 0.98 left');
     expect(out).toContain('1 payment(s) without a confirmation');
     const json = await run(['status'], true);
     expect(JSON.parse(json.out)).toMatchObject({
@@ -97,6 +97,27 @@ describe('deepcode payments', () => {
       unsettled: 1,
     });
     expect(out + json.out).not.toContain('secret-name');
+  });
+
+  it('shows OKX Wallet as the signer', async () => {
+    await configure({
+      ...complete,
+      networks: ['eip155:196'],
+      tokens: ['USDT0', 'USDC'],
+      payer: PAYER.replace('0x', 'XKO'),
+      signerCommand: undefined,
+      wallet: 'okx',
+    });
+    const { out } = await run(['status']);
+    expect(out).toMatch(/^Payments: on\n/);
+    expect(out).toContain('USDT0 on X Layer (REAL MONEY), USDC on X Layer (REAL MONEY)');
+    expect(out).toContain(`payer     : ${PAYER}`);
+    expect(out).toContain('signer    : OKX Wallet, in your browser');
+    expect(JSON.parse((await run(['status'], true)).out)).toMatchObject({
+      ready: true,
+      signer: 'okx',
+      networks: [{ network: 'eip155:196', token: 'USDT0' }, { token: 'USDC' }],
+    });
   });
 
   it('explains what is missing', async () => {

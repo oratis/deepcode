@@ -1,6 +1,6 @@
 # Web3 与加密货币支付接入方案
 
-> 日期：2026-12-22。决策见 [ADR 0005](adr/0005-x402-payments.md)。
+> 日期：2026-12-22，2026-12-23 加入 OKX Wallet 与 X Layer（第 4.6 节）。决策见 [ADR 0005](adr/0005-x402-payments.md)。
 
 ## 1. 结论
 
@@ -42,12 +42,12 @@ DeepCode 把 EIP-712 数据交给用户配置的 `signerCommand`（标准输入�
 
 ### 4.2 策略
 
-配置只读用户层，项目配置里的 `payments` 一律忽略，即使目录受信任。缺少 `payer`、`signerCommand`、`maxPerPayment` 或 `maxPerDay` 任何一项都不付款。
+配置只读用户层，项目配置里的 `payments` 一律忽略，即使目录受信任。缺少 `payer`、签名方式（`signerCommand` 或 `wallet`）、`maxPerPayment` 或 `maxPerDay` 任何一项都不付款。
 
 一份报价要全部满足才会拿去问人：
 
 - `scheme` 是 `exact`，转账方式是 EIP-3009，付款流程是默认的 `authorization`；
-- 网络在 `networks` 里，资产是内置表中该网络的 USDC。EIP-712 域名取自内置表，不信服务器给的名字和小数位；
+- 网络在 `networks` 里，资产是内置表中该网络的稳定币，并且在 `tokens` 里。EIP-712 域名取自内置表，不信服务器给的名字和小数位；
 - 金额大于 0，不超过单笔上限，加上当天已用和未决金额不超过每日上限；
 - 地址是 HTTPS，并且报价里的资源与实际请求的是同一个；测试时允许本机回环地址。
 
@@ -72,6 +72,15 @@ DeepCode 把 EIP-712 数据交给用户配置的 `signerCommand`（标准输入�
 - 付款包在 provider 的 `fetch` 外面。付款后的任何失败都变成 SDK 不会重试的 402，否则 SDK 遇到 429 或 5xx 会自动重发，每次都再付一笔。
 - 等人批准时，SDK 自带的 10 分钟计时要停用，改为只对网络请求计时。
 
+### 4.6 OKX Wallet 与 X Layer（2026-12-23）
+
+付款钱包定为 OKX Wallet，所以加了它所在的 X Layer，以及浏览器扩展的签名方式。
+
+- **地址**：`XKO…` 是 X Layer 上 `0x…` 的另一种写法，配置里两种都收，签名一律用 `0x`。
+- **币种**：X Layer 上认 USDC 和 USDT0。OKX 自己的 x402 服务支持 USDT0，没有列出 USDC，所以推荐把 USDT0 写在前面。
+- **签名**：批准之后在本机打开一个页面，由它请扩展签名。有效期从用户点按钮时算起，重试时换新的有效期但不换 nonce，所以不管签了几次，链上最多成交一次。
+- **不支持**：模型网关的会话额度，以及没有桌面浏览器的环境。
+
 ## 5. 里程碑
 
 | 阶段 | 内容                                                   | 完成标准                                                  |
@@ -81,6 +90,7 @@ DeepCode 把 EIP-712 数据交给用户配置的 `signerCommand`（标准输入�
 | M3   | MCP 接入                                               | 本机模拟 MCP 付费工具走通                                 |
 | M4   | `deepcode payments status`、`history`，用户文档        | 不显示签名和环境变量                                      |
 | M5   | 模型网关与会话额度                                     | 模拟网关走通；额度用完立即停                              |
+| M6   | OKX Wallet 与 X Layer                                  | 真实浏览器加模拟钱包走通；别的网页和过期的签名都进不来    |
 
 自动化测试只用本机模拟服务和假签名器。真实测试网验证要用你自己的钱包，步骤在[用户文档](web3-payments.md)里，由你来跑。
 
@@ -93,6 +103,7 @@ DeepCode 把 EIP-712 数据交给用户配置的 `signerCommand`（标准输入�
 | M3   | 完成 | 本机模拟的 Streamable HTTP 服务走通；SSE 与 stdio 走同一段代码，没有单独测 |
 | M4   | 完成 | `deepcode payments status\|history`，支持 `--json`                         |
 | M5   | 完成 | 本机模拟网关走通；没有对接过真实网关                                       |
+| M6   | 完成 | Chromium 加模拟钱包走通；没有用过真的扩展，也没有上链                      |
 
 子代理和后台任务不能付款：它们可能在用户看不到的时候弹出批准。没有在测试网或主网上验证过。
 
