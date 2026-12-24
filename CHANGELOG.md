@@ -25,10 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Smaller packages: the app-server in the VS Code extension and the one in the desktop app lose 155 KB each, the CLI 162 KB. Model requests no longer go through the whole OpenAI SDK; retries, timeouts, cancellation and error messages stay the same. `OPENAI_LOG` no longer prints request logs.
 - Git commands that write repository config no longer can in the sandbox. `git checkout -b x origin/main` still works but doesn't record the upstream; `git config`, `git remote add`, `git branch -m` and `git submodule update` fail and have to be run outside it. A checkout made with `--separate-git-dir` needs its git directory in `sandbox.filesystem.allowWrite`.
 
 ### Fixed
 
+- Cancelling a turn while DeepCode waits to repeat a failed model request takes effect at once. It used to wait for the pause to end, up to a minute if the server asked for that.
 - `ExitWorktree` could delete untracked files without warning when Git was configured with `status.showUntrackedFiles=no`. It now refuses, as it does for any other uncommitted work.
 - The tool deadline stands still while AskUserQuestion waits for an answer, so a slow reply is no longer cut off after ten minutes.
 

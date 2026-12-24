@@ -105,7 +105,7 @@ export class ConfiguredProvider implements Provider {
         provider: connection.id,
         maxOutput: connection.profile?.maxOutput,
         fetch,
-        // The SDK's own timer would run on while a person is being asked.
+        // The provider's own timer would run on while a person is being asked.
         timeout: payments && 2 ** 31 - 1,
       }).runTurn(opts);
     return payments ? payments(run, this.options.fetch) : run(this.options.fetch);
