@@ -73,8 +73,16 @@ still marks a workspace as in use while a turn runs in it, so none can archive i
 another. A refusal (uncommitted files, a running turn, an unknown id) is an `invalid_state` error
 whose message is written for the user.
 
-Requests are answered in order, except `workspaces/*`: a checkout can take a while, and an approval
-or interrupt must not wait behind it. Clients match responses by id.
+Requests are answered in order, with two exceptions, because an approval or interrupt for another
+session must not wait behind them. `workspaces/*` runs on its own: a checkout can take a while.
+`turn/interrupt` takes effect at once and is answered when the turn has ended; until then, later
+requests that name the same `threadId` wait for it and all others go ahead. Clients match responses
+by id.
+
+One server can outlive its client, as when a desktop window reloads, and may then answer a request of
+the previous one. A new client must not reuse ids that may still be open; `ProtocolClient` counts from
+a random number. It gives up on a request after 30 seconds, except on `workspaces/create` and
+`workspaces/archive`, which take as long as Git does.
 
 `workspaces/create` returns once the checkout is usable. An approved setup script may still be
 running then (`setup: "running"`); there is no event for its end, so read `workspaces/list` again.

@@ -59,6 +59,8 @@ export async function serveStdio(
     destination instanceof ProtocolLineWriter ? destination : new ProtocolLineWriter(destination);
   const lines = createInterface({ input, crlfDelay: Infinity });
   const background = new Set<Promise<void>>();
+  /** The last request of each thread whose interrupted turn is still ending. */
+  const settling = new Map<unknown, Promise<void>>();
   for await (const line of lines) {
     if (!line.trim()) continue;
     let request: ProtocolRequest;
@@ -71,15 +73,26 @@ export async function serveStdio(
       });
       continue;
     }
-    const reply = server.handle(request).then((response) => writer.enqueue(response));
+    const answer = async (after?: Promise<void>): Promise<void> => {
+      if (after) await after;
+      await writer.enqueue(await server.handle(request));
+    };
+    const threadId = request.params?.threadId;
+    const earlier = settling.get(threadId);
+    // A checkout, a removal and the end of an interrupted turn can take a while.
+    // Other sessions must not wait behind them. Write failures surface in flush.
     if (request.method.startsWith('workspaces/')) {
-      // A checkout or removal can take a while. Approvals and interrupts for
-      // other sessions must not wait behind it. Write failures surface in flush.
-      const task = reply.catch(() => undefined);
+      const task = answer().catch(() => undefined);
       background.add(task);
       void task.then(() => background.delete(task));
-    } else await reply;
+    } else if (earlier || request.method === 'turn/interrupt') {
+      // The same thread does wait: its next turn can only start after this one.
+      const task = answer(earlier).catch(() => undefined);
+      settling.set(threadId, task);
+      void task.then(() => settling.get(threadId) === task && settling.delete(threadId));
+    } else await answer();
   }
+  await Promise.all(settling.values());
   await server.shutdown();
   await Promise.all(background);
   await writer.flush();
