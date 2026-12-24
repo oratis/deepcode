@@ -430,8 +430,8 @@ it.each(['sk-secret\nsecond line', 'sk-\rsecret', 'sk-\0secret'])(
   },
 );
 
-it('accepts a key that ends in a newline', async () => {
-  expect(await run({}, { apiKey: 'sk-test\r\n' })).toMatchObject(HELLO);
+it.each(['sk-test\r\n', '\nsk-test', 'sk-test\n\u00a0'])('trims the key %j', async (apiKey) => {
+  expect(await run({}, { apiKey })).toMatchObject(HELLO);
   expect(heads[0]!.headers.authorization).toBe('Bearer sk-test');
 });
 

@@ -83,9 +83,9 @@ export async function streamChatCompletion(
 }
 
 function requestHeaders(apiKey: string, retries: number): Headers {
-  // `Headers` refuses these too, in an error that repeats the whole key. It trims
-  // the ends itself, so a key file that ends in a newline works.
-  if (/[\0\r\n]/.test(apiKey.trim()))
+  const key = apiKey.trim(); // A key file may end in a newline.
+  // `Headers` refuses these too, in an error that repeats the whole key.
+  if (/[\0\r\n]/.test(key))
     throw new Error(
       'The API key contains a line break or a NUL character. Check where it comes from.',
     );
@@ -101,7 +101,7 @@ function requestHeaders(apiKey: string, retries: number): Headers {
     'x-stainless-arch': /^(arm|arm64|x64)$/.test(arch) ? arch : `other:${arch}`,
     'x-stainless-runtime': 'node',
     'x-stainless-runtime-version': version,
-    authorization: `Bearer ${apiKey}`,
+    authorization: `Bearer ${key}`,
   });
   // The SDK reads these from the environment, whatever the endpoint is.
   const organization = env.OPENAI_ORG_ID?.trim();

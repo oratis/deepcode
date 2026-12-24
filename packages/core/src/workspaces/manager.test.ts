@@ -417,13 +417,32 @@ describe('archiving', () => {
     expect(git(repo, 'show', `${keptBranch}:new.txt`)).toBe('staged');
   });
 
-  it.runIf(process.platform !== 'win32').each(['gitdir', 'HEAD'])(
+  it('archives a deleted folder that has nothing staged, on any branch', async () => {
+    const marked = await manager.create({ source: repo });
+    await writeFile(join(marked.path, 'new.txt'), 'x');
+    git(marked.path, 'add', '-N', 'new.txt');
+    const unborn = await manager.create({ source: repo });
+    git(unborn.path, 'switch', '-q', '--orphan', 'fresh');
+    for (const { id, path } of [marked, unborn]) {
+      await rm(path, { recursive: true });
+      expect(await manager.archive(id)).toMatchObject({ archived: true });
+    }
+
+    const { id, path } = await manager.create({ source: repo });
+    git(path, 'switch', '-q', '--orphan', 'fresh2');
+    await writeFile(join(path, 'first.txt'), 'x');
+    git(path, 'add', 'first.txt');
+    await rm(path, { recursive: true });
+    await expect(manager.archive(id)).rejects.toThrow(/staged .*first\.txt/);
+  });
+
+  it.runIf(process.platform !== 'win32').each(['gitdir', 'commondir', 'HEAD'])(
     'does not wait for a pipe registered as the %s of a worktree',
     async (name) => {
       const { id } = await manager.create({ source: repo });
       const evil = join(repo, '.git', 'worktrees', '0evil');
       await mkdir(evil);
-      if (name === 'HEAD') await writeFile(join(evil, 'gitdir'), join(root, 'evil', '.git'));
+      if (name !== 'gitdir') await writeFile(join(evil, 'gitdir'), join(root, 'evil', '.git'));
       expect(spawnSync('mkfifo', [join(evil, name)]).status).toBe(0);
       await expect(manager.status(id)).rejects.toThrow(/not a regular file.*Delete/);
       await expect(manager.archive(id)).rejects.toThrow(/not a regular file/);

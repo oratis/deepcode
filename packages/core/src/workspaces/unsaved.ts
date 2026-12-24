@@ -5,7 +5,7 @@ import { copyFile, lstat, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { git } from './git.js';
+import { git, gitOr } from './git.js';
 import { WorkspaceError } from './types.js';
 
 const exists = (path: string): Promise<boolean> =>
@@ -123,8 +123,15 @@ export async function refuseLost(
 /** Files that were staged but not committed: only the index still names them. */
 async function stagedFiles(dir: string, source: string): Promise<string[]> {
   if (!(await exists(join(dir, 'index')))) return [];
-  const args = ['diff-index', '--cached', '--name-only', '-z', '--ignore-submodules=all', 'HEAD'];
-  return (await git(source, [`--git-dir=${dir}`, ...args, '--'])).split('\0').filter(Boolean);
+  const at = `--git-dir=${dir}`;
+  // On a branch without commits, everything in the index is new.
+  const base =
+    (await gitOr('', source, [at, 'rev-parse', '--verify', '--quiet', 'HEAD'])) ||
+    (await git(source, [at, 'hash-object', '-t', 'tree', '--stdin'])).trim();
+  const args = ['diff-index', '--cached', '--name-only', '-z', '--ignore-submodules=all'];
+  // Files marked with `git add -N` have no content in the index.
+  const found = await git(source, [at, ...args, '--ita-invisible-in-index', base, '--']);
+  return found.split('\0').filter(Boolean);
 }
 
 /** Where a worktree's submodules keep their commits: not in its folder. */

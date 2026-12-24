@@ -113,7 +113,7 @@ export async function worktreeGitDirectory(
 
 /**
  * The worktrees Git knows. Throws if a command has registered one that would
- * make Git wait forever: it reads these two files of each to add or remove any.
+ * make Git wait forever: it reads these files of each to add or remove any.
  */
 export async function registeredWorktrees(
   source: string,
@@ -123,7 +123,7 @@ export async function registeredWorktrees(
   const listed: Array<{ dir: string; path: string }> = [];
   for (const name of await readdir(worktrees).catch(() => [])) {
     const dir = join(worktrees, name);
-    for (const file of ['gitdir', 'HEAD'].map((entry) => join(dir, entry))) {
+    for (const file of ['gitdir', 'commondir', 'HEAD'].map((entry) => join(dir, entry))) {
       const stats = await stat(file).catch(() => undefined);
       if (stats && !stats.isFile() && !stats.isDirectory())
         throw new WorkspaceError(
