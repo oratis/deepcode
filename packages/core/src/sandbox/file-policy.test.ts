@@ -25,6 +25,8 @@ beforeAll(async () => {
   await put(join(shared, 'HEAD'), 'ref: refs/heads/main\n');
   await put(join(shared, 'config'), '[core]\n');
   await put(join(shared, 'modules/libs/foo/config'), '[core]\n');
+  // A command may have put this here to make `libs` look like the submodule.
+  await put(join(shared, 'modules/libs/config'));
   await put(join(shared, 'worktrees/linked/gitdir'), `${linked}/.git\n`);
   await put(join(shared, 'worktrees/linked/commondir'), '../..\n');
   await put(join(linked, '.git'), `gitdir: ${shared}/worktrees/linked\n`);
