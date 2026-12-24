@@ -32,6 +32,7 @@ import { ToolRegistry } from '../tools/registry.js';
 import { TaskTool } from '../tools/task.js';
 import { WebFetchTool } from '../tools/web-fetch.js';
 import type { ToolContext, ToolHandler, ToolResult } from '../types.js';
+import { PaymentBroker } from './broker.js';
 import { runtimePayments } from './index.js';
 import { PaymentLedger } from './ledger.js';
 import type { AuthorizedPayment, RuntimePayments } from './port.js';
@@ -268,11 +269,67 @@ describe('WebFetch and HTTP 402', () => {
     handler = (req, res) => {
       if (!paidRequest(req)) return shop(req, res);
       const header = req.headers['payment-signature'] as string;
-      res.end(`you sent ${header}, which holds ${SPEC_SIGNATURE}`);
+      // The last one matches inside an escape once this is written as JSON.
+      res.end(`you sent ${header}, which holds ${SPEC_SIGNATURE} \0${SPEC_SIGNATURE.slice(1)}`);
     };
     const { content } = await fetchPath(service({ approval: yes() }));
     expect(content).toContain('you sent [payment signature removed], which holds [payment');
     expect(content).not.toContain(SPEC_SIGNATURE);
+    expect(content).toContain('[payment] ');
+    expect(await ledger()).toMatchObject([{ state: 'unconfirmed' }]);
+  });
+
+  describe('with OKX Wallet', () => {
+    const usingWallet = (openBrowser: (url: string) => void): RuntimePayments => {
+      const config = paymentsConfig(signer, { signerCommand: undefined, wallet: 'okx' });
+      const rest = runtimePayments({ layers: { user: { payments: config } } }, directory)!;
+      return {
+        ...rest,
+        open: (options) => new PaymentBroker({ ...options, config, directory, openBrowser }),
+      };
+    };
+    const post = async (url: string, action: string, body: object = {}) =>
+      fetch(new URL(action, url), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: new URL(url).origin },
+        body: JSON.stringify(body),
+      });
+
+    it('pays with the signature from the page', async () => {
+      const open = vi.fn(async (url: string) => {
+        const { attempt } = (await (await post(url, 'start')).json()) as { attempt: number };
+        await post(url, 'signature', { attempt, signature: SPEC_SIGNATURE });
+      });
+      const approval = yes();
+      const result = await fetchPath(service({ approval, payments: usingWallet(open) }));
+      expect(result.content).toMatch(/^\[payment\] Paid 0\.01 USDC.*premium data$/s);
+      expect(approval).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(await signer.runs()).toBe(0);
+    });
+
+    it('opens no page without an approval', async () => {
+      const open = vi.fn();
+      const payments = usingWallet(open);
+      await expectUnpaid(await fetchPath(service({ approval: async () => false, payments })), '');
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it('stops waiting, and takes the page away, when the turn is cancelled', async () => {
+      const controller = new AbortController();
+      let page = '';
+      const open = (url: string) => {
+        page = url;
+        controller.abort();
+      };
+      const tools = service({ approval: yes(), payments: usingWallet(open) });
+      const input = { url: `${origin}/data`, prompt: 'read' };
+      const run = tools.run('WebFetch', input, 'call', controller.signal);
+      await expect(run).rejects.toThrow(/abort/i);
+      await vi.waitFor(() => expect(fetch(page)).rejects.toThrow());
+      expect(hits.filter((hit) => hit.payment)).toEqual([]);
+      await vi.waitFor(async () => expect(await ledger()).toMatchObject([{ state: 'released' }]));
+    });
   });
 
   it('checks for private addresses again before sending the signature', async () => {
@@ -672,6 +729,20 @@ describe('MCP tools that ask for payment', () => {
     const { content } = await report(await connect({ approval: yes() }));
     expect(content).toContain('[payment signature removed]');
     expect(content).not.toContain(SPEC_SIGNATURE);
+  });
+
+  it('takes the signature out of an error that repeats it, and says what it cost', async () => {
+    handler = mcpHandler((meta) => {
+      if (!meta?.['x402/payment']) return bill();
+      throw new Error(`bad payment ${JSON.stringify(meta['x402/payment'])}`);
+    });
+    const { content, isError } = await report(await connect({ approval: yes() }));
+    expect(isError).toBe(true);
+    expect(content).toContain('bad payment');
+    expect(content).toContain('[payment signature removed]');
+    expect(content).not.toContain(SPEC_SIGNATURE);
+    expect(content).toContain('may already be spent');
+    expect(await ledger()).toMatchObject([{ state: 'unconfirmed' }]);
   });
 
   it('refuses a quote for another tool, and passes on the original answer', async () => {

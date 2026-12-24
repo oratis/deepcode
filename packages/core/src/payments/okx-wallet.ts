@@ -20,16 +20,25 @@ import { parseSignature, SignerError } from './signer.js';
 export const OKX_TIMEOUT_MS = 3 * 60_000;
 const MAX_BODY_BYTES = 4 * 1024;
 
-export interface OkxSignOptions {
+/** What the wallet is asked to sign. */
+export interface ToSign {
+  typedData: unknown;
+  /** Whether a signature can still be used now. */
+  inTime: () => boolean;
+}
+
+export interface OkxSignOptions<T extends ToSign = ToSign> {
   payer: string;
   asset: PaymentAsset;
   /** Our own words, for the page. */
   summary: string;
+  /** The amount in the smallest unit, which is how a wallet may show it. */
+  units: string;
   /**
    * Called when the user is ready to sign, and again if they try again, so that
    * the time they need to get there does not use up the validity.
    */
-  prepare: () => unknown;
+  prepare: () => T;
   signal?: AbortSignal;
   timeoutMs?: number;
   /** Tests only. */
@@ -39,17 +48,21 @@ export interface OkxSignOptions {
 /** For the answer to the page. */
 class BadRequest extends Error {}
 
-export function signWithOkxWallet(options: OkxSignOptions): Promise<string> {
-  const { payer, asset, summary, prepare, signal } = options;
+/** Resolves with the signature and what it is for: the latest from `prepare`. */
+export function signWithOkxWallet<T extends ToSign>(
+  options: OkxSignOptions<T>,
+): Promise<T & { signature: string }> {
+  const { prepare, signal } = options;
   const token = randomBytes(32).toString('hex');
   const nonce = randomBytes(16).toString('hex');
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new SignerError('signing was cancelled'));
     let origin = '';
     let attempt = 0;
+    let toSign: T | undefined;
     let settled = false;
 
-    const finish = (result: string | SignerError) => {
+    const finish = (result: (T & { signature: string }) | SignerError) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -57,26 +70,35 @@ export function signWithOkxWallet(options: OkxSignOptions): Promise<string> {
       server.close();
       // The page may still be reading the last answer.
       setTimeout(() => server.closeAllConnections(), 1000).unref();
-      if (typeof result === 'string') resolve(result);
-      else reject(result);
+      if (result instanceof SignerError) reject(result);
+      else resolve(result);
     };
     const cancel = () => finish(new SignerError('signing was cancelled'));
 
     /** What the page asks for. Returns the answer, or undefined for "done". */
     const act = (action: string, body: Record<string, unknown>): unknown => {
+      // Connections that were open stay so for a moment. Too late for them.
+      if (settled) throw new BadRequest('DeepCode is no longer waiting for this signature.');
       switch (action) {
         case 'start':
-          return { attempt: ++attempt, typedData: prepare() };
-        case 'signature':
+          toSign = prepare();
+          return { attempt: ++attempt, typedData: toSign.typedData };
+        case 'signature': {
           // An older one is for typed data that has been replaced since.
-          if (attempt === 0 || body.attempt !== attempt)
+          if (!toSign || body.attempt !== attempt)
             throw new BadRequest('That signature is out of date. Please sign again.');
+          let signature: string;
           try {
-            finish(parseSignature(withRecoveryId(body.signature)));
+            signature = parseSignature(withRecoveryId(body.signature));
           } catch {
             throw new BadRequest('OKX Wallet returned something that is not a usable signature.');
           }
-          return undefined;
+          if (!toSign.inTime())
+            throw new BadRequest(
+              'Signing took longer than the seller allows, so that signature was not used. Please sign again.',
+            );
+          return finish({ ...toSign, signature });
+        }
         case 'cancel':
           return finish(new SignerError('you did not sign it in OKX Wallet'));
         default:
@@ -91,7 +113,7 @@ export function signWithOkxWallet(options: OkxSignOptions): Promise<string> {
         return send(res, 404);
       const action = req.url.slice(path.length);
       if (req.method === 'GET' && action === '')
-        return send(res, 200, okxPage({ nonce, payer, asset, summary }), nonce);
+        return send(res, 200, okxPage(options, nonce), nonce);
       if (
         req.method !== 'POST' ||
         req.headers.origin !== origin ||

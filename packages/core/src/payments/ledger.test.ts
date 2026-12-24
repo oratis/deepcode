@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
   appendFile,
@@ -118,6 +118,14 @@ describe('payment ledger', () => {
       await expect(ledger.used()).rejects.toThrow();
     }
     expect(await readFile(elsewhere, 'utf8')).toBe('no newline at the end');
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses a pipe instead of waiting for it', async () => {
+    await reserve(other(1));
+    await rm(ledger.path);
+    execFileSync('mkfifo', [ledger.path]);
+    await expect(reserve(other(2))).rejects.toThrow();
+    await expect(ledger.used()).rejects.toThrow('not a plain file');
   });
 
   it('does not lose precision above 2^53', async () => {

@@ -153,17 +153,27 @@ export async function startLoopbackReceiver(
   } as LoopbackReceiver & { _reject?: typeof rejectCode };
 }
 
+/** An opener that fails later than this had a browser, which was closed since. */
+const OPENER_FAILS_WITHIN_MS = 10_000;
+
 /** Open a URL in the system browser (best-effort; logs the URL on failure). */
 export function openBrowser(url: string, log: (msg: string) => void): void {
   const p = platform();
-  const cmd = p === 'darwin' ? 'open' : p === 'win32' ? 'cmd' : 'xdg-open';
+  // Windows looks for a bare "cmd" in the current directory first: the project.
+  const windowsCmd = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe');
+  const cmd = p === 'darwin' ? 'open' : p === 'win32' ? windowsCmd : 'xdg-open';
   const args = p === 'win32' ? ['/c', 'start', '', url] : [url];
+  const failed = () => log(`Open this URL to authorize:\n  ${url}`);
   try {
     const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
-    child.on('error', () => log(`Open this URL to authorize:\n  ${url}`));
+    const started = Date.now();
+    child.on('error', failed);
+    child.on('exit', (code) => {
+      if (code && Date.now() - started < OPENER_FAILS_WITHIN_MS) failed();
+    });
     child.unref();
   } catch {
-    log(`Open this URL to authorize:\n  ${url}`);
+    failed();
   }
 }
 

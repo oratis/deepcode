@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import type { PaymentsConfig } from '../src/config/types.js';
 
 export const PAYER = '0x857b06519E91e3A54538791bDbb0E22373e36b66';
+/** The same, as it comes out of the settings. */
+export const PAYER_READ = PAYER.toLowerCase();
 export const PAY_TO = '0x209693Bc6afc0C5328bA36FaF03C514EF312287C';
 export const USDC_SEPOLIA = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 export const USDC_BASE = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';

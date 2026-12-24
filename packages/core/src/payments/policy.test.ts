@@ -65,10 +65,11 @@ describe('payment settings', () => {
     if (!resolved.ok) expect(resolved.problems.join()).toContain(mention);
   });
 
-  it('take an XKO address for the same account in the 0x form', () => {
+  it('take an XKO address, in any case, for the same account in the 0x form', () => {
     const body = '70586BeEB7b7Aa2e7966DF9c8493C6CbFd75C625';
     for (const prefix of ['XKO', 'xko', 'Xko', '0x'])
-      expect(policy({ payer: `${prefix}${body}` }).payer).toBe(`0x${body}`);
+      for (const written of [body, body.toUpperCase(), body.toLowerCase()])
+        expect(policy({ payer: prefix + written }).payer).toBe(`0x${body.toLowerCase()}`);
   });
 
   it('can name the OKX Wallet instead of a program', () => {

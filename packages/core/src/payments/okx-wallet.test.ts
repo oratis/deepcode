@@ -2,7 +2,9 @@
 // chain: the "wallet" returns the signature printed in the x402 specification.
 
 import { createContext, runInContext } from 'node:vm';
+import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import { PAYER, SPEC_SIGNATURE } from '../../test/payments-fixture.js';
 import { PAYMENT_ASSETS } from './assets.js';
@@ -10,16 +12,19 @@ import { signWithOkxWallet, type OkxSignOptions } from './okx-wallet.js';
 
 const asset = PAYMENT_ASSETS.find((row) => row.network === 'eip155:196' && row.symbol === 'USDT0')!;
 const summary = 'Pay 0.01 USDT0 on X Layer (REAL MONEY) to 0xabc';
+const units = '10000';
+const toSign = { typedData: { primaryType: 'TransferWithAuthorization' } };
 
 /** Starts signing, and resolves once the page can be opened. */
 async function start(more: Partial<OkxSignOptions> = {}) {
-  let result!: Promise<string>;
-  const prepare = vi.fn(() => ({ primaryType: 'TransferWithAuthorization' }));
+  let result!: Promise<{ signature: string }>;
+  const prepare = vi.fn(() => ({ ...toSign, inTime: () => true }));
   const url = await new Promise<string>((resolve) => {
     result = signWithOkxWallet({
       payer: PAYER,
       asset,
       summary,
+      units,
       prepare,
       open: resolve,
       ...more,
@@ -44,13 +49,15 @@ describe('the server for OKX Wallet', () => {
     const page = await fetch(url);
     expect(page.headers.get('content-security-policy')).toContain("default-src 'none'");
     expect(page.headers.get('cache-control')).toBe('no-store');
-    expect(await page.text()).toContain(summary);
+    const text = await page.text();
+    expect(text).toContain(summary);
+    expect(text).toContain('as 10000');
     expect(prepare).not.toHaveBeenCalled();
 
     const first = (await (await post('start')).json()) as { attempt: number };
     expect(first).toEqual({ attempt: 1, typedData: { primaryType: 'TransferWithAuthorization' } });
     expect((await post('signature', { attempt: 1, signature: SPEC_SIGNATURE })).status).toBe(204);
-    expect(await result).toBe(SPEC_SIGNATURE);
+    expect(await result).toMatchObject({ ...toSign, signature: SPEC_SIGNATURE });
     await vi.waitFor(() => expect(fetch(url)).rejects.toThrow());
   });
 
@@ -59,7 +66,7 @@ describe('the server for OKX Wallet', () => {
     await post('start');
     const signature = SPEC_SIGNATURE.slice(0, -2) + '01';
     await post('signature', { attempt: 1, signature });
-    expect(await result).toBe(SPEC_SIGNATURE);
+    expect(await result).toMatchObject({ ...toSign, signature: SPEC_SIGNATURE });
   });
 
   it('takes a signature for the latest typed data only, and a usable one', async () => {
@@ -80,7 +87,39 @@ describe('the server for OKX Wallet', () => {
         expect.stringContaining('not a usable signature'),
       ]);
     await post('signature', { attempt: 2, signature });
-    expect(await result).toBe(signature);
+    expect(await result).toMatchObject({ signature });
+  });
+
+  it('asks again when the signature came too late to be used', async () => {
+    let late = true;
+    const { result, post } = await start({ prepare: () => ({ ...toSign, inTime: () => !late }) });
+    await post('start');
+    const answer = await post('signature', { attempt: 1, signature: SPEC_SIGNATURE });
+    expect(answer.status).toBe(400);
+    expect(await answer.text()).toContain('Signing took longer than the seller allows');
+    late = false;
+    await post('start');
+    await post('signature', { attempt: 2, signature: SPEC_SIGNATURE });
+    expect(await result).toMatchObject({ signature: SPEC_SIGNATURE });
+  });
+
+  it('does nothing more for a connection that outlives the signing', async () => {
+    const { result, prepare, url, origin, post } = await start();
+    const { port } = new URL(origin);
+    // Open before the end, and used after it.
+    const socket = connect(Number(port), '127.0.0.1');
+    await once(socket, 'connect');
+    await post('start');
+    await post('signature', { attempt: 1, signature: SPEC_SIGNATURE });
+    await result;
+    const path = `${new URL(url).pathname}start`;
+    socket.write(
+      `POST ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${origin}\r\n` +
+        'Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}',
+    );
+    const [answer] = (await once(socket, 'data')) as [Buffer];
+    expect(answer.toString()).toMatch(/^HTTP\/1\.1 400 .*no longer waiting/s);
+    expect(prepare).toHaveBeenCalledTimes(1);
   });
 
   it('answers nobody but its own page', async () => {
@@ -123,7 +162,8 @@ describe('the server for OKX Wallet', () => {
     const forgotten = await start({ timeoutMs: 50 });
     await expect(forgotten.result).rejects.toThrow('nobody signed in OKX Wallet within');
 
-    const options = { payer: PAYER, asset, summary, prepare: () => ({}) };
+    const prepare = () => ({ ...toSign, inTime: () => true });
+    const options = { payer: PAYER, asset, summary, units, prepare };
     await expect(
       signWithOkxWallet({ ...options, open: (_url, failed) => failed() }),
     ).rejects.toThrow('no browser could be opened');
@@ -206,7 +246,7 @@ describe('the page for OKX Wallet', () => {
     const page = await openPage(url, wallet, announce);
     expect(wallet.request).not.toHaveBeenCalled();
     await page.sign.click();
-    expect(await result).toBe(SPEC_SIGNATURE);
+    expect(await result).toMatchObject({ ...toSign, signature: SPEC_SIGNATURE });
     expect(page.status.textContent).toContain('Signed');
     expect(wallet.request.mock.calls.map(([call]) => call)).toEqual([
       { method: 'eth_requestAccounts' },
@@ -218,11 +258,22 @@ describe('the page for OKX Wallet', () => {
     ]);
   });
 
-  it('adds a network that the wallet does not have', async () => {
+  it('adds a network that the wallet does not have, and then selects it', async () => {
     const { result, url } = await start();
-    const wallet = pretendWallet({ wallet_switchEthereumChain: fail(4902) });
+    let added = false;
+    const wallet = pretendWallet({
+      wallet_switchEthereumChain: () => (added ? null : fail(4902)()),
+      wallet_addEthereumChain: () => ((added = true), null),
+    });
     await (await openPage(url, wallet)).sign.click();
     await result;
+    expect(wallet.methods()).toEqual([
+      'eth_requestAccounts',
+      'wallet_switchEthereumChain',
+      'wallet_addEthereumChain',
+      'wallet_switchEthereumChain',
+      'eth_signTypedData_v4',
+    ]);
     expect(wallet.request).toHaveBeenCalledWith({
       method: 'wallet_addEthereumChain',
       params: [
@@ -248,7 +299,7 @@ describe('the page for OKX Wallet', () => {
     expect(wallet.methods()).toEqual(['eth_requestAccounts']);
     account = PAYER.replace('0x', 'XKO');
     await page.sign.click();
-    expect(await result).toBe(SPEC_SIGNATURE);
+    expect(await result).toMatchObject({ ...toSign, signature: SPEC_SIGNATURE });
   });
 
   it('can be used again after a no in the wallet, with new typed data', async () => {
@@ -263,7 +314,7 @@ describe('the page for OKX Wallet', () => {
     expect(page.sign.disabled).toBe(false);
     no = false;
     await page.sign.click();
-    expect(await result).toBe(SPEC_SIGNATURE);
+    expect(await result).toMatchObject({ ...toSign, signature: SPEC_SIGNATURE });
     expect(prepare).toHaveBeenCalledTimes(2);
   });
 
@@ -280,5 +331,15 @@ describe('the page for OKX Wallet', () => {
       await page.cancel.click();
       expect(page.status.textContent).toContain('no longer waiting');
     });
+  });
+
+  it('does not claim to know what became of a payment signed in another tab', async () => {
+    const { result, url } = await start();
+    const forgotten = await openPage(url, pretendWallet());
+    await (await openPage(url, pretendWallet())).sign.click();
+    await result;
+    await forgotten.cancel.click();
+    expect(forgotten.status.textContent).toContain('no longer waiting');
+    expect(forgotten.status.textContent).not.toMatch(/nothing was s/i);
   });
 });

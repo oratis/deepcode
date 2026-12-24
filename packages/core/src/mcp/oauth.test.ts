@@ -1,11 +1,12 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createMcpOAuthProvider,
   mcpAuthPath,
   McpAuthStore,
+  openBrowser,
   startLoopbackReceiver,
 } from './oauth.js';
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
@@ -147,5 +148,39 @@ describe('DeepCodeOAuthProvider', () => {
     } finally {
       p.closeReceiver();
     }
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('openBrowser', () => {
+  let bin: string;
+  beforeEach(async () => {
+    bin = await mkdtemp(join(tmpdir(), 'dc-opener-'));
+    vi.stubEnv('PATH', `${bin}:/usr/bin:/bin`);
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(bin, { recursive: true, force: true });
+  });
+  const opener = async (script: string) => {
+    for (const name of ['open', 'xdg-open'])
+      await writeFile(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  };
+
+  it('says so when the opener starts and then fails', async () => {
+    await opener('exit 3');
+    const log = vi.fn();
+    openBrowser('http://127.0.0.1:1/x', log);
+    await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(1), 5000);
+    expect(log.mock.calls[0]![0]).toContain('http://127.0.0.1:1/x');
+  });
+
+  it('is quiet when it works', async () => {
+    const done = join(bin, 'done');
+    await opener(`echo "$1" > '${done}'`);
+    const log = vi.fn();
+    openBrowser('http://127.0.0.1:1/x', log);
+    await vi.waitFor(async () => expect(await readFile(done, 'utf8')).toContain(':1/x'), 5000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(log).not.toHaveBeenCalled();
   });
 });

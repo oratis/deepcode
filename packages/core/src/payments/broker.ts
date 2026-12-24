@@ -158,9 +158,8 @@ export class PaymentBroker implements PaymentPort {
 
     // One nonce, however often a wallet is asked: the token accepts it only once.
     const nonce = `0x${randomBytes(32).toString('hex')}`;
-    let authorization!: TransferAuthorization;
     const prepare = () => {
-      authorization = {
+      const authorization: TransferAuthorization = {
         from: policy.payer,
         to: selected.option.payTo,
         value: selected.amount.toString(),
@@ -168,43 +167,52 @@ export class PaymentBroker implements PaymentPort {
         validBefore: String(Math.floor(this.now() / 1000) + validity),
         nonce,
       };
-      return transferTypedData(selected.asset, authorization);
+      const expires = Number(authorization.validBefore);
+      return {
+        authorization,
+        expires,
+        typedData: transferTypedData(selected.asset, authorization),
+        inTime: () => this.now() / 1000 + MIN_REMAINING_S <= expires,
+      };
     };
     const summary = describePayment(selected);
-    let signature: string;
-    let expires: number;
+    let signed: ReturnType<typeof prepare> & { signature: string };
     try {
-      signature =
-        'wallet' in policy.signer
-          ? await signWithOkxWallet({
-              payer: policy.payer,
-              asset: selected.asset,
-              summary: `Pay ${summary}`,
-              prepare,
-              signal,
-              timeoutMs,
-              open: this.options.openBrowser,
-            })
-          : await signTypedData({
-              program: policy.signer,
-              typedData: prepare(),
-              signal,
-              timeoutMs,
-              home: this.options.home,
-            });
-      expires = Number(authorization.validBefore);
-      if (this.now() / 1000 + MIN_REMAINING_S > expires)
+      if ('wallet' in policy.signer) {
+        signed = await signWithOkxWallet({
+          payer: policy.payer,
+          asset: selected.asset,
+          summary: `Pay ${summary}`,
+          units: selected.amount.toString(),
+          prepare,
+          signal,
+          timeoutMs,
+          open: this.options.openBrowser,
+        });
+      } else {
+        const toSign = prepare();
+        const signature = await signTypedData({
+          program: policy.signer,
+          typedData: toSign.typedData,
+          signal,
+          timeoutMs,
+          home: this.options.home,
+        });
+        signed = { ...toSign, signature };
+      }
+      if (!signed.inTime())
         throw new Refusal(
           `signing took longer than the ${validity} s the server allows, so nothing was sent`,
         );
       // On disk before the caller can send it. From here on it counts as spent.
-      await this.ledger.update(id, { type: 'signed', expires, nonce });
+      await this.ledger.update(id, { type: 'signed', expires: signed.expires, nonce });
       stopIfCancelled();
     } catch (error) {
       // The signature, if there is one, has not left this function.
       await this.ledger.update(id, { type: 'released', reason: 'not sent' });
       throw error;
     }
+    const { authorization, expires, signature } = signed;
     this.open.set(id, mayBeSpent(summary, policy.payer, expires));
 
     const payload = buildPaymentPayload(quote, selected.option, authorization, signature);

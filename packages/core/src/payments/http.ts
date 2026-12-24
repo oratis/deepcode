@@ -21,17 +21,24 @@ export async function payForHttp(
 
   const { payment } = decision;
   const trace: HttpTrace = {};
-  const result = withoutSignature(await retry(trace, payment.header), payment);
+  const finish = () =>
+    payment.finish(
+      trace.answer
+        ? {
+            kind: 'answered',
+            stillUnpaid: trace.answer.status === 402,
+            receipt: trace.answer.headers.get('payment-response'),
+          }
+        : { kind: trace.sent ? 'lost' : 'unsent' },
+    );
+  let result: ToolResult;
+  try {
+    result = withoutSignature(await retry(trace, payment.header), payment);
+  } catch (error) {
+    throw await failedAfterPayment(error, payment, finish);
+  }
   const { answer } = trace;
-  const outcome = await payment.finish(
-    answer
-      ? {
-          kind: 'answered',
-          stillUnpaid: answer.status === 402,
-          receipt: answer.headers.get('payment-response'),
-        }
-      : { kind: trace.sent ? 'lost' : 'unsent' },
-  );
+  const outcome = await finish();
   if (answer && answer.status >= 300 && answer.status < 400)
     return note(`${outcome} The server answered with a redirect, which was not followed.`, result);
   return note(outcome, result);
@@ -43,11 +50,26 @@ export async function payForHttp(
  */
 export function withoutSignature<T>(value: T, { header, payload }: AuthorizedPayment): T {
   const { signature } = (payload.payload ?? {}) as { signature?: string };
-  return [header, signature]
-    .filter((secret) => secret !== undefined && secret !== '')
-    .reduce<T>(
-      (rest, secret) =>
-        JSON.parse(JSON.stringify(rest).replaceAll(secret!, '[payment signature removed]')) as T,
-      value,
-    );
+  const secrets = [header, signature].filter((secret) => !!secret) as string[];
+  const clean = (text: string) =>
+    secrets.reduce((rest, secret) => rest.replaceAll(secret, '[payment signature removed]'), text);
+  // Text by text, not on the JSON of it all, where a match could begin inside an escape.
+  const walk = (part: unknown): unknown => {
+    if (typeof part === 'string') return clean(part);
+    if (Array.isArray(part)) return part.map(walk);
+    if (typeof part !== 'object' || part === null) return part;
+    return Object.fromEntries(Object.entries(part).map(([key, item]) => [clean(key), walk(item)]));
+  };
+  return walk(value) as T;
+}
+
+/** What to throw when something breaks after paying: it has to say so. */
+export async function failedAfterPayment(
+  error: unknown,
+  payment: AuthorizedPayment,
+  finish: () => Promise<string>,
+): Promise<Error> {
+  // Not as `cause`: the original may repeat the signature.
+  const message = withoutSignature((error as Error).message, payment);
+  return new Error(`${message}\n\n${await finish()}`);
 }
