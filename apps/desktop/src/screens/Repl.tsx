@@ -579,6 +579,7 @@ export function ReplScreen({
         )}
         {interaction?.kind === 'approval' && (
           <ApprovalPrompt
+            key={interaction.requestId}
             label="Tool approval"
             toolName={interaction.toolName}
             reason={interaction.reason}

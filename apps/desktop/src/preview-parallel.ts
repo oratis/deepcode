@@ -82,7 +82,11 @@ export const PREVIEW_SESSIONS: PreviewSession[] = [
     since: ago(6),
     status: 'in_progress',
     said: 'The second phase is in place. I want to run the tests before I go on.',
-    waiting: { kind: 'approval', toolName: 'Bash', reason: 'Run: pnpm test --filter game' },
+    waiting: {
+      kind: 'approval',
+      toolName: 'Bash',
+      reason: 'requires approval: pnpm test --filter game',
+    },
   },
   {
     id: 'parallel-question',

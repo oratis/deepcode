@@ -147,7 +147,9 @@ describe('the needs-me queue', () => {
     const { server, running, events, call, begin, queue } = harness();
     const a = await begin('task a', '/a');
     await until(() => expect(running.has(a.threadId)).toBe(true));
-    const decision = running.get(a.threadId)!.args.requestApproval('Bash', 'rm -rf dist');
+    const decision = running
+      .get(a.threadId)!
+      .args.requestApproval('Bash', 'requires approval: rm -rf dist');
     const b = await begin('task b', '/b');
     await until(() => expect(running.has(b.threadId)).toBe(true));
 
@@ -160,7 +162,7 @@ describe('the needs-me queue', () => {
       cwd: '/a',
       title: 'task a',
       toolName: 'Bash',
-      reason: 'rm -rf dist',
+      reason: 'requires approval: rm -rf dist',
     });
     expect(second).toMatchObject({ kind: 'running', ...b, title: 'task b' });
 

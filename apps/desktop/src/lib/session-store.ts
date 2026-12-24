@@ -15,7 +15,9 @@ import {
   emptyConversation,
   interactionFromAttention,
   interactionFromPending,
+  PAYMENT_ACTION,
   reduceConversation,
+  reopenedMode,
   withInteraction,
   withNote,
   type AgentEvt,
@@ -26,6 +28,7 @@ import {
 import { reasonOf } from './errors.js';
 import type { ThreadActivity } from './protocol-agent.js';
 import { storedToMsgs, threadReviewItems, threadToMsgs, type StoredLine } from './repl-stream.js';
+import { MODES, type AgentMode } from './slash-commands.js';
 
 /** The calls the store makes, in the shape of `window.deepcode`. */
 export interface SessionHost {
@@ -77,6 +80,7 @@ export type SessionStatuses = Record<string, ConversationStatus>;
  */
 const IDLE_KEPT = 20;
 const SETTLED_KEPT = 200;
+const MODE_KEY = 'deepcode.session.mode.';
 
 export class SessionStore {
   private state: SessionsState = { conversations: {}, activeKey: null, revision: 0 };
@@ -88,8 +92,14 @@ export class SessionStore {
   /** Requests answered here, so an older queue reading cannot bring one back. */
   private readonly settled = new Set<string>();
 
-  /** `host` is read at call time: `window.deepcode` is installed at startup. */
-  constructor(private readonly host: () => SessionHost) {}
+  /**
+   * `host` is read at call time: `window.deepcode` is installed at startup.
+   * `storage` outlives the window, for modes chosen after a session's last turn.
+   */
+  constructor(
+    private readonly host: () => SessionHost,
+    private readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+  ) {}
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -187,8 +197,10 @@ export class SessionStore {
       this.activate(loaded.key);
       return true;
     }
+    const base = emptyConversation(`c${++this.sequence}`, fallbackCwd);
+    const leftIn = this.modeLeft(threadId, snapshot.thread);
     const conversation = fromSnapshot(
-      emptyConversation(`c${++this.sequence}`, fallbackCwd),
+      { ...base, leftIn, mode: reopenedMode(base.mode, leftIn) },
       threadId,
       snapshot,
     );
@@ -200,6 +212,7 @@ export class SessionStore {
 
   /** Forget a thread that was archived or deleted. */
   remove(threadId: string): void {
+    this.storage.removeItem(MODE_KEY + threadId);
     const conversation = this.byThread(threadId);
     if (conversation) this.drop([conversation.key]);
   }
@@ -219,13 +232,49 @@ export class SessionStore {
         patch.mode !== undefined ||
         patch.effort !== undefined,
     }));
+    if (patch.mode) this.recordMode(key);
   }
 
   /** Apply the settings defaults, unless this conversation already has a choice. */
   configure(key: string, defaults: Partial<Pick<Conversation, 'model' | 'mode' | 'effort'>>): void {
     this.update(key, (current) =>
-      current.configured ? current : { ...current, ...defaults, configured: true },
+      current.configured
+        ? current
+        : {
+            ...current,
+            ...defaults,
+            mode: reopenedMode(defaults.mode ?? current.mode, current.leftIn),
+            configured: true,
+          },
     );
+  }
+
+  /** A turn stores the mode it ran in; this is for one chosen since. */
+  private recordMode(key: string): void {
+    const { threadId, mode, turnIds } = this.state.conversations[key] ?? {};
+    if (!threadId) return;
+    try {
+      this.storage.setItem(MODE_KEY + threadId, JSON.stringify({ mode, after: turnIds!.at(-1) }));
+    } catch {
+      // Full. The session itself goes on in the mode it shows.
+    }
+  }
+
+  /** The mode last chosen in a thread or, if a later turn ran elsewhere, that turn's. */
+  private modeLeft(threadId: string, thread?: ThreadSnapshot): AgentMode | null {
+    const chosen = JSON.parse(this.storage.getItem(MODE_KEY + threadId) ?? '{}') as {
+      mode?: unknown;
+      after?: string;
+    };
+    let left = chosen.mode;
+    for (const turn of [...(thread?.turns ?? [])].reverse()) {
+      if (turn.id === chosen.after) break;
+      const input = turn.items.find(({ type }) => type === 'user_message')?.payload;
+      if (!input?.mode) continue; // A review action carries none.
+      left = input.mode;
+      break;
+    }
+    return MODES.find((mode) => mode === left) ?? null;
   }
 
   /** Half-written reply to a question. */
@@ -267,6 +316,7 @@ export class SessionStore {
         // and kept if the start fails, so a retry continues the same thread.
         const bound = threadId;
         this.update(key, (current) => ({ ...current, threadId: bound }));
+        this.recordMode(key);
         this.bump();
       }
       const { model, mode, effort } = conversation;
@@ -326,7 +376,13 @@ export class SessionStore {
       return {
         send: () =>
           this.host().agent.approve({ requestId, decision, threadId, turnId: pending.turnId }),
-        note: `${pending.toolName} · ${decision === 'allow' ? 'Allowed once' : 'Rejected'}`,
+        note: `${pending.toolName} · ${
+          decision === 'deny'
+            ? 'Rejected'
+            : pending.toolName === PAYMENT_ACTION
+              ? 'Allowed'
+              : 'Allowed once'
+        }`,
         failure: 'Could not send decision',
       };
     });
@@ -567,6 +623,12 @@ export function sessionStatuses(
     else delete statuses[conversation.threadId];
   }
   return statuses;
+}
+
+/** Nothing was typed or sent, and nothing else opened, since `before` was on screen. */
+export function isUntouched(before?: Conversation, now?: Conversation): boolean {
+  const sent = (c?: Conversation) => c?.messages.filter(({ role }) => role === 'user').length;
+  return before?.key === now?.key && before?.draft === now?.draft && sent(before) === sent(now);
 }
 
 /** No thread and none on the way: it exists only in this window. */

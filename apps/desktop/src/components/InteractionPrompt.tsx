@@ -1,7 +1,16 @@
 // The two things an agent can stop to ask for. Shown above the composer of the
 // conversation that asked, and in the needs-me panel for every other one.
 
-import { useId, type JSX } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type JSX,
+  type RefObject,
+} from 'react';
+import { PAYMENT_ACTION } from '../lib/conversation.js';
 
 interface PromptProps {
   /** Accessible name; must tell this request from others on screen. */
@@ -11,6 +20,36 @@ interface PromptProps {
   error: string | null;
 }
 
+/** Longer than a double-click, whose second half belongs to what was here before. */
+const APPROVE_DELAY_MS = 500;
+
+/** True once the element has been in the same place for a moment. */
+function useSteady(ref: RefObject<HTMLElement | null>): boolean {
+  const [steady, setSteady] = useState(false);
+  const place = useRef('');
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // After every render: whatever moves a prompt, such as another one leaving
+  // the list above it, renders it again.
+  useLayoutEffect(() => {
+    const { top, left } = ref.current!.getBoundingClientRect();
+    const now = `${top},${left}`;
+    if (now === place.current) return;
+    place.current = now;
+    setSteady(false);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setSteady(true), APPROVE_DELAY_MS);
+  });
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      place.current = '';
+    },
+    [],
+  );
+  return steady;
+}
+
+/** Give it the request's id as `key`, so the next request never inherits a ready button. */
 export function ApprovalPrompt({
   label,
   disabled,
@@ -25,22 +64,34 @@ export function ApprovalPrompt({
   status: string;
   onDecide: (decision: 'allow' | 'deny') => void;
 }): JSX.Element {
+  const allow = useRef<HTMLButtonElement>(null);
+  const steady = useSteady(allow);
+  // A payment can be for one request or a whole budget, and no rule can allow
+  // it; its reason says which, so nothing here may say otherwise.
+  const payment = toolName === PAYMENT_ACTION;
   return (
     <section className="interaction-panel" aria-label={label}>
       <div className="interaction-heading">Permission needed · {toolName}</div>
       <p>{reason}</p>
-      <p className="interaction-scope">
-        Allow this request once. Manage persistent rules in Settings → Permissions.
-      </p>
+      {!payment && (
+        <p className="interaction-scope">
+          Allow this request once. Manage persistent rules in Settings → Permissions.
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       <div className="approval-row">
         <button
+          ref={allow}
           type="button"
           className="btn btn-primary"
           disabled={disabled}
-          onClick={() => onDecide('allow')}
+          // Not `disabled`: that would take the focus away from the keyboard.
+          aria-disabled={!steady}
+          onClick={() => {
+            if (steady) onDecide('allow');
+          }}
         >
-          Allow once
+          {payment ? 'Allow' : 'Allow once'}
         </button>
         <button
           type="button"

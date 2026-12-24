@@ -48,7 +48,7 @@ const nextApproval = {
   type: 'approval.requested',
   requestId: 'next-approval',
   toolName: 'Bash',
-  reason: 'Next approval?',
+  reason: 'requires approval: pnpm test',
 };
 
 async function send(page: Page, text = 'Add a boss phase') {
@@ -201,7 +201,7 @@ test('keeps approval visible on error and waits for terminal interruption before
 }) => {
   await send(page);
   const approval = page.getByRole('region', { name: 'Tool approval' });
-  await expect(approval).toContainText('The fixture verifies an approval-gated write.');
+  await expect(approval).toContainText('requires approval: /Users/oratis/');
   await fixture(page, 'failNextRequest', 'approval/respond');
   await page.getByRole('button', { name: 'Allow once' }).click();
   await expect(approval.getByRole('alert')).toContainText('Could not send decision');

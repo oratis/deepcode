@@ -18,8 +18,14 @@ export interface ProtocolClientConnection {
 interface PendingRequest {
   resolve(value: unknown): void;
   reject(error: Error): void;
-  timeout: ReturnType<typeof setTimeout>;
+  timeout?: ReturnType<typeof setTimeout>;
 }
+
+/**
+ * These take as long as Git does. Giving up on one would report a failure while
+ * the server goes on and succeeds; losing the server still ends the wait.
+ */
+const UNTIMED: ReadonlySet<ProtocolMethod> = new Set(['workspaces/create', 'workspaces/archive']);
 
 /**
  * Provider- and host-neutral app-server client. Desktop, editors, and tests
@@ -29,7 +35,9 @@ interface PendingRequest {
 export class ProtocolClient {
   private readonly pending = new Map<number, PendingRequest>();
   private readonly subscribers = new Set<(event: ProtocolEvent) => void>();
-  private nextId = 1;
+  // A reloaded window is a new client of the same server, which may still answer
+  // the old one. Starting anywhere keeps those replies from matching a request.
+  private nextId = Math.floor(Math.random() * 2 ** 48);
   private opened = false;
   private initialized?: InitializeResult;
   private connecting?: Promise<InitializeResult>;
@@ -60,10 +68,12 @@ export class ProtocolClient {
     const id = this.nextId++;
     const request: ProtocolRequest = { id, method, params };
     const response = new Promise<T>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`app-server request timed out: ${method}`));
-      }, this.timeoutMs);
+      const timeout = UNTIMED.has(method)
+        ? undefined
+        : setTimeout(() => {
+            this.pending.delete(id);
+            reject(new Error(`app-server request timed out: ${method}`));
+          }, this.timeoutMs);
       this.pending.set(id, {
         resolve: (value) => resolve(value as T),
         reject,

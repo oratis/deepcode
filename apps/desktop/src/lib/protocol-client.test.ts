@@ -67,7 +67,7 @@ describe('DesktopProtocolClient', () => {
       expect.objectContaining({ protocolVersion: 1 }),
     );
     expect(bridge.started).toBe(1);
-    expect(bridge.requests[0]).toEqual({ id: 1, method: 'initialize', params: {} });
+    expect(bridge.requests[0]).toMatchObject({ method: 'initialize', params: {} });
     await client.connect();
     expect(bridge.started).toBe(1);
     await client.close();

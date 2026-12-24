@@ -103,6 +103,8 @@ export interface Conversation {
   readonly model: string;
   readonly mode: AgentMode;
   readonly effort: Effort;
+  /** The mode a reopened session was left in; the defaults may not loosen it. */
+  readonly leftIn: AgentMode | null;
   /** The settings defaults were applied, or the user chose something else. */
   readonly configured: boolean;
   readonly findings: Record<string, unknown>[];
@@ -113,6 +115,24 @@ export interface Conversation {
   readonly partial: boolean;
   /** How a turn ended while another conversation was on screen. */
   readonly unseen: 'finished' | 'failed' | null;
+}
+
+/** The action name of a payment approval, from `@deepcode/core`. */
+export const PAYMENT_ACTION = 'payment.send';
+
+/** What a mode lets through without asking, least first. Two that differ in kind are equal. */
+const LENIENCE: Record<AgentMode, number> = {
+  plan: 0,
+  dontAsk: 1,
+  default: 2,
+  acceptEdits: 3,
+  auto: 3,
+  bypassPermissions: 4,
+};
+
+/** The mode a session reopens in: the default, unless it was left in a stricter one. */
+export function reopenedMode(fallback: AgentMode, leftIn: AgentMode | null): AgentMode {
+  return leftIn && LENIENCE[leftIn] <= LENIENCE[fallback] ? leftIn : fallback;
 }
 
 const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit']);
@@ -138,6 +158,7 @@ export function emptyConversation(key: string, cwd: string): Conversation {
     mode: 'default',
     // 'high' (6k output) by default — 'medium' (3k) truncates multi-file writes.
     effort: 'high',
+    leftIn: null,
     configured: false,
     findings: [],
     reviewActions: [],
