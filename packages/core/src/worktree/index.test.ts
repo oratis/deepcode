@@ -98,7 +98,22 @@ describe('createWorktree / removeWorktree', () => {
     runOrFail('git', ['update-index', '--skip-worktree', 'a.txt'], h.path);
     await fs.writeFile(join(h.path, 'a.txt'), 'local settings');
     await expect(removeWorktree(h)).rejects.toThrow(/a\.txt/);
-    expect(await fs.readFile(join(h.path, 'a.txt'), 'utf8')).toBe('local settings');
+    if (process.platform === 'darwin')
+      await expect(removeWorktree({ ...h, path: h.path.toUpperCase() })).rejects.toThrow(/a\.txt/);
+    // Moved away, with a link in its place.
+    const moved = join(parent, 'moved');
+    await fs.rename(h.path, moved);
+    await fs.symlink(moved, h.path);
+    await expect(removeWorktree(h)).rejects.toThrow(/is a link now/);
+    expect(await fs.readFile(join(moved, 'a.txt'), 'utf8')).toBe('local settings');
+  });
+
+  it('leaves a folder alone that is not a worktree of the repository', async () => {
+    const path = join(parent, 'other');
+    runOrFail('git', ['clone', '-q', src, path], parent);
+    const handle = { path, branch: 'main', source: src };
+    await expect(removeWorktree(handle)).rejects.toThrow(/not a worktree of/);
+    expect(await fs.readFile(join(path, 'a.txt'), 'utf8')).toBe('A');
   });
 
   it('refuses when a commit would be left on no branch', async () => {

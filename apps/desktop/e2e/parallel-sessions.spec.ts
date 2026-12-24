@@ -339,6 +339,33 @@ test.describe('with workspaces and the needs-me queue', () => {
     await expect(transcript(page)).toContainText('Score is kept in');
   });
 
+  test('lets a project be picked while a workspace is archived', async ({ page }) => {
+    page.on('dialog', (dialog) => void dialog.accept());
+    const region = page.getByRole('region', { name: 'Workspace touch-controls' });
+    await fixture(page, 'endTurn', { threadId: 'parallel-question' });
+    await region.locator('.sb-session-main').click();
+    await expect(header(page)).toContainText('task/touch-controls');
+    const picker = page.getByRole('heading', { name: 'Pick a project folder.' });
+    const archiveThenSwitch = async (): Promise<void> => {
+      await fixture(page, 'deferNextRequest', 'workspaces/archive');
+      await page.getByRole('button', { name: 'Archive workspace touch-controls' }).click();
+      await page.getByRole('button', { name: 'Switch project folder' }).click();
+      await expect(picker).toBeVisible();
+      await fixture(page, 'releaseRequest', 'workspaces/archive');
+    };
+
+    await fixture(page, 'failNextRequest', 'workspaces/archive');
+    await archiveThenSwitch();
+    await page.getByRole('button', { name: /folder/i }).click();
+    const alert = page.locator('.sidebar').getByRole('alert');
+    await expect(alert).toContainText('touch-controls was not archived');
+
+    await region.locator('.sb-session-main').click();
+    await archiveThenSwitch();
+    await page.waitForTimeout(200);
+    await expect(picker).toBeVisible();
+  });
+
   test('archives a workspace, or says why the server would not', async ({ page }) => {
     page.on('dialog', (dialog) => void dialog.accept());
     const archive = (name: string): Locator =>

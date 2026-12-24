@@ -12,7 +12,7 @@ import { InspectorPanel } from './components/InspectorPanel.js';
 import { InspectorRail } from './components/InspectorRail.js';
 import { ProjectPickerOverlay } from './components/ProjectPickerOverlay.js';
 import { SETTINGS_FAMILY, SettingsLayout } from './components/SettingsLayout.js';
-import { Sidebar } from './components/Sidebar.js';
+import { Sidebar, type SidebarError } from './components/Sidebar.js';
 import { UpdateBanner } from './components/UpdateBanner.js';
 import { registerShortcut } from './lib/keyboard.js';
 import type { AgentEvt } from './lib/conversation.js';
@@ -43,11 +43,15 @@ import type { UpdateInfo } from './types/global.js';
 export function App(): JSX.Element {
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [projectPath, setProjectPath] = useState<string | null | undefined>(undefined);
+  const projectPathRef = useRef(projectPath);
+  projectPathRef.current = projectPath;
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [screen, setScreen] = useState<ScreenName>('repl');
   const screenRef = useRef(screen);
   screenRef.current = screen;
   const [navigationError, setNavigationError] = useState<string | null>(null);
+  // Kept here because the sidebar goes away while a project is picked.
+  const [sidebarError, setSidebarError] = useState<SidebarError | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadEpoch, setLoadEpoch] = useState(0);
 
@@ -279,9 +283,9 @@ export function App(): JSX.Element {
 
   function handleWorkspaceArchived(workspace: WorkspaceRecord): void {
     // Its folder is gone, so nothing more can run there.
-    // A session that is just being opened replaces it anyway.
-    if (store.active()?.cwd === workspace.path && !isNavigationLocked())
-      showDraft(workspace.source);
+    // A session that is being opened, or a project being picked, replaces it anyway.
+    const leaving = isNavigationLocked() || projectPathRef.current === null;
+    if (store.active()?.cwd === workspace.path && !leaving) showDraft(workspace.source);
   }
 
   useEffect(() => {
@@ -420,6 +424,8 @@ export function App(): JSX.Element {
         statuses={statuses}
         refreshKey={revision}
         lockReason={lockReason}
+        actionError={sidebarError}
+        onActionError={setSidebarError}
         workspaces={capabilities.workspaces ? workspaces : undefined}
         onMutation={(target, running) =>
           setMutating((all) => (running ? [...all, target] : all.filter((t) => t !== target)))

@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { gitSpawnEnv } from '../util/git-env.js';
+import { readPlainFile } from '../util/plain-file.js';
 import { WorkspaceError } from './types.js';
 
 /**
@@ -95,16 +96,42 @@ export async function worktreeGitDirectory(
   source: string,
   worktree: string,
 ): Promise<string | undefined> {
-  const common = await git(source, ['rev-parse', '--git-common-dir']);
-  const worktrees = join(resolve(source, common.replace(/\n$/, '')), 'worktrees');
-  for (const name of await readdir(worktrees).catch(() => [])) {
-    const dir = join(worktrees, name);
-    const entry = await readFile(join(dir, 'gitdir'), 'utf8').catch(() => '');
-    // On macOS, Git records accented letters composed, whatever the disk says.
-    const [listed, path] = [dirname(resolve(dir, entry.trimEnd())), worktree].map((value) =>
-      value.normalize('NFC'),
-    );
-    if (entry && listed === path) return dir;
+  const listed = await registeredWorktrees(source);
+  // On macOS, Git records accented letters composed, whatever the disk says.
+  const composed = worktree.normalize('NFC');
+  const exact = listed.find(({ path }) => path.normalize('NFC') === composed);
+  if (exact) return exact.dir;
+  // The same folder can be spelled differently, for example in other letter case.
+  const wanted = await stat(worktree).catch(() => undefined);
+  if (!wanted) return undefined;
+  for (const { dir, path } of listed) {
+    const found = await stat(path).catch(() => undefined);
+    if (found?.ino === wanted.ino && found.dev === wanted.dev) return dir;
   }
   return undefined;
+}
+
+/**
+ * The worktrees Git knows. Throws if a command has registered one that would
+ * make Git wait forever: it reads these two files of each to add or remove any.
+ */
+export async function registeredWorktrees(
+  source: string,
+): Promise<Array<{ dir: string; path: string }>> {
+  const common = await git(source, ['rev-parse', '--git-common-dir']);
+  const worktrees = join(resolve(source, common.replace(/\n$/, '')), 'worktrees');
+  const listed: Array<{ dir: string; path: string }> = [];
+  for (const name of await readdir(worktrees).catch(() => [])) {
+    const dir = join(worktrees, name);
+    for (const file of ['gitdir', 'HEAD'].map((entry) => join(dir, entry))) {
+      const stats = await stat(file).catch(() => undefined);
+      if (stats && !stats.isFile() && !stats.isDirectory())
+        throw new WorkspaceError(
+          `${file} is not a regular file, and Git would wait for it forever. Delete ${dir}, then try again.`,
+        );
+    }
+    const entry = readPlainFile(join(dir, 'gitdir'));
+    if (entry) listed.push({ dir, path: dirname(resolve(dir, entry.trimEnd())) });
+  }
+  return listed;
 }

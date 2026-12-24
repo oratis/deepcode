@@ -14,7 +14,8 @@ describe('plainText', () => {
     expect(text).toMatch(LINK);
     expect(plainText(text)).not.toMatch(LINK);
     // Nothing is lost: only the bracket is written differently.
-    expect(plainText(text).replaceAll('\\u{28}', '(')).toBe(text);
+    expect(plainText(text).replaceAll('（', '(')).toBe(text);
+    expect(plainText(text)).toHaveLength(text.length);
   });
 
   it('leaves other text as it is', () => {

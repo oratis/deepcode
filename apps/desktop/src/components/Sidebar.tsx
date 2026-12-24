@@ -28,6 +28,11 @@ import { NewWorkspaceForm } from './NewWorkspaceForm.js';
 import { SessionRow, isRunning } from './SessionRow.js';
 import './navigation.css';
 
+export interface SidebarError {
+  title: string;
+  reason: string;
+}
+
 interface SidebarProps {
   projectPath: string;
   activeSessionId: string | null;
@@ -42,6 +47,9 @@ interface SidebarProps {
   onBrowseSessions: () => void;
   /** A session or workspace folder is being changed: no turn may start in it meanwhile. */
   onMutation: (target: string, running: boolean) => void;
+  /** What went wrong last, also if the sidebar was not on screen then. */
+  actionError: SidebarError | null;
+  onActionError: (error: SidebarError | null) => void;
   /** Set while switching would race with something in progress; says with what. */
   lockReason: string | null;
   /** Absent when the app-server does not serve workspaces. */
@@ -62,6 +70,8 @@ export function Sidebar({
   onSessionRemoved,
   onBrowseSessions,
   onMutation,
+  actionError,
+  onActionError: setActionError,
   lockReason,
   workspaces,
   onNewSessionIn,
@@ -75,7 +85,6 @@ export function Sidebar({
   const [query, setQuery] = useState('');
   const [currentProjectOnly, setCurrentProjectOnly] = useState(false);
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
-  const [actionError, setActionError] = useState<{ title: string; reason: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [archiving, setArchiving] = useState<readonly string[]>([]);

@@ -388,6 +388,31 @@ describe('findGitGuard', () => {
     expect(findGitGuard([repo]).dirs).toContain(join(refs, 's1'));
   });
 
+  it('reads a long config quickly', () => {
+    const repo = mkdtempSync(join(root, 'long-'));
+    for (const filler of ['\n', ' ', '\t\n', 'worktree = a ']) {
+      writeFileSync(join(repo, 'config'), `x${filler.repeat(80_000)}x`);
+      writeFileSync(join(repo, '.git'), `gitdir: ${repo}\n`);
+      const start = Date.now();
+      findGitGuard([repo]);
+      linkedGitDirs(repo);
+      expect(Date.now() - start).toBeLessThan(4_000);
+    }
+  });
+
+  it.runIf(process.getuid?.() !== 0)('lets a project link its own files anywhere', () => {
+    const project = mkdtempSync(join(root, 'project-'));
+    const closed = join(root, 'closed');
+    mkdirSync(closed);
+    for (const name of ['config', 'HEAD']) symlinkSync(join(closed, name), join(project, name));
+    chmodSync(closed, 0);
+    try {
+      expect(findGitGuard([project])).toEqual({ dirs: [], pointers: [] });
+    } finally {
+      chmodSync(closed, 0o755);
+    }
+  });
+
   it.runIf(process.platform !== 'win32').each(['config', '.git'])(
     'does not wait for a pipe called %s',
     (name) => {

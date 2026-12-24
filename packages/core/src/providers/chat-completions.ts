@@ -83,8 +83,9 @@ export async function streamChatCompletion(
 }
 
 function requestHeaders(apiKey: string, retries: number): Headers {
-  // `Headers` refuses these too, in an error that repeats the whole key.
-  if (/[\0\r\n]/.test(apiKey))
+  // `Headers` refuses these too, in an error that repeats the whole key. It trims
+  // the ends itself, so a key file that ends in a newline works.
+  if (/[\0\r\n]/.test(apiKey.trim()))
     throw new Error(
       'The API key contains a line break or a NUL character. Check where it comes from.',
     );

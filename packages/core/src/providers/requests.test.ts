@@ -420,7 +420,7 @@ it('closes the connection when the turn is cancelled during the answer', async (
   expect(bodies).toHaveLength(1);
 });
 
-it.each(['sk-secret\nsecond line', 'sk-secret\r', 'sk-\0secret'])(
+it.each(['sk-secret\nsecond line', 'sk-\rsecret', 'sk-\0secret'])(
   'does not repeat a key that cannot be sent (%j)',
   async (apiKey) => {
     const error = await failure(run({}, { apiKey }));
@@ -429,6 +429,11 @@ it.each(['sk-secret\nsecond line', 'sk-secret\r', 'sk-\0secret'])(
     expect(heads).toEqual([]);
   },
 );
+
+it('accepts a key that ends in a newline', async () => {
+  expect(await run({}, { apiKey: 'sk-test\r\n' })).toMatchObject(HELLO);
+  expect(heads[0]!.headers.authorization).toBe('Bearer sk-test');
+});
 
 it('is repeated even when the broken answer cannot be cancelled', async () => {
   let calls = 0;

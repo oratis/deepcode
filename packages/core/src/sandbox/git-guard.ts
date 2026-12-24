@@ -9,19 +9,9 @@
 // Synchronous on purpose: the profile builders call this themselves, so no
 // caller has to remember to pass the result in.
 
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { readPlainFile } from '../util/plain-file.js';
 
 const CONTROL_NAMES = ['hooks', 'config', 'config.worktree', 'commondir', 'gitdir'];
 
@@ -65,13 +55,7 @@ export function findGitGuard(roots: string[]): GitGuard {
   };
 
   for (const root of roots) {
-    // A bare repository, also after a command has created `.git` in it or moved
-    // HEAD away: `config` is the part it can't touch.
-    if (
-      /^\s*repositoryformatversion\b/m.test(read(join(root, 'config')) ?? '') ||
-      (isFile(join(root, 'HEAD')) && isDirectory(join(root, 'objects')))
-    )
-      visit(root);
+    if (isBareRepository(root)) visit(root);
     const entry = join(root, '.git');
     const kind = entryAt(entry);
     if (!kind) continue;
@@ -84,6 +68,25 @@ export function findGitGuard(roots: string[]): GitGuard {
     else for (const dir of pointedGitDirs(root)) visit(dir);
   }
   return { dirs: [...dirs], pointers: [...pointers] };
+}
+
+/**
+ * Also after a command has created `.git` in it or moved HEAD away: `config` is
+ * the part it can't touch. These are ordinary names in other folders, where one
+ * may be a link to a place the user can't enter.
+ */
+function isBareRepository(root: string): boolean {
+  const holds = (test: () => boolean): boolean => {
+    try {
+      return test();
+    } catch {
+      return false;
+    }
+  };
+  return (
+    holds(() => /^[ \t]*repositoryformatversion\b/m.test(read(join(root, 'config')) ?? '')) ||
+    holds(() => isFile(join(root, 'HEAD')) && isDirectory(join(root, 'objects')))
+  );
 }
 
 /**
@@ -112,8 +115,9 @@ export function linkedGitDirs(cwd: string): string[] {
   }
   // A submodule records its checkout as core.worktree.
   for (const file of ['config.worktree', 'config']) {
-    const worktree = /^\s*worktree\s*=\s*"?(.+?)"?\s*$/m.exec(read(join(gitDir, file)) ?? '');
-    if (worktree) return real(resolve(gitDir, worktree[1]!)) === checkout ? [gitDir] : [];
+    const line = /^[ \t]*worktree[ \t]*=(.*)$/m.exec(read(join(gitDir, file)) ?? '');
+    const worktree = line?.[1]!.trim().replace(/^"|"$/g, '');
+    if (worktree) return real(resolve(gitDir, worktree)) === checkout ? [gitDir] : [];
   }
   return [];
 }
@@ -245,22 +249,9 @@ function contains(root: string, path: string): boolean {
   return path === root || path.startsWith(root.endsWith('/') ? root : `${root}/`);
 }
 
-/**
- * The text of a regular file. A repository can contain a link to `/dev/zero`, which
- * never ends, and a command can put a pipe in a file's place at any moment, which
- * would wait for a writer. Either would stop the whole process.
- */
+/** Throws, unlike `readPlainFile`, if the way to the file was locked. */
 function read(path: string): string | undefined {
-  if (!isFile(path)) return undefined;
-  let file: number | undefined;
-  try {
-    file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
-    return fstatSync(file).isFile() ? readFileSync(file, 'utf8').trim() : undefined;
-  } catch {
-    return undefined;
-  } finally {
-    if (file !== undefined) closeSync(file);
-  }
+  return isFile(path) ? readPlainFile(path)?.trim() : undefined;
 }
 
 function real(path: string): string | undefined {

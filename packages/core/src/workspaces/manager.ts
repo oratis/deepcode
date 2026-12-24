@@ -12,7 +12,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 
 import type { DeepCodeSettings } from '../config/types.js';
 import { withAdditionalWritableDirs } from '../sandbox/additional-dirs.js';
-import { git, gitOr, worktreeGitDirectory } from './git.js';
+import { git, gitOr, registeredWorktrees, worktreeGitDirectory } from './git.js';
 import { copyIncludedFiles, INCLUDE_FILE } from './include.js';
 import { isDirectory, liveOwner, liveTurns, sameId, variablesOf } from './presence.js';
 import { thisProcess, WorkspaceRegistry } from './registry.js';
@@ -379,6 +379,7 @@ function refuseInUse(row: WorkspaceRow): void {
 
 /** Make the branch and the worktree, or neither. */
 async function checkOut(row: WorkspaceRow, signal: AbortSignal): Promise<void> {
+  await registeredWorktrees(row.source);
   await mkdir(dirname(row.path), { recursive: true, mode: 0o700 });
   // Apart from the checkout, and refused if the branch exists: what is undone
   // below is certainly ours. --no-track: a new branch must not push to the one
@@ -429,7 +430,7 @@ async function inspect(row: WorkspaceRow): Promise<{ dir?: string; branch: strin
     const commit = await git(row.source, [`--git-dir=${dir}`, 'rev-parse', 'HEAD']);
     await refuseUnreferenced(row.source, commit.trim());
   }
-  await (present ? refuseUnsaved(dir, row.path) : refuseLost(dir, row.path));
+  await (present ? refuseUnsaved(dir, row.path) : refuseLost(dir, row));
   return { dir, branch: head.replace(/^refs\/heads\//, '') || row.branch };
 }
 

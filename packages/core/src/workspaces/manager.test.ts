@@ -404,6 +404,35 @@ describe('archiving', () => {
     expect(await readFile(join(moved, 'a.txt'), 'utf8')).toBe('local settings');
   });
 
+  it('keeps staged changes, also when the folder is gone', async () => {
+    const { id, path } = await manager.create({ source: repo });
+    await writeFile(join(path, 'new.txt'), 'staged');
+    git(path, 'add', 'new.txt');
+    const dir = git(path, 'rev-parse', '--absolute-git-dir');
+    await rm(path, { recursive: true });
+    await expect(manager.archive(id)).rejects.toThrow(/staged .*new\.txt/);
+    // As the message says.
+    git(repo, `--git-dir=${dir}`, 'commit', '-qm', 'saved');
+    const { keptBranch } = await manager.archive(id);
+    expect(git(repo, 'show', `${keptBranch}:new.txt`)).toBe('staged');
+  });
+
+  it.runIf(process.platform !== 'win32').each(['gitdir', 'HEAD'])(
+    'does not wait for a pipe registered as the %s of a worktree',
+    async (name) => {
+      const { id } = await manager.create({ source: repo });
+      const evil = join(repo, '.git', 'worktrees', '0evil');
+      await mkdir(evil);
+      if (name === 'HEAD') await writeFile(join(evil, 'gitdir'), join(root, 'evil', '.git'));
+      expect(spawnSync('mkfifo', [join(evil, name)]).status).toBe(0);
+      await expect(manager.status(id)).rejects.toThrow(/not a regular file.*Delete/);
+      await expect(manager.archive(id)).rejects.toThrow(/not a regular file/);
+      await expect(manager.create({ source: repo })).rejects.toThrow(/not a regular file/);
+      await rm(evil, { recursive: true });
+      expect(await manager.archive(id)).toMatchObject({ archived: true });
+    },
+  );
+
   it('keeps commits made in a submodule, also when the folder is gone', async () => {
     const library = join(root, 'library');
     git(repo, 'clone', '-q', repo, library);

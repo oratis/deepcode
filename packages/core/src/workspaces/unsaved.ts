@@ -99,7 +99,10 @@ export async function refuseUnsaved(dir: string, path: string): Promise<void> {
 }
 
 /** Throw if the git directory `dir` holds work although the folder at `path` is gone. */
-export async function refuseLost(dir: string, path: string): Promise<void> {
+export async function refuseLost(
+  dir: string,
+  { path, source }: { path: string; source: string },
+): Promise<void> {
   const modules = await submoduleRepositories(dir);
   if (modules)
     throw new WorkspaceError(
@@ -110,6 +113,18 @@ export async function refuseLost(dir: string, path: string): Promise<void> {
       throw new WorkspaceError(
         `Changes that Git put aside for a rebase or merge in ${path} are only recorded in ${join(dir, name)}. To keep them, run \`git stash store\` with the commit named there. Then delete that file and try again.`,
       );
+  const staged = await stagedFiles(dir, source);
+  if (staged.length)
+    throw new WorkspaceError(
+      `${path} is gone, but changes that were staged there and not committed are still in ${join(dir, 'index')}: ${names(staged)}. Commit them with \`git --git-dir="${dir}" commit\`, or delete that file to give them up. Then try again.`,
+    );
+}
+
+/** Files that were staged but not committed: only the index still names them. */
+async function stagedFiles(dir: string, source: string): Promise<string[]> {
+  if (!(await exists(join(dir, 'index')))) return [];
+  const args = ['diff-index', '--cached', '--name-only', '-z', '--ignore-submodules=all', 'HEAD'];
+  return (await git(source, [`--git-dir=${dir}`, ...args, '--'])).split('\0').filter(Boolean);
 }
 
 /** Where a worktree's submodules keep their commits: not in its folder. */
