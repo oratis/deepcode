@@ -121,7 +121,9 @@ Three parties must not be able to spend: the **server** that wrote the quote, th
   supplies that and drops a payment it did not see approved. The CLI, the desktop
   sidecar and `deepcode app-server` pass it in; the VS Code bundle and the
   app-server behind the LSP server do not, and there a 402 stays a plain error.
-- **The prompt contains no server text.** Network, token contract, decimals and
+- **The prompt contains no server text**, with one exception: after a redirect the
+  server chose the path of the address, which is percent-encoded, cut at 160
+  characters and shown in quotes. Network, token contract, decimals and
   EIP-712 domain come from a built-in table. A quote for another URL or another
   MCP tool, a non-HTTPS address, or an unknown token is refused before anyone is
   asked.
@@ -129,9 +131,9 @@ Three parties must not be able to spend: the **server** that wrote the quote, th
   the project directory, with a minimal environment, a time limit and an output
   limit, and passes everything that came from a server on stdin.
 - **Limits fail closed.** An amount is reserved under a cross-process lock before
-  signing. Once signed it counts for 24 hours, whatever the server replies,
-  because the server can redeem the signature until it expires. A ledger that
-  cannot be read stops payments.
+  signing. Once signed it counts until 24 hours after the signature expires,
+  whatever the server replies, because until then the server can redeem it. A
+  ledger that cannot be read, or is not a plain file, stops payments.
 - **Model requests are paid from a session budget.** A person approves an origin, a
   recipient and a total (`payments.maxPerSession`) once per session. The execution
   service, not the payment code, remembers that yes: in memory, for this exact
@@ -141,7 +143,8 @@ Three parties must not be able to spend: the **server** that wrote the quote, th
   up, a model gateway is not paid. A failed request is never paid for twice: after
   a payment the provider's SDK gets an error that it does not retry.
 - **A signature goes to one address once.** The paid request does not follow
-  redirects and passes the SSRF check again.
+  redirects and passes the SSRF check again. If the answer repeats the signature,
+  it is taken out before the model or the transcript sees it.
 
 **What this does not cover.** The limits are DeepCode's, not the wallet's. Anything
 that can start the signer can sign without them, and an approved Bash command is

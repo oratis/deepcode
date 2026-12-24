@@ -69,6 +69,8 @@ const CLEANUP_MS = 2_000;
  */
 const budgets = new Map<string, number>();
 const BUDGET_MS = 24 * 60 * 60 * 1000;
+/** Starts the id of every tool call that a hook makes. */
+const HOOK_CALL_ID = 'hook-mcp-';
 let hookSequence = 0;
 
 function freezeInput(input: Record<string, unknown>): Record<string, unknown> {
@@ -173,7 +175,7 @@ export class ToolExecutionService {
       const result = await current.service.run(
         `mcp__${handler.server}__${handler.tool}`,
         handler.arguments ?? {},
-        `hook-mcp-${++hookSequence}`,
+        `${HOOK_CALL_ID}${++hookSequence}`,
         current.signal,
       );
       if (result.data?.spill)
@@ -345,17 +347,21 @@ export class ToolExecutionService {
   }
 
   /**
-   * The payment port for one tool call, or for model requests. `stack` holds the
-   * calls this one is nested in; more than itself means a hook made the call, and
-   * a hook is not the user asking for something.
+   * The payment port for one tool call, or for model requests. A hook is not the
+   * user asking for something: it made the call if `stack` holds more than the
+   * call itself or, outside any other call, if the id is one we gave to a hook.
    *
    * The host decides how a payment is made, but not whether: `approve` is ours,
    * and a payment that comes back without having asked goes no further.
    */
-  private paymentsFor(id: string, clock?: DeadlineClock): (PaymentPort & ToolPayments) | undefined {
+  private paymentsFor(
+    id: string,
+    clock?: DeadlineClock,
+    forModel = false,
+  ): (PaymentPort & ToolPayments) | undefined {
     const { payments, session } = this.options;
     if (!payments) return undefined;
-    const nested = (stack.getStore()?.size ?? 0) > 1;
+    const nested = (stack.getStore()?.size ?? 0) > 1 || id.startsWith(HOOK_CALL_ID);
     let approved = 0;
     const broker = payments.open({
       sessionId: session?.id,
@@ -371,6 +377,9 @@ export class ToolExecutionService {
     const port: PaymentPort = {
       openPaymentWarning: () => broker.openPaymentWarning(),
       authorize: async (request, signal) => {
+        // Only model requests may use a session budget, and no tool makes those.
+        if (request.channel === 'model' && !forModel)
+          return { paid: false, message: 'Payment required, not paid: a tool asked for a budget.' };
         const decision = await broker.authorize(request, signal);
         return decision.paid && approved-- < 1
           ? { paid: false, message: 'Payment required, not paid: nobody approved it.' }
@@ -383,7 +392,7 @@ export class ToolExecutionService {
 
   /** For the model requests of the main loop, and never handed to a sub-agent. */
   get modelPayments(): ModelPayments | undefined {
-    const port = this.paymentsFor('model');
+    const port = this.paymentsFor('model', undefined, true);
     return port && ((run, fetch) => this.options.payments!.payForModel(port, run, fetch));
   }
 
@@ -443,8 +452,10 @@ export class ToolExecutionService {
       if (budget) budgets.set(budget, Date.now() + BUDGET_MS);
       return undefined;
     };
-    // Behind the same queue as tool approvals, so two prompts never overlap.
-    const turn = this.gateQueue.then(ask);
+    // Behind the same queue as tool approvals, so two prompts never overlap. A tool
+    // that a hook runs for this must not queue up behind it, hence the stack.
+    const ancestors = new Set([...(stack.getStore() ?? []), PAYMENT_ACTION]);
+    const turn = this.gateQueue.then(() => stack.run(ancestors, ask));
     this.gateQueue = turn.catch(() => undefined);
     // The prompt ahead of this one may stay open for hours; a cancelled tool must
     // not wait for it.

@@ -12,7 +12,8 @@
 // cannot be read or written, nothing is paid. It never holds a signature.
 
 import { randomUUID } from 'node:crypto';
-import { open, readFile, truncate } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { privateDirectory, syncDirectory } from '../sessions/lease.js';
 import { formatUsdc, parseAtomic } from './amount.js';
@@ -135,9 +136,23 @@ export class PaymentLedger {
     });
   }
 
+  /**
+   * A link in place of the file could lead to `/dev/null`, where every payment is
+   * the first one, or to a file that is not ours to cut short.
+   */
+  private async open<T>(flags: number, use: (file: FileHandle) => Promise<T>): Promise<T> {
+    const file = await open(this.path, flags | (constants.O_NOFOLLOW ?? 0), 0o600);
+    try {
+      if (!(await file.stat()).isFile()) throw new Error('the payment ledger is not a plain file');
+      return await use(file);
+    } finally {
+      await file.close();
+    }
+  }
+
   private async read(): Promise<string> {
     try {
-      return await readFile(this.path, 'utf8');
+      return await this.open(constants.O_RDONLY, (file) => file.readFile('utf8'));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
       throw error;
@@ -152,19 +167,18 @@ export class PaymentLedger {
   private async repair(): Promise<PaymentEntry[]> {
     const raw = await this.read();
     const lines = completeLines(raw);
-    if (lines.length !== raw.length) await truncate(this.path, Buffer.byteLength(lines));
+    if (lines.length !== raw.length)
+      await this.open(constants.O_RDWR, (file) => file.truncate(Buffer.byteLength(lines)));
     return fold(lines);
   }
 
   private async append(record: Record<string, unknown>): Promise<void> {
     const line = `${JSON.stringify({ v: 1, at: new Date(this.now()).toISOString(), ...record })}\n`;
-    const handle = await open(this.path, 'a', 0o600);
-    try {
-      await handle.appendFile(line);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
+    const { O_WRONLY, O_APPEND, O_CREAT } = constants;
+    await this.open(O_WRONLY | O_APPEND | O_CREAT, async (file) => {
+      await file.appendFile(line);
+      await file.sync();
+    });
     if (record.type === 'reserve') await syncDirectory(this.root);
   }
 }
@@ -227,9 +241,16 @@ function fold(lines: string): PaymentEntry[] {
   return [...entries.values()];
 }
 
-/** A rolling day, so midnight and time zones offer no second allowance. */
+/**
+ * A rolling day, so midnight and time zones offer no second allowance. It starts
+ * when the signature expires: until then the money can still move.
+ */
 function usedAt(entries: PaymentEntry[], now: number): bigint {
-  return total(entries.filter((entry) => Date.parse(entry.at) > now - LIMIT_WINDOW_MS));
+  return total(
+    entries.filter(
+      ({ at, expires }) => Math.max(Date.parse(at), expires * 1000) > now - LIMIT_WINDOW_MS,
+    ),
+  );
 }
 
 function total(entries: PaymentEntry[]): bigint {

@@ -15,7 +15,7 @@
 | ------------------------------------ | ----------------------------------------- |
 | WebFetch 访问返回 402 的地址         | 是                                        |
 | MCP 工具返回 x402 付款请求           | 是                                        |
-| 模型网关返回 402                     | 是，要先设 `maxPerSession`，见下文        |
+| 模型网关返回带报价的 402             | 是，要先设 `maxPerSession`，见下文        |
 | 子代理、后台任务、hook 调的工具      | 否，子代理自己的模型请求也不付            |
 | `deepcode -p`、定时任务、`mcp serve` | 否，没有人能批准                          |
 | 给 DeepSeek 等模型厂商充值           | 否，厂商不收加密货币，DeepCode 也改变不了 |
@@ -114,14 +114,14 @@ HTTP 地址只有本机回环地址可以，而且只限测试网；其他地址
 
 ## 批准时看什么
 
-提示里的内容全部由 DeepCode 自己写，不包含服务器给的任何文字：
+提示里的文字全部由 DeepCode 自己写，服务器的说明不会出现。引号里的网址是例外：跳转之后，域名后面的部分由服务器决定，不要把它当成说明来读。
 
 ```text
-Pay 0.01 USDC on Base Sepolia (testnet) to 0x2096…（完整地址） for https://api.example.com/data.
+Pay 0.01 USDC on Base Sepolia (testnet) to 0x2096…（完整地址） for "https://api.example.com/data".
 Paid from 0x857b…（完整地址）. It cannot be undone. Last 24 hours: 0 of 1 USDC used.
 ```
 
-主网会写明 `REAL MONEY`。在桌面端选“总是允许”也只算这一次，不会写进规则。`permissions.deny` 里写 `payment.send` 可以全部拒绝，写 `payment.send(domain:example.com)` 可以拒绝某个网站；写进 `allow` 没有作用。
+主网会写明 `REAL MONEY`。不管客户端的按钮怎么写，一次批准只算这一笔，不会写进规则。`permissions.deny` 里写 `payment.send` 可以全部拒绝，写 `payment.send(domain:example.com)` 可以拒绝某个网站；写进 `allow` 没有作用。
 
 付款前 DeepCode 已经检查过：资产是该网络的官方 USDC 合约，网络在你的列表里，金额在上限内，报价对应的正是刚才请求的地址或工具。任何一条不满足就直接拒绝，不会来问你。
 
@@ -172,13 +172,13 @@ deepcode payments history --json
 | `reserved`    | 签名前程序中断                         | 是           |
 | `released`    | 没有发出，没花钱                       | 否           |
 
-**“服务器说”不等于链上事实。** 签名一旦发出，对方在过期前都可能拿它收款（最长 10 分钟），所以除了 `released` 都算已花，24 小时后才不再占用上限。对结果有疑问时，到区块浏览器查付款地址。
+**“服务器说”不等于链上事实。** 签名一旦发出，对方在过期前都可能拿它收款（最长 10 分钟），所以除了 `released` 都算已花，签名过期 24 小时后才不再占用上限。对结果有疑问时，到区块浏览器查付款地址。
 
 同一个请求在上一笔签名过期前不会再付。过期后如果再试，批准提示会说明上一笔没有得到确认。
 
 付款途中按停止时，命令行会提示钱可能已经花了；桌面端目前不显示这条提示，请查 `deepcode payments history`。
 
-账本在 `~/.deepcode/payments/ledger.jsonl`，不含签名，也不记网址里的查询参数。它损坏时 DeepCode 会拒绝付款，而不是当作没花过钱。如果设了 `DEEPCODE_HOME`，app-server 用那个目录下的配置和账本，两处的上限分开计算。
+账本在 `~/.deepcode/payments/ledger.jsonl`，不含签名，也不记网址里的查询参数。它损坏时 DeepCode 会拒绝付款，而不是当作没花过钱。如果设了 `DEEPCODE_HOME`，app-server 用那个目录下的配置和账本，两处的上限分开计算。这时 `deepcode payments` 显示的也是那个目录；要看命令行自己的账本，用 `env -u DEEPCODE_HOME deepcode payments status`。
 
 ## 风险
 
