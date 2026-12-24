@@ -84,6 +84,11 @@ the previous one. A new client must not reuse ids that may still be open; `Proto
 a random number. It gives up on a request after 30 seconds, except on `workspaces/create` and
 `workspaces/archive`, which take as long as Git does.
 
+`approval.requested` says in `reason` why the call needs approval and then what it is: the command,
+path or URL, or for any other tool its whole input as JSON. The text is one line. Control, invisible
+and text-direction characters appear as `\u{…}`, line breaks as `⏎`, and anything left out is marked
+`[CUT: n more characters]`. For `payment.send` it is the payment's own description, unchanged.
+
 `workspaces/create` returns once the checkout is usable. An approved setup script may still be
 running then (`setup: "running"`); there is no event for its end, so read `workspaces/list` again.
 Approving a script is not a protocol method: it is done with `deepcode workspace setup`.

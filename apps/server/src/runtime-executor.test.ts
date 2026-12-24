@@ -442,8 +442,8 @@ describe('RuntimeHostExecutor', () => {
       publishToolStarted: (itemId) => started.push(itemId),
       publishToolCompleted: (itemId) => completed.push(itemId),
       publishUsage: (value) => usage.push(value.inputTokens),
-      requestApproval: async (toolName) => {
-        approvals.push(toolName);
+      requestApproval: async (toolName, reason) => {
+        approvals.push(`${toolName} · ${reason}`);
         return 'allow';
       },
       requestUserInput: async () => '',
@@ -452,7 +452,8 @@ describe('RuntimeHostExecutor', () => {
     expect(started).toEqual(['tool-1']);
     expect(completed).toEqual(['tool-1']);
     expect(usage).toEqual([3, 5]);
-    expect(approvals).toEqual(['WriteTest']);
+    // Every client shows this text, so it has to say what is being approved.
+    expect(approvals).toEqual(['WriteTest · requires approval: {"value":"ok"}']);
     expect(result.items).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ type: 'approval' }),
