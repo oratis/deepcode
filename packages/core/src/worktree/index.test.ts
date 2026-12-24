@@ -93,6 +93,17 @@ describe('createWorktree / removeWorktree', () => {
     expect(await fs.readFile(join(h.path, 'new.txt'), 'utf8')).toBe('unsaved work');
   });
 
+  it('refuses when a commit would be left on no branch', async () => {
+    const h = await createWorktree({ source: src, parentDir: parent });
+    runOrFail('git', ['checkout', '-q', '--detach'], h.path);
+    const args = ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty'];
+    runOrFail('git', [...args, '-m', 'only here'], h.path);
+    await expect(removeWorktree(h)).rejects.toThrow(/not on any branch/);
+    runOrFail('git', ['branch', 'saved'], h.path);
+    await removeWorktree(h);
+    await expect(fs.access(h.path)).rejects.toThrow();
+  });
+
   it('honors baseRef from config', async () => {
     // Make a second commit, then branch from the FIRST.
     runOrFail('git', ['tag', 'v0'], src);

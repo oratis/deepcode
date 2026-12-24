@@ -24,12 +24,18 @@ export interface WorkspaceRecord {
   error?: string;
 }
 
+/** A process, and when it started: a pid alone is given out again. */
+export interface ProcessId {
+  pid: number;
+  start?: string;
+}
+
 /** What the registry stores: the public record plus who is working on it. */
 export interface WorkspaceRow extends WorkspaceRecord {
   /** A long operation in progress. Ignored once that process is gone. */
-  owner?: { pid: number; action: 'create' | 'setup' | 'archive' };
+  owner?: ProcessId & { action: 'create' | 'setup' | 'archive' };
   /** Turns (or CLI sessions) running inside the worktree. */
-  turns?: Array<{ pid: number; id: string }>;
+  turns?: Array<ProcessId & { id: string }>;
 }
 
 /** A refusal the user can act on. The message is safe to show. */

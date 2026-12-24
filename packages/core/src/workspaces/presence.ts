@@ -3,11 +3,10 @@
 // apart from the manager so the editor bundle carries only this much.
 
 import { randomUUID } from 'node:crypto';
-import { lstat } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
-import process from 'node:process';
 
-import { processAlive, WorkspaceRegistry } from './registry.js';
+import { stillRuns, thisProcess, WorkspaceRegistry } from './registry.js';
 import { WorkspaceError, type WorkspaceRow } from './types.js';
 
 /**
@@ -21,7 +20,7 @@ export async function enterWorkspace(
   const registry = new WorkspaceRegistry(directory);
   const match = await containing(registry, cwd);
   if (!match) return undefined;
-  const turn = { pid: process.pid, id: randomUUID() };
+  const turn = { ...thisProcess(), id: randomUUID() };
   const present = await isDirectory(match.path);
   await registry.update((rows) => {
     const row = rows.find(sameId(match.id));
@@ -66,7 +65,8 @@ async function containing(
   registry: WorkspaceRegistry,
   cwd: string,
 ): Promise<WorkspaceRow | undefined> {
-  const path = resolve(cwd);
+  // Rows hold resolved paths; an editor passes the folder as the user opened it.
+  const path = await realpath(cwd).catch(() => resolve(cwd));
   // Asked on every turn, workspace or not: a damaged registry must not stop
   // work elsewhere. The workspace commands still report it.
   const rows = await registry.read().catch(() => []);
@@ -76,11 +76,11 @@ async function containing(
 export const sameId = (id: string) => (row: WorkspaceRow) => row.id === id;
 
 export function liveOwner(row?: WorkspaceRow) {
-  return row?.owner && processAlive(row.owner.pid) ? row.owner.action : undefined;
+  return row?.owner && stillRuns(row.owner) ? row.owner.action : undefined;
 }
 
 export function liveTurns(row: WorkspaceRow) {
-  return (row.turns ?? []).filter(({ pid }) => processAlive(pid));
+  return (row.turns ?? []).filter(stillRuns);
 }
 
 export async function isDirectory(path: string): Promise<boolean> {

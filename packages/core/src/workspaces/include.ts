@@ -6,8 +6,9 @@
 // otherwise a copied secret would show up as a new file to commit.
 
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readlink, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import process from 'node:process';
 import { git } from './git.js';
 
 export const INCLUDE_FILE = '.worktreeinclude';
@@ -33,7 +34,8 @@ export async function copyIncludedFiles(
     refuse(INCLUDE_FILE, 'not a small regular file');
     return result;
   }
-  const lines = (await readFile(join(source, INCLUDE_FILE), 'utf8'))
+  const file = await openInside(source, INCLUDE_FILE);
+  const lines = (await file.readFile('utf8').finally(() => file.close()))
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith('#'));
@@ -60,9 +62,9 @@ export async function copyIncludedFiles(
       refuse(entry, 'not ignored by Git');
       continue;
     }
-    // O_NOFOLLOW and `wx` keep the last component honest if it changed since.
-    const from = await open(join(source, entry), constants.O_RDONLY | constants.O_NOFOLLOW);
+    let from: FileHandle | undefined;
     try {
+      from = await openInside(source, entry);
       const { size, mode } = await from.stat();
       if (size > budget) {
         refuse(entry, 'over the size limit');
@@ -81,9 +83,9 @@ export async function copyIncludedFiles(
       budget -= size;
       result.copied.push(entry);
     } catch (error) {
-      refuse(entry, (error as NodeJS.ErrnoException).code ?? 'could not be copied');
+      refuse(entry, (error as NodeJS.ErrnoException).code ?? (error as Error).message);
     } finally {
-      await from.close();
+      await from?.close();
     }
   }
   return result;
@@ -110,6 +112,25 @@ async function plainFile(root: string, entry: string): Promise<{ size: number } 
     if (stats.isSymbolicLink()) return 'a symbolic link';
     if (depth === parts.length) return stats.isFile() ? stats : 'not a regular file';
   }
+}
+
+/**
+ * Open a file that `plainFile` accepted. A command running in the repository can
+ * swap a folder for a link after that check, so the open itself must not follow
+ * one: macOS has a flag for it, Linux tells afterwards which file was opened.
+ * `root` is resolved.
+ */
+export async function openInside(root: string, entry: string): Promise<FileHandle> {
+  const path = join(root, entry);
+  const O_NOFOLLOW_ANY = 0x20000000;
+  const noFollow = process.platform === 'darwin' ? O_NOFOLLOW_ANY : constants.O_NOFOLLOW;
+  // Without O_NONBLOCK, a pipe put in its place would wait for a writer.
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | noFollow);
+  const elsewhere =
+    process.platform === 'linux' && (await readlink(`/proc/self/fd/${file.fd}`)) !== path;
+  if (!elsewhere && (await file.stat()).isFile()) return file;
+  await file.close();
+  throw new Error('it changed while being copied');
 }
 
 /** Create the parent folders of `entry`, refusing any that is a link. */

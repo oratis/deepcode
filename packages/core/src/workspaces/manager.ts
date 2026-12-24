@@ -6,19 +6,19 @@
 // process has died is treated as absent.
 
 import { randomBytes } from 'node:crypto';
-import { mkdir, realpath } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import process from 'node:process';
 
 import type { DeepCodeSettings } from '../config/types.js';
 import { withAdditionalWritableDirs } from '../sandbox/additional-dirs.js';
 import { git, gitOr } from './git.js';
 import { copyIncludedFiles, INCLUDE_FILE } from './include.js';
 import { isDirectory, liveOwner, liveTurns, sameId, variablesOf } from './presence.js';
-import { WorkspaceRegistry } from './registry.js';
+import { thisProcess, WorkspaceRegistry } from './registry.js';
 import { reviewSetup, runSetup } from './setup.js';
 import { PORT_BLOCK, WorkspaceError, type WorkspaceRecord, type WorkspaceRow } from './types.js';
+import { refuseUnsaved, unsavedFiles } from './unsaved.js';
 
 // Below the ephemeral ranges of macOS (49152+) and Linux (32768+).
 const FIRST_PORT = 20_000;
@@ -37,7 +37,8 @@ export class WorkspaceManager {
   private readonly registry: WorkspaceRegistry;
   private readonly controller = new AbortController();
   private readonly setups = new Map<string, { cancel: () => void; done: Promise<void> }>();
-  private readonly archives = new Set<Promise<unknown>>();
+  /** Checkouts and removals, which `close` has to wait for. */
+  private readonly working = new Set<Promise<unknown>>();
 
   /** `directory` is the DeepCode data directory. */
   constructor(private readonly directory: string) {
@@ -88,24 +89,20 @@ export class WorkspaceManager {
       setup: 'none',
       createdAt: now,
       updatedAt: now,
-      owner: { pid: process.pid, action: 'create' },
+      owner: { ...thisProcess(), action: 'create' },
     };
     await this.registry.update((rows) => {
       row.port = freePort(rows);
       rows.push(row);
     });
-    try {
-      await mkdir(dirname(row.path), { recursive: true, mode: 0o700 });
-      // --no-track: a new branch must not push to the branch it started from.
-      await git(
-        source,
-        ['worktree', 'add', '--no-track', '-b', branch, '--', row.path, baseCommit],
-        { signal },
-      );
-    } catch (error) {
-      await this.registry.update((rows) => void rows.splice(rows.findIndex(sameId(row.id)), 1));
+    const checkedOut = checkOut(row, signal).catch(async (error: unknown) => {
+      await this.registry.update((rows) => {
+        const index = rows.findIndex(sameId(row.id));
+        if (index >= 0) rows.splice(index, 1);
+      });
       throw error;
-    }
+    });
+    await this.track(checkedOut);
     const { refused } = await copyIncludedFiles(source, row.path).catch(() => ({
       refused: [{ path: INCLUDE_FILE, reason: 'could not be processed' }],
     }));
@@ -146,6 +143,7 @@ export class WorkspaceManager {
       script: script.text,
       cwd: row.path,
       env: variablesOf(row),
+      keyNames: Object.values(settings.providers ?? {}).flatMap((p) => p?.apiKeyEnv ?? []),
       sandbox: withAdditionalWritableDirs(
         settings.sandbox,
         settings.permissions?.additionalDirectories,
@@ -182,37 +180,39 @@ export class WorkspaceManager {
 
   async status(id: string) {
     const row = await this.find(id);
+    const present = await isDirectory(row.path);
+    const dir = present ? await gitDirectory(row) : undefined;
+    if (present && !dir) throw new WorkspaceError(leftBehind(row));
+    // The branch may have been renamed, so count what is checked out.
     const count = await gitOr('0', row.source, [
+      ...(dir ? [`--git-dir=${dir}`] : []),
       'rev-list',
       '--count',
-      `${row.baseCommit}..refs/heads/${row.branch}`,
+      `${row.baseCommit}..${dir ? 'HEAD' : `refs/heads/${row.branch}`}`,
     ]);
     return {
       workspaceId: id,
-      dirtyFiles: (await isDirectory(row.path)) ? await dirtyFiles(row.path) : 0,
+      dirtyFiles: dir ? (await unsavedFiles(dir, row.path)).files.length : 0,
       ahead: Number(count),
     };
   }
 
   /** Remove a clean worktree. Never forces, and never touches a branch. */
   async archive(id: string) {
-    const setup = this.setups.get(id);
-    setup?.cancel();
-    await setup?.done;
     const found = await this.find(id);
+    let { branch } = found;
     if (found.state !== 'archived') {
-      const row = await this.patch(id, {}, 'archive');
-      const work = removeWorktree(row).then(
-        () => this.patch(id, { state: 'archived', owner: undefined, port: undefined }),
-        async (error: unknown) => {
-          await this.patch(id, { owner: undefined }).catch(() => undefined);
-          throw error;
-        },
-      );
-      this.archives.add(work);
-      await work.finally(() => this.archives.delete(work));
+      const setup = this.setups.get(id);
+      if (setup) {
+        // Anything else that stands in the way must not cost the user the script.
+        refuseInUse(found);
+        await inspect(found);
+        setup.cancel();
+        await setup.done;
+      }
+      branch = await this.track(this.remove(await this.patch(id, {}, 'archive')));
     }
-    return { workspaceId: id, archived: true as const, keptBranch: found.branch };
+    return { workspaceId: id, archived: true as const, keptBranch: branch };
   }
 
   /** Cancel checkouts and setup scripts; let a removal in progress finish. */
@@ -220,8 +220,36 @@ export class WorkspaceManager {
     this.controller.abort();
     await Promise.allSettled([
       ...[...this.setups.values()].map(({ done }) => done),
-      ...this.archives,
+      ...this.working,
     ]);
+  }
+
+  private async track<T>(work: Promise<T>): Promise<T> {
+    this.working.add(work);
+    try {
+      return await work;
+    } finally {
+      this.working.delete(work);
+    }
+  }
+
+  private async remove(row: WorkspaceRow): Promise<string> {
+    try {
+      const { dir, branch } = await inspect(row);
+      if (dir) await git(row.source, ['worktree', 'remove', '--', row.path]);
+      await this.patch(row.id, { state: 'archived', owner: undefined, port: undefined, branch });
+      return branch;
+    } catch (error) {
+      // Git forgets a worktree before it deletes the files, and stops at the
+      // first one it may not delete.
+      const stuck =
+        (await isDirectory(row.path)) && !(await gitDirectory(row).catch(() => 'unknown'));
+      const problem = stuck ? leftBehind(row) : undefined;
+      await this.patch(row.id, { owner: undefined, ...(problem ? { error: problem } : {}) }).catch(
+        () => undefined,
+      );
+      throw problem ? new WorkspaceError(problem, { cause: error }) : error;
+    }
   }
 
   private async find(id: string): Promise<WorkspaceRow> {
@@ -253,12 +281,9 @@ export class WorkspaceManager {
           throw new WorkspaceError(`Workspace "${row.name}" is archived`);
         if (claim === 'setup' && seen.state === 'missing')
           throw new WorkspaceError(`The folder of workspace "${row.name}" is gone`);
-        if (claim === 'archive' && liveTurns(row).length)
-          throw new WorkspaceError(
-            `Workspace "${row.name}" is in use by a running turn or an open CLI session. Stop it, then archive.`,
-          );
+        if (claim === 'archive') refuseInUse(row);
         // What an interrupted owner left behind is settled now, not lost.
-        Object.assign(row, interrupted(row), { owner: { pid: process.pid, action: claim } });
+        Object.assign(row, interrupted(row), { owner: { ...thisProcess(), action: claim } });
       }
       return Object.assign(row, change, { updatedAt: new Date().toISOString() });
     });
@@ -343,45 +368,87 @@ async function resolveCommit(cwd: string, ref: string): Promise<string> {
   return commit;
 }
 
-/** Modified plus untracked files. Throws rather than report a guess. */
-async function dirtyFiles(path: string): Promise<number> {
-  const output = await git(path, [
-    'status',
-    '--porcelain',
-    '-z',
-    '--no-renames',
-    '--untracked-files=all',
-    '--ignore-submodules=none',
-  ]);
-  return output.split('\0').length - 1;
+function refuseInUse(row: WorkspaceRow): void {
+  const [turn] = liveTurns(row);
+  if (turn)
+    throw new WorkspaceError(
+      `Workspace "${row.name}" is in use by a running turn or an open CLI session (process ${turn.pid}). Stop it, then archive.`,
+    );
 }
 
-async function removeWorktree(row: WorkspaceRow): Promise<void> {
+/** Make the branch and the worktree, or neither. */
+async function checkOut(row: WorkspaceRow, signal: AbortSignal): Promise<void> {
+  await mkdir(dirname(row.path), { recursive: true, mode: 0o700 });
+  // Apart from the checkout, and refused if the branch exists: what is undone
+  // below is certainly ours. --no-track: a new branch must not push to the one
+  // it started from.
+  await git(row.source, ['branch', '--no-track', '--', row.branch, row.baseCommit]);
+  try {
+    await git(row.source, ['worktree', 'add', '--', row.path, row.branch], { signal });
+  } catch (error) {
+    // Nobody has been told about this folder, so there is no work in it. Git
+    // removes it only after some failures.
+    await rm(row.path, { recursive: true, force: true }).catch(() => undefined);
+    const undo = [
+      ['worktree', 'remove', '--force', '--force', '--', row.path],
+      ['update-ref', '-d', `refs/heads/${row.branch}`, row.baseCommit],
+    ];
+    for (const args of undo) await git(row.source, args).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * The worktree's own git directory, found through the repository. The `.git`
+ * file in the worktree is not asked: a sandboxed command may have been able to
+ * write it, and could name a repository whose configuration runs programs.
+ */
+async function gitDirectory(row: WorkspaceRow): Promise<string | undefined> {
+  const common = await git(row.source, ['rev-parse', '--git-common-dir']);
+  const worktrees = join(resolve(row.source, common.replace(/\n$/, '')), 'worktrees');
+  for (const name of await readdir(worktrees).catch(() => [])) {
+    const dir = join(worktrees, name);
+    const entry = await readFile(join(dir, 'gitdir'), 'utf8').catch(() => '');
+    // On macOS, Git records accented letters composed, whatever the disk says.
+    const [listed, path] = [dirname(resolve(dir, entry.trimEnd())), row.path].map((value) =>
+      value.normalize('NFC'),
+    );
+    if (entry && listed === path) return dir;
+  }
+  return undefined;
+}
+
+function leftBehind(row: WorkspaceRow): string {
+  return `${row.path} is no longer a worktree of ${row.source}, so DeepCode will not delete it. Keep what you need from the folder, delete it, then archive again.`;
+}
+
+/**
+ * Refuse if removing the worktree would lose work. Resolves to its git directory,
+ * unless nothing is left to remove, and to the branch that is kept.
+ */
+async function inspect(row: WorkspaceRow): Promise<{ dir?: string; branch: string }> {
   const present = await isDirectory(row.path);
-  if (!present && !(await isDirectory(row.source))) return;
-  const entry = (await git(row.source, ['worktree', 'list', '--porcelain']))
-    .split('\n\n')
-    .map((block) => block.split('\n'))
-    .find(([first]) => first === `worktree ${row.path}`);
-  if (!entry) {
-    if (!present) return;
-    throw new WorkspaceError(`${row.path} is no longer a worktree of ${row.source}`);
+  if (!present && !(await isDirectory(row.source))) return { branch: row.branch };
+  const dir = await gitDirectory(row);
+  if (!dir) {
+    if (present) throw new WorkspaceError(leftBehind(row));
+    return { branch: row.branch };
   }
-  const head = entry.find((line) => line.startsWith('HEAD '))?.slice(5);
-  if (head && entry.includes('detached')) {
-    // Only this worktree's reflog would remember these commits.
-    const refs = await git(row.source, ['for-each-ref', '--count=1', '--contains', head]);
-    if (!refs)
-      throw new WorkspaceError(
-        `Commit ${head.slice(0, 12)} is not on any branch. Create a branch for it, then archive.`,
-      );
+  const head = await gitOr('', row.source, [`--git-dir=${dir}`, 'symbolic-ref', '-q', 'HEAD']);
+  if (!head) {
+    const commit = await git(row.source, [`--git-dir=${dir}`, 'rev-parse', 'HEAD']);
+    await refuseUnreferenced(row.source, commit.trim());
   }
-  if (present) {
-    const count = await dirtyFiles(row.path);
-    if (count)
-      throw new WorkspaceError(
-        `${count} uncommitted or untracked file(s) in ${row.path}. Commit or remove them, then archive.`,
-      );
-  }
-  await git(row.source, ['worktree', 'remove', '--', row.path]);
+  if (present) await refuseUnsaved(dir, row.path);
+  return { dir, branch: head.replace(/^refs\/heads\//, '') || row.branch };
+}
+
+/** Only this worktree's reflog would remember such a commit. */
+async function refuseUnreferenced(source: string, commit: string): Promise<void> {
+  // Not every ref: a stash made on top of the commit goes away when it is applied.
+  const kept = ['refs/heads', 'refs/remotes', 'refs/tags'];
+  if (!(await git(source, ['for-each-ref', '--count=1', '--contains', commit, ...kept])))
+    throw new WorkspaceError(
+      `Commit ${commit.slice(0, 12)} is not on any branch. Create a branch for it, then archive.`,
+    );
 }

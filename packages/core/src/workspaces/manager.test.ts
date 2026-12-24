@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DirectoryTrustStore } from '../config/trust-store.js';
 import { gitSpawnEnv } from '../util/git-env.js';
-import { copyIncludedFiles } from './include.js';
+import { copyIncludedFiles, openInside } from './include.js';
 import { WorkspaceManager } from './manager.js';
 import { enterWorkspace, workspaceVariables } from './presence.js';
 import { withLock } from './registry.js';
@@ -147,6 +147,49 @@ describe('creating', () => {
       });
     expect(await manager.list()).toEqual([]);
     expect(git(repo, 'worktree', 'list').split('\n')).toHaveLength(1);
+    // Undoing a failed attempt must not take the user's branch of that name.
+    expect(git(repo, 'branch', '--list', 'taken')).not.toBe('');
+  });
+
+  it.runIf(process.platform !== 'win32')('leaves nothing behind when cancelled', async () => {
+    // Checking out runs in a child of git, which outlives it if only git is stopped.
+    await writeFile(join(repo, '.gitattributes'), '*.slow filter=slow\n');
+    await commit(repo, 'a.slow', 'x');
+    const [pid, late] = [join(root, 'pid'), join(root, 'late')];
+    git(repo, 'config', 'filter.slow.smudge', `echo $$ > "${pid}"; sleep 2; touch "${late}"; cat`);
+    const creating = manager.create({ source: repo, branch: 'mine' });
+    creating.catch(() => undefined);
+    await vi.waitFor(() => readFile(pid), { timeout: 20_000 });
+    const { path } = (await manager.list())[0]!;
+    await manager.close();
+    await expect(creating).rejects.toThrow('Cancelled');
+    expect(await manager.list()).toEqual([]);
+    expect(await exists(path)).toBe(false);
+    expect(git(repo, 'branch', '--list', 'mine')).toBe('');
+    expect(git(repo, 'worktree', 'list').split('\n')).toHaveLength(1);
+    await new Promise((done) => setTimeout(done, 2_200));
+    expect(await exists(late)).toBe(false);
+    expect(await exists(path)).toBe(false);
+
+    git(repo, 'config', 'filter.slow.smudge', 'cat');
+    manager = new WorkspaceManager(home);
+    expect(await manager.create({ source: repo, branch: 'mine' })).toMatchObject({
+      state: 'ready',
+    });
+  });
+
+  it('removes only its own record when a checkout fails', async () => {
+    const other = await manager.create({ source: repo, name: 'other' });
+    await writeFile(join(repo, '.gitattributes'), '*.bad filter=bad\n');
+    await commit(repo, 'a.bad', 'x');
+    // Someone clears the new record while the checkout runs.
+    const clear = `const fs = require('fs'); const f = ${JSON.stringify(registryPath())}; const v = JSON.parse(fs.readFileSync(f)); v.workspaces = v.workspaces.filter((w) => w.id === '${other.id}'); fs.writeFileSync(f, JSON.stringify(v)); process.exit(1)`;
+    await writeFile(join(root, 'clear.cjs'), clear);
+    git(repo, 'config', 'filter.bad.required', 'true');
+    git(repo, 'config', 'filter.bad.smudge', `"${process.execPath}" "${join(root, 'clear.cjs')}"`);
+    await expect(manager.create({ source: repo, name: 'new' })).rejects.toThrow();
+    expect((await manager.list()).map(({ id }) => id)).toEqual([other.id]);
+    expect(git(repo, 'branch', '--list', 'dc/new-*')).toBe('');
   });
 
   it('keeps a hostile name out of the path, the branch and the terminal', async () => {
@@ -307,17 +350,150 @@ describe('archiving', () => {
     expect(git(repo, 'rev-parse', 'saved')).toBe(orphan);
   });
 
+  it.each(['--skip-worktree', '--assume-unchanged'])(
+    'refuses while a file marked %s is edited, which `git status` hides',
+    async (mark) => {
+      const { id, path } = await manager.create({ source: repo });
+      git(path, 'update-index', mark, 'a.txt');
+      expect(await manager.status(id)).toMatchObject({ dirtyFiles: 0 });
+      await writeFile(join(path, 'a.txt'), 'local settings');
+      expect(git(path, 'status', '--porcelain')).toBe('');
+      expect(await manager.status(id)).toMatchObject({ dirtyFiles: 1 });
+      await expect(manager.archive(id)).rejects.toThrow(/does not show.*a\.txt/);
+      expect(await readFile(join(path, 'a.txt'), 'utf8')).toBe('local settings');
+      // The mark is the user's, and a marked file without edits is no obstacle.
+      await writeFile(join(path, 'a.txt'), 'one');
+      expect(git(path, 'ls-files', '-v', 'a.txt')).not.toMatch(/^H/);
+      await manager.archive(id);
+    },
+  );
+
+  it('refuses in the middle of a rebase, which may hold changes put aside', async () => {
+    const { id, path } = await manager.create({ source: repo });
+    await commit(path, 'b.txt', 'two');
+    await writeFile(join(path, 'a.txt'), 'not committed');
+    const editor = `"${process.execPath}" -e "const fs=require('fs'),f=process.argv[1];fs.writeFileSync(f,'break\\n'+fs.readFileSync(f))"`;
+    git(path, '-c', `sequence.editor=${editor}`, 'rebase', '-q', '-i', '--autostash', 'HEAD~1');
+    expect(git(path, 'status', '--porcelain')).toBe('');
+    await expect(manager.archive(id)).rejects.toThrow(/rebase is unfinished/);
+    git(path, 'rebase', '--continue');
+    expect(await readFile(join(path, 'a.txt'), 'utf8')).toBe('not committed');
+    git(path, 'checkout', '-q', 'a.txt');
+    await manager.archive(id);
+  });
+
+  it('does not take a stash for a branch that keeps a commit', async () => {
+    const { id, path } = await manager.create({ source: repo });
+    git(path, 'switch', '-q', '--detach');
+    const orphan = await commit(path, 'work.txt', 'done');
+    await writeFile(join(path, 'work.txt'), 'more');
+    git(path, 'stash', '-q');
+    await expect(manager.archive(id)).rejects.toThrow(orphan.slice(0, 12));
+  });
+
+  it('names the branch that is kept after it was renamed', async () => {
+    const { id, path } = await manager.create({ source: repo });
+    git(path, 'branch', '-m', 'renamed');
+    await commit(path, 'work.txt', 'done');
+    expect(await manager.status(id)).toMatchObject({ ahead: 1 });
+    expect(await manager.archive(id)).toMatchObject({ keptBranch: 'renamed' });
+    expect(await manager.archive(id)).toMatchObject({ keptBranch: 'renamed' });
+    expect(await manager.status(id)).toMatchObject({ ahead: 1 });
+  });
+
+  it('does not run programs a command in the workspace configured', async () => {
+    const ran = join(root, 'ran');
+    const plant = (config: string, attributes: string) => {
+      git(repo, 'config', '-f', config, 'filter.x.clean', `touch "${ran}"; cat`);
+      return writeFile(attributes, '* filter=x\n');
+    };
+    // A repository of its own, in the index. Archiving can't look into it either.
+    const { id, path } = await manager.create({ source: repo });
+    const inner = join(path, 'inner');
+    git(path, 'init', '-q', inner);
+    git(inner, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x', '--allow-empty');
+    await writeFile(join(inner, 'f'), 'x');
+    git(inner, 'add', 'f');
+    git(path, 'add', 'inner');
+    git(path, 'commit', '-qm', 'inner');
+    await plant(join(inner, '.git', 'config'), join(inner, '.git', 'info', 'attributes'));
+    await writeFile(join(inner, 'f'), 'y');
+    expect(await manager.status(id)).toMatchObject({ dirtyFiles: 0 });
+    await expect(manager.archive(id)).rejects.toThrow(/other repositories: inner/);
+    expect(await exists(ran)).toBe(false);
+    // Without its git directory, Git would call the worktree clean and delete `f`.
+    await rm(join(inner, '.git'), { recursive: true });
+    await expect(manager.archive(id)).rejects.toThrow(/inner/);
+    expect(await exists(join(inner, 'f'))).toBe(true);
+
+    // A `.git` file that names another repository.
+    const second = await manager.create({ source: repo });
+    const fake = join(root, 'fake');
+    git(repo, 'clone', '-q', '--bare', repo, fake);
+    git(repo, 'config', '-f', join(fake, 'config'), 'core.bare', 'false');
+    await mkdir(join(fake, 'info'), { recursive: true });
+    await plant(join(fake, 'config'), join(fake, 'info', 'attributes'));
+    git(fake, `--work-tree=${second.path}`, 'read-tree', 'HEAD');
+    await writeFile(join(second.path, '.git'), `gitdir: ${fake}\n`);
+    expect(await manager.status(second.id)).toMatchObject({ dirtyFiles: 0 });
+    await expect(manager.archive(second.id)).rejects.toThrow();
+    expect(await exists(ran)).toBe(false);
+    expect(await exists(second.path)).toBe(true);
+  });
+
+  it.runIf(process.platform !== 'win32' && process.getuid?.() !== 0)(
+    'can finish after Git could not delete every file',
+    async () => {
+      const { id, path } = await manager.create({ source: repo });
+      const locked = join(path, 'local', 'cache');
+      await mkdir(locked, { recursive: true });
+      await writeFile(join(locked, 'file'), 'x');
+      await chmod(locked, 0o555);
+      for (let attempt = 0; attempt < 2; attempt++)
+        await expect(manager.archive(id)).rejects.toThrow(/delete it, then archive again/);
+      expect((await manager.list())[0]!.error).toContain('delete it, then archive again');
+      await chmod(locked, 0o755);
+      await rm(path, { recursive: true });
+      expect(await manager.archive(id)).toMatchObject({ archived: true });
+    },
+  );
+
+  it('works below a folder whose name is stored decomposed', async () => {
+    const root_ = join(root, 're\u0301pertoire');
+    await mkdir(root_);
+    await writeFile(join(home, 'settings.json'), JSON.stringify({ workspaces: { root: root_ } }));
+    git(repo, 'config', 'core.precomposeunicode', 'true');
+    const { id } = await manager.create({ source: repo });
+    expect(await manager.status(id)).toMatchObject({ dirtyFiles: 0 });
+    expect(await manager.archive(id)).toMatchObject({ archived: true });
+  });
+
   it('refuses while a turn runs there, whichever process runs it', async () => {
     const workspace = await manager.create({ source: repo });
     await mkdir(join(workspace.path, 'src'));
     const leave = await enterWorkspace(home, join(workspace.path, 'src'));
     await expect(manager.archive(workspace.id)).rejects.toThrow(/in use by a running turn/);
     await leave!();
-    // A turn whose process is gone does not count.
-    await editRegistry(([row]) => Object.assign(row!, { turns: [{ pid: deadPid(), id: 'x' }] }));
+    // A turn whose process is gone does not count, even when its pid is taken again.
+    const turns = [
+      { pid: deadPid(), id: 'x' },
+      { pid: process.pid, start: 'another time', id: 'y' },
+    ];
+    await editRegistry(([row]) => Object.assign(row!, { turns: [{ pid: process.pid, id: 'z' }] }));
+    await expect(manager.archive(workspace.id)).rejects.toThrow(`(process ${process.pid})`);
+    await editRegistry(([row]) => Object.assign(row!, { turns }));
     await manager.archive(workspace.id);
     await expect(enterWorkspace(home, workspace.path)).rejects.toThrow(/archived/);
     expect(await enterWorkspace(home, repo)).toBeUndefined();
+  });
+
+  it('knows a turn whose folder was opened through a link', async () => {
+    const workspace = await manager.create({ source: repo });
+    const link = join(root, 'link');
+    await symlink(join(home, 'worktrees'), link);
+    const leave = await enterWorkspace(home, workspace.path.replace(join(home, 'worktrees'), link));
+    await expect(manager.archive(workspace.id)).rejects.toThrow(/in use by/);
+    await leave!();
   });
 
   it('will not remove a folder Git does not list as a worktree', async () => {
@@ -411,6 +587,29 @@ describe('.worktreeinclude', () => {
     expect(await exists(join(workspace.path, 'later.key'))).toBe(false);
   });
 
+  it('copies the rest when one file cannot be read, and says which', async () => {
+    await mkdir(join(repo, 'local'));
+    await writeFile(join(repo, 'local', 'closed'), 'x', { mode: 0 });
+    await writeFile(join(repo, '.env'), 'TOKEN=1');
+    await writeFile(join(repo, '.worktreeinclude'), 'local/closed\n.env\n');
+    const workspace = await manager.create({ source: repo });
+    expect(await exists(join(workspace.path, '.env'))).toBe(true);
+    if (process.getuid?.() !== 0) expect(workspace.error).toContain('local/closed (EACCES)');
+  });
+
+  it('does not open a file through a link that appeared after the check', async () => {
+    await mkdir(join(root, 'outside'));
+    await writeFile(join(root, 'outside', 'key'), 'secret');
+    await symlink(join(root, 'outside'), join(repo, 'local'));
+    await expect(openInside(repo, 'local/key')).rejects.toThrow();
+    await rm(join(repo, 'local'));
+    await mkdir(join(repo, 'local'));
+    await writeFile(join(repo, 'local', 'key'), 'ours');
+    const file = await openInside(repo, 'local/key');
+    expect(await file.readFile('utf8')).toBe('ours');
+    await file.close();
+  });
+
   it('stops at the entry and size limits, and ignores a linked list', async () => {
     await mkdir(join(repo, 'local'));
     for (const name of ['1', '2', '3']) await writeFile(join(repo, 'local', name), 'xxxx');
@@ -488,11 +687,19 @@ describe('the setup script', () => {
 
   it('gets the workspace variables, not the model key, and logs no environment value', async () => {
     vi.stubEnv('DEEPSEEK_API_KEY', 'sk-model-key-value');
+    vi.stubEnv('MY_GATEWAY_KEY', 'gateway-key-value');
     vi.stubEnv('REGISTRY_TOKEN', 'first-line-secret\nsecond-line-secret');
+    await writeFile(
+      join(home, 'settings.json'),
+      JSON.stringify({
+        sandbox: { mode: 'danger-full-access' },
+        providers: { deepseek: { apiKeyEnv: 'MY_GATEWAY_KEY' } },
+      }),
+    );
     try {
       await trust();
       await script(
-        'printf "%s\\n" "$DEEPCODE_PORT" "$DEEPCODE_ROOT_PATH" "$DEEPCODE_WORKSPACE_PATH" "$DEEPCODE_WORKSPACE_NAME" > local-env; printf "%s" "$DEEPSEEK_API_KEY" > key; env; printf "%s" "$REGISTRY_TOKEN" >&2; exit 3',
+        'printf "%s\\n" "$DEEPCODE_PORT" "$DEEPCODE_ROOT_PATH" "$DEEPCODE_WORKSPACE_PATH" "$DEEPCODE_WORKSPACE_NAME" > local-env; printf "%s" "$DEEPSEEK_API_KEY$MY_GATEWAY_KEY" > key; env; printf "%s" "$REGISTRY_TOKEN" >&2; exit 3',
       );
       await approve();
       const { id } = await manager.create({ source: repo, name: "it's mine" });
@@ -540,6 +747,19 @@ describe('the setup script', () => {
     });
     await new Promise((done) => setTimeout(done, 2_200));
     expect(await exists(join(repo, 'late'))).toBe(false);
+  });
+
+  it('keeps running when archiving is refused for another reason', async () => {
+    await trust();
+    await script('sleep 30');
+    await approve();
+    const { id, path } = await manager.create({ source: repo });
+    const leave = await enterWorkspace(home, path);
+    await expect(manager.archive(id)).rejects.toThrow(/in use by/);
+    await leave!();
+    await writeFile(join(path, 'a.txt'), 'edited');
+    await expect(manager.archive(id)).rejects.toThrow(/uncommitted/);
+    expect((await manager.list())[0]).toMatchObject({ state: 'ready', setup: 'running' });
   });
 
   it.runIf(process.platform === 'darwin')('is confined by the sandbox by default', async () => {

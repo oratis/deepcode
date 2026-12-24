@@ -91,6 +91,7 @@ export async function removeWorktree(handle: WorktreeHandle): Promise<void> {
   } catch {
     return;
   }
+  assertCommitIsKept(handle);
   // These are the only untracked paths DeepCode itself creates. Remove them
   // only if they are still symlinks; a user-replaced directory/file is data and
   // must make the subsequent clean-worktree check fail.
@@ -105,6 +106,22 @@ export async function removeWorktree(handle: WorktreeHandle): Promise<void> {
   // user's config: with `status.showUntrackedFiles=no` it would call a worktree
   // full of new files clean, and delete them.
   runGit(handle.source, ['-c', 'status.showUntrackedFiles=all', 'worktree', 'remove', handle.path]);
+}
+
+/** With a detached HEAD, only the worktree's own reflog may know its commit. */
+function assertCommitIsKept({ path }: WorktreeHandle): void {
+  if (gitAnswer(path, ['symbolic-ref', '-q', 'HEAD'])) return;
+  const commit = gitAnswer(path, ['rev-parse', '-q', '--verify', 'HEAD']);
+  const kept = ['refs/heads', 'refs/remotes', 'refs/tags'];
+  if (commit && !gitAnswer(path, ['for-each-ref', '--count=1', '--contains', commit, ...kept]))
+    throw new Error(
+      `Commit ${commit.slice(0, 12)} is not on any branch. Create a branch for it first.`,
+    );
+}
+
+function gitAnswer(cwd: string, args: string[]): string {
+  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: gitSpawnEnv() });
+  return r.status === 0 ? r.stdout.trim() : '';
 }
 
 function runGit(cwd: string, args: string[]): void {

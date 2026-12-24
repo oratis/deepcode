@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import process from 'node:process';
 import { gitSpawnEnv } from '../util/git-env.js';
 import { WorkspaceError } from './types.js';
 
@@ -14,10 +15,14 @@ import { WorkspaceError } from './types.js';
 export function git(
   cwd: string,
   args: string[],
-  options: { input?: string; signal?: AbortSignal } = {},
+  options: { input?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {},
 ): Promise<string> {
+  const { signal } = options;
+  // Git checks files out in a child process, so cancelling has to reach both.
+  const group = signal !== undefined && process.platform !== 'win32';
   return new Promise((resolve, reject) => {
-    const child = execFile(
+    if (signal?.aborted) return reject(new WorkspaceError('Cancelled'));
+    const child = spawn(
       'git',
       [
         '-c',
@@ -30,20 +35,43 @@ export function git(
       ],
       {
         cwd,
-        env: { ...gitSpawnEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' },
-        maxBuffer: 64 * 1024 * 1024,
-        signal: options.signal,
-      },
-      (error, stdout, stderr) => {
-        if (!error) resolve(stdout);
-        else
-          reject(
-            new WorkspaceError((stderr.trim() || error.message).slice(0, 600), { cause: error }),
-          );
+        env: {
+          ...gitSpawnEnv(),
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_OPTIONAL_LOCKS: '0',
+          LC_ALL: 'C',
+          ...options.env,
+        },
+        detached: group,
       },
     );
-    child.stdin?.on('error', () => undefined);
-    child.stdin?.end(options.input);
+    const cancel = () => {
+      try {
+        if (group && child.pid) process.kill(-child.pid, 'SIGTERM');
+        else child.kill();
+      } catch {
+        // Already gone.
+      }
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
+    child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
+    const finish = (failure?: string, cause?: Error) => {
+      signal?.removeEventListener('abort', cancel);
+      if (failure === undefined) resolve(Buffer.concat(out).toString('utf8'));
+      else reject(new WorkspaceError(failure.slice(0, 600), { cause }));
+    };
+    child.on('error', (error) => finish(error.message, error));
+    // Not `exit`: this one also waits for the child process that holds the pipes.
+    child.on('close', (code) => {
+      if (code === 0) finish();
+      else if (signal?.aborted) finish('Cancelled');
+      else finish(Buffer.concat(err).toString('utf8').trim() || `git exited with code ${code}`);
+    });
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(options.input);
   });
 }
 
