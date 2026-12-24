@@ -101,7 +101,7 @@ relying on the old behaviour, and it is the point.
 ### Payments: who can spend
 
 With `payments.enabled`, a tool that is answered with HTTP 402 may pay in USDC
-through [x402](web3-payments.md). Off by default; the code is
+or USDT0 through [x402](web3-payments.md). Off by default; the code is
 [`packages/core/src/payments`](../packages/core/src/payments/broker.ts).
 
 Three parties must not be able to spend: the **server** that wrote the quote, the
@@ -130,6 +130,13 @@ Three parties must not be able to spend: the **server** that wrote the quote, th
 - **DeepCode never holds a key.** It runs `signerCommand` without a shell, outside
   the project directory, with a minimal environment, a time limit and an output
   limit, and passes everything that came from a server on stdin.
+- **With `wallet: "okx"` it serves one page on the loopback address instead.** The
+  page exists while one approved payment waits, for at most three minutes. Its port
+  is random and its address holds 256 random bits; requests with another `Host` or
+  `Origin` get a 404, and the page loads nothing from elsewhere. A program or web
+  page that does get in can read or cancel this one payment, or make it fail with a
+  wrong signature; it cannot sign. OKX Wallet asks on its own screen, so unlike a
+  signer program it cannot be used by a command without the user noticing.
 - **Limits fail closed.** An amount is reserved under a cross-process lock before
   signing. Once signed it counts until 24 hours after the signature expires,
   whatever the server replies, because until then the server can redeem it. A
@@ -139,8 +146,8 @@ Three parties must not be able to spend: the **server** that wrote the quote, th
   service, not the payment code, remembers that yes: in memory, for this exact
   text, for at most 24 hours. Payments inside the budget still pass deny rules,
   hooks, the mode, the per-payment and daily limits and the ledger, which also
-  enforces the total across processes. Without `maxPerSession`, or once it is used
-  up, a model gateway is not paid. A failed request is never paid for twice: after
+  enforces the total across processes. Without `maxPerSession`, with
+  OKX Wallet, or once the budget is used up, a model gateway is not paid. A failed request is never paid for twice: after
   a payment the provider's SDK gets an error that it does not retry.
 - **A signature goes to one address once.** The paid request does not follow
   redirects and passes the SSRF check again. If the answer repeats the signature,

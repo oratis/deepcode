@@ -139,14 +139,24 @@ export interface PaymentsConfig {
   enabled?: boolean;
   /** CAIP-2 ids. Default `['eip155:84532']` (Base Sepolia, a testnet). */
   networks?: string[];
-  /** Address that pays. Public, not a secret. */
+  /** `'USDC'` (the default) and `'USDT0'`, in order of preference. */
+  tokens?: string[];
+  /** Address that pays, `0x…` or OKX's `XKO…`. Public, not a secret. */
   payer?: string;
+  /**
+   * Sign in the OKX Wallet browser extension, which asks about every payment.
+   * Instead of `signerCommand`, and not for model requests.
+   */
+  wallet?: 'okx';
   /**
    * Program that signs EIP-712 typed data: JSON on stdin, `0x…` signature on
    * stdout. DeepCode never asks for, reads or stores a private key.
    */
   signerCommand?: string;
-  /** Decimal token amounts such as `"0.05"`. Both are required to pay anything. */
+  /**
+   * Decimal dollar amounts such as `"0.05"`; every token counts as one dollar.
+   * Both are required to pay anything.
+   */
   maxPerPayment?: string;
   maxPerDay?: string;
   /**

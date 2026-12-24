@@ -132,7 +132,7 @@ describe('payment broker', () => {
       {
         reason:
           `Pay 0.01 USDC on Base Sepolia (testnet) to ${PAY_TO} for "${URL_}". ` +
-          `Paid from ${PAYER}. It cannot be undone. Last 24 hours: 0 of 1 USDC used. ` +
+          `Paid from ${PAYER}. It cannot be undone. Last 24 hours: 0 of 1 USD used. ` +
           'This approves one payment only, even if you choose "always".',
         input: {
           amount: '0.01 USDC',
@@ -238,7 +238,7 @@ describe('payment broker', () => {
     expect(await refused(broker({}, { maxPerDay: '0.015' }))).toContain('still open');
     const other = 'https://api.example.com/other';
     expect(await refused(broker({}, { maxPerDay: '0.015' }), http(quote(other), other))).toContain(
-      '0.01 of 0.015 USDC is already used or pending',
+      '0.01 of 0.015 USD is already used or pending',
     );
     expect(asked).toEqual([]);
     expect(await signer.runs()).toBe(1);
@@ -309,6 +309,120 @@ describe('payment broker', () => {
     await appendFile(new PaymentLedger(directory).path, 'garbage\n');
     expect(await refused(broker())).toContain('damaged');
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe('OKX Wallet', () => {
+  const XKO = PAYER.replace('0x', 'XKO');
+  const TOKEN = '0x779Ded0c9e1022225f8E0630b35a9b54bE713736';
+  const onXLayer = (more: Record<string, unknown> = {}) =>
+    option({
+      network: 'eip155:196',
+      asset: TOKEN.toLowerCase(),
+      extra: { name: 'USD₮0', version: '1' },
+      ...more,
+    });
+  const config: PaymentsConfig = {
+    networks: ['eip155:196'],
+    tokens: ['USDT0'],
+    payer: XKO,
+    signerCommand: undefined,
+    wallet: 'okx',
+  };
+  /** Does what the page does. `before` runs between the two steps. */
+  const sign = (before?: () => void) => async (url: string) => {
+    const send = async (action: string, body: object = {}) =>
+      fetch(new URL(action, url), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: new URL(url).origin },
+        body: JSON.stringify(body),
+      });
+    const { attempt, typedData } = (await (await send('start')).json()) as {
+      attempt: number;
+      typedData: Record<string, unknown>;
+    };
+    before?.();
+    seen.push(typedData);
+    await send('signature', { attempt, signature: SPEC_SIGNATURE });
+  };
+  let seen: Record<string, unknown>[];
+  beforeEach(() => void (seen = []));
+  const okx = (openBrowser: PaymentBrokerOptions['openBrowser'], more: PaymentsConfig = {}) =>
+    broker({ openBrowser }, { ...config, ...more });
+
+  it('signs USDT0 on X Layer for an XKO address', async () => {
+    const payment = await paid(
+      okx((url) => void sign()(url)),
+      http(quote(URL_, onXLayer())),
+    );
+    expect(asked[0]!.reason).toContain(
+      `Pay 0.01 USDT0 on X Layer (REAL MONEY) to ${PAY_TO} for "${URL_}". Paid from ${PAYER}.`,
+    );
+    expect(asked[0]!.reason).toContain('where OKX Wallet asks you to sign');
+    expect(asked[0]!.input).toMatchObject({ amount: '0.01 USDT0', payer: PAYER });
+    // What the wallet was given is what the server gets.
+    const { authorization } = payment.payload.payload as { authorization: { from: string } };
+    expect(authorization.from).toBe(PAYER);
+    expect(seen).toEqual([
+      expect.objectContaining({
+        domain: { name: 'USD₮0', version: '1', chainId: 196, verifyingContract: TOKEN },
+        message: authorization,
+      }),
+    ]);
+    expect(await entries()).toMatchObject([{ state: 'signed', asset: TOKEN, payer: PAYER }]);
+    expect(await signer.runs()).toBe(0);
+  });
+
+  it('starts the time limit when the user is ready, not when the page opens', async () => {
+    let now = Date.now();
+    const later = broker(
+      {
+        now: () => now,
+        openBrowser: (url) => {
+          now += 170_000;
+          void sign()(url);
+        },
+      },
+      config,
+    );
+    const { payload } = await paid(later, http(quote(URL_, onXLayer())));
+    const { authorization } = payload.payload as { authorization: { validBefore: string } };
+    expect(Number(authorization.validBefore)).toBe(Math.floor(now / 1000) + 60);
+    now -= 170_000;
+    const clock = broker(
+      { now: () => now, openBrowser: (url) => void sign(() => (now += 59_000))(url) },
+      config,
+    );
+    expect(await refused(clock, http(quote(`${URL_}2`, onXLayer()), `${URL_}2`))).toContain(
+      'longer than the 60 s',
+    );
+  });
+
+  it('gives the amount back when nobody signs', async () => {
+    const cancel = (url: string) =>
+      void fetch(new URL('cancel', url), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: new URL(url).origin },
+        body: '{}',
+      });
+    expect(await refused(okx(cancel), http(quote(URL_, onXLayer())))).toContain(
+      'you did not sign it in OKX Wallet',
+    );
+    expect(await entries()).toMatchObject([{ state: 'released' }]);
+  });
+
+  it('does not pay for model requests, which nobody could confirm one by one', async () => {
+    const open = vi.fn();
+    const from = broker(
+      { openBrowser: open, sessionId: 's' },
+      { ...config, maxPerSession: '0.05' },
+    );
+    const url = 'https://gateway.example/v1/chat/completions';
+    const quoted = encode(quote(url, onXLayer()));
+    const request: PaymentRequest = { channel: 'model', url, body: '{}', quote: quoted };
+    expect(await refused(from, request)).toContain('payments.signerCommand');
+    expect(asked).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
   });
 });
 

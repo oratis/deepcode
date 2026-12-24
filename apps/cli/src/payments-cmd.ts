@@ -60,9 +60,10 @@ async function status({ cwd, directory, output, json }: PaymentsCmdDeps): Promis
   const resolved = resolvePaymentPolicy(config);
   const policy = resolved.ok ? resolved.policy : undefined;
   const problems = resolved.ok || !enabled ? [] : [...resolved.problems];
-  if (policy)
-    await access(policy.signer.file, constants.X_OK).catch(() =>
-      problems.push(`${policy.signer.file} is not an executable file`),
+  const program = policy && 'file' in policy.signer ? policy.signer.file : undefined;
+  if (program)
+    await access(program, constants.X_OK).catch(() =>
+      problems.push(`${program} is not an executable file`),
     );
   const ledger = new PaymentLedger(directory);
   const used = await ledger.used();
@@ -76,13 +77,14 @@ async function status({ cwd, directory, output, json }: PaymentsCmdDeps): Promis
       enabled,
       ready: enabled && problems.length === 0,
       problems,
-      networks: policy?.assets.map(({ network, networkName, testnet }) => ({
+      networks: policy?.assets.map(({ network, networkName, testnet, symbol }) => ({
         network,
         name: networkName,
         testnet,
+        token: symbol,
       })),
       payer: policy?.payer,
-      signer: policy?.signer.file,
+      signer: policy && (program ?? 'okx'),
       maxPerPayment: policy && formatUsdc(policy.maxPerPayment),
       maxPerDay: policy && formatUsdc(policy.maxPerDay),
       maxPerSession: policy?.maxPerSession && formatUsdc(policy.maxPerSession),
@@ -101,23 +103,26 @@ async function status({ cwd, directory, output, json }: PaymentsCmdDeps): Promis
   ];
   if (policy) {
     const networks = policy.assets.map(
-      ({ networkName, testnet }) => `${networkName} (${testnet ? 'testnet' : 'REAL MONEY'})`,
+      ({ networkName, testnet, symbol }) =>
+        `${symbol} on ${networkName} (${testnet ? 'testnet' : 'REAL MONEY'})`,
     );
     lines.push(
-      `  networks  : ${networks.join(', ')}`,
+      `  pays with : ${networks.join(', ')}`,
       `  payer     : ${policy.payer}`,
-      `  signer    : ${policy.signer.file}`,
-      `  limits    : ${formatUsdc(policy.maxPerPayment)} USDC per payment, ` +
-        `${formatUsdc(policy.maxPerDay)} USDC per 24 hours`,
+      `  signer    : ${program ?? 'OKX Wallet, in your browser'}`,
+      `  limits    : ${formatUsdc(policy.maxPerPayment)} USD per payment, ` +
+        `${formatUsdc(policy.maxPerDay)} USD per 24 hours`,
       `  models    : ${
-        policy.maxPerSession
-          ? `${formatUsdc(policy.maxPerSession)} USDC per session, after one approval`
-          : 'never paid for (payments.maxPerSession is not set)'
+        !program
+          ? 'never paid for (OKX Wallet asks about every signature)'
+          : policy.maxPerSession
+            ? `${formatUsdc(policy.maxPerSession)} USD per session, after one approval`
+            : 'never paid for (payments.maxPerSession is not set)'
       }`,
     );
   }
   lines.push(
-    `  used      : ${formatUsdc(used)} USDC in the last 24 hours` +
+    `  used      : ${formatUsdc(used)} USD in the last 24 hours` +
       (policy ? `, ${formatUsdc(left)} left` : ''),
   );
   if (unsettled > 0)
@@ -139,9 +144,9 @@ async function history(
   }
   if (shown.length === 0) output.write('No payments yet.\n');
   for (const entry of shown) {
-    const { at, amount, network, payTo, resource, state, transaction } = describe(entry);
+    const { at, amount, token, network, payTo, resource, state, transaction } = describe(entry);
     output.write(
-      `${at}  ${amount} USDC  ${network}  ${state}\n` +
+      `${at}  ${amount} ${token}  ${network}  ${state}\n` +
         `  for : ${resource}\n` +
         `  to  : ${payTo}\n` +
         (transaction ? `  tx  : ${transaction}\n` : '') +
@@ -155,12 +160,14 @@ async function history(
 
 function describe(entry: PaymentEntry) {
   const { id, at, state, network, payer, payTo, channel, resource, transaction, reason } = entry;
+  const asset = paymentAsset(network, entry.asset);
   return {
     id,
     at,
     state,
     amount: formatUsdc(BigInt(entry.amount)),
-    network: paymentAsset(network)?.networkName ?? network,
+    token: asset?.symbol ?? entry.asset,
+    network: asset?.networkName ?? network,
     payer,
     payTo,
     channel,

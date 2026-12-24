@@ -178,7 +178,7 @@ describe('model requests that ask for payment', () => {
     // The budget is used up: stop, and do not ask for another one.
     const over = await turn('four', approval);
     expect(over.stopReason).toBe('error');
-    expect(over.error).toContain('would exceed payments.maxPerSession: 0.03 of 0.03 USDC');
+    expect(over.error).toContain('would exceed payments.maxPerSession: 0.03 of 0.03 USD');
     expect(approval).toHaveBeenCalledTimes(1);
     expect(await signer.runs()).toBe(3);
     expect(hits).toHaveLength(7);

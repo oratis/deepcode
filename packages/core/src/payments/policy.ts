@@ -8,8 +8,10 @@ import type { PaymentsConfig } from '../config/types.js';
 import { formatUsdc, parseAtomic, parseUsdc } from './amount.js';
 import {
   DEFAULT_PAYMENT_NETWORKS,
+  DEFAULT_PAYMENT_TOKENS,
   PAYMENT_ASSETS,
-  paymentAsset,
+  paymentAssets,
+  sameAddress,
   USDC_DECIMALS,
   type PaymentAsset,
 } from './assets.js';
@@ -18,12 +20,18 @@ import type { PaymentOption, PaymentQuote } from './x402.js';
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const ZERO_ADDRESS = /^0x0{40}$/;
+/** How OKX writes an address on X Layer. It is the same account. */
+const XKO_ADDRESS = /^xko(?=[0-9a-fA-F]{40}$)/i;
+
+/** What signs: a program of the user's, or the wallet extension in their browser. */
+export type PaymentSigner = SignerProgram | { wallet: 'okx' };
 
 export interface PaymentPolicy {
-  /** In the order the user listed them, which is also the order of preference. */
+  /** By network, then token, each in the order of the settings: the order of preference. */
   assets: PaymentAsset[];
+  /** Always in the `0x` form, which is what gets signed. */
   payer: string;
-  signer: SignerProgram;
+  signer: PaymentSigner;
   maxPerPayment: bigint;
   maxPerDay: bigint;
   /** For model requests, which are approved once per session. Absent: never paid. */
@@ -35,10 +43,6 @@ export type ResolvedPaymentPolicy =
 
 function isAddress(value: unknown): value is string {
   return typeof value === 'string' && ADDRESS.test(value) && !ZERO_ADDRESS.test(value);
-}
-
-export function sameAddress(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
 }
 
 /**
@@ -56,24 +60,34 @@ export function resolvePaymentPolicy(
   const raw = (config ?? {}) as Record<string, unknown>;
   if (raw.enabled !== true) problems.push('payments.enabled is not true');
 
-  const networks = raw.networks ?? DEFAULT_PAYMENT_NETWORKS;
-  const assets: PaymentAsset[] = [];
-  if (!Array.isArray(networks) || networks.length === 0) {
-    problems.push('payments.networks must list at least one network');
-  } else {
-    for (const network of new Set(networks as unknown[])) {
-      const asset = typeof network === 'string' ? paymentAsset(network) : undefined;
-      if (asset) assets.push(asset);
-      else {
-        const known = PAYMENT_ASSETS.map((row) => row.network).join(', ');
-        problems.push(`payments.networks has an unsupported entry (supported: ${known})`);
-      }
+  const list = (key: string, fallback: readonly string[], known: string[]): string[] => {
+    const value = raw[key] ?? fallback;
+    if (!Array.isArray(value) || value.length === 0) {
+      problems.push(`payments.${key} must list at least one of ${known.join(', ')}`);
+      return [];
     }
-  }
+    const listed = [...new Set(value as unknown[])];
+    if (listed.every((entry) => (known as unknown[]).includes(entry))) return listed as string[];
+    problems.push(`payments.${key} has an unsupported entry (supported: ${known.join(', ')})`);
+    return [];
+  };
+  const values = (key: 'network' | 'symbol') => [
+    ...new Set(PAYMENT_ASSETS.map((row): string => row[key])),
+  ];
+  const networks = list('networks', DEFAULT_PAYMENT_NETWORKS, values('network'));
+  const tokens = list('tokens', DEFAULT_PAYMENT_TOKENS, values('symbol'));
+  const assets = networks.flatMap((network) =>
+    tokens.flatMap((token) => paymentAssets(network).filter((row) => row.symbol === token)),
+  );
+  // A network that can never be paid on is a mistake worth hearing about.
+  for (const network of networks)
+    if (tokens.length > 0 && !assets.some((row) => row.network === network))
+      problems.push(`payments.tokens has no token that DeepCode knows on ${network}`);
 
-  if (!isAddress(raw.payer)) problems.push('payments.payer must be a 0x address');
-  const signer = parseSignerCommand(raw.signerCommand, home);
-  if ('problem' in signer) problems.push(`payments.signerCommand ${signer.problem}`);
+  const payer = typeof raw.payer === 'string' ? raw.payer.replace(XKO_ADDRESS, '0x') : undefined;
+  if (!isAddress(payer)) problems.push('payments.payer must be a 0x or XKO address');
+  const signer = resolveSigner(raw, home);
+  if ('problem' in signer) problems.push(signer.problem);
   const maxPerPayment = parseUsdc(raw.maxPerPayment);
   if (!maxPerPayment)
     problems.push('payments.maxPerPayment must be a positive amount such as "0.05"');
@@ -89,13 +103,29 @@ export function resolvePaymentPolicy(
     ok: true,
     policy: {
       assets,
-      payer: raw.payer as string,
+      payer: payer as string,
       signer,
       maxPerPayment,
       maxPerDay,
       ...(maxPerSession ? { maxPerSession } : {}),
     },
   };
+}
+
+function resolveSigner(
+  { wallet, signerCommand }: Record<string, unknown>,
+  home: string | undefined,
+): PaymentSigner | { problem: string } {
+  if (wallet === undefined) {
+    const program = parseSignerCommand(signerCommand, home);
+    return 'problem' in program
+      ? { problem: `payments.signerCommand ${program.problem}` }
+      : program;
+  }
+  if (wallet !== 'okx') return { problem: 'payments.wallet must be "okx", or left out' };
+  if (signerCommand !== undefined)
+    return { problem: 'payments.wallet and payments.signerCommand cannot be used together' };
+  return { wallet };
 }
 
 export interface SelectedOption {
@@ -137,23 +167,24 @@ function checkOption(
   if ((extra.paymentFlow ?? 'authorization') !== 'authorization')
     return refuse('the payment flow takes the money before the resource is delivered');
 
-  const asset = policy.assets.find((row) => row.network === option.network);
-  if (!asset) {
-    const known = paymentAsset(option.network);
+  const known = paymentAssets(option.network);
+  if (!known[0]) return refuse('the network is not one DeepCode supports');
+  const { networkName } = known[0];
+  if (!policy.assets.some((row) => row.network === option.network))
+    return refuse(`${networkName} is not in payments.networks`);
+  const asset = known.find((row) => sameAddress(row.address, option.asset));
+  if (!asset)
     return refuse(
-      known
-        ? `${known.networkName} is not in payments.networks`
-        : 'the network is not one DeepCode supports',
+      `the token is not the official ${known.map((row) => row.symbol).join(' or ')} contract ` +
+        `on ${networkName}`,
     );
-  }
-  if (!sameAddress(option.asset, asset.address))
-    return refuse(`the token is not the official USDC contract on ${asset.networkName}`);
+  if (!policy.assets.includes(asset)) return refuse(`${asset.symbol} is not in payments.tokens`);
   // We could sign with the right domain anyway, but a server that got this wrong
   // cannot settle the result, and one that did it on purpose deserves nothing.
   if (extra.name !== asset.domainName || extra.version !== asset.domainVersion)
-    return refuse(`the token details do not match USDC on ${asset.networkName}`);
+    return refuse(`the token details do not match ${asset.symbol} on ${asset.networkName}`);
   if (extra.decimals !== undefined && extra.decimals !== USDC_DECIMALS)
-    return refuse('the quote misstates how many decimals USDC has');
+    return refuse(`the quote misstates how many decimals ${asset.symbol} has`);
   if (!isAddress(option.payTo)) return refuse('the recipient is not a valid address');
 
   const amount = parseAtomic(option.amount);

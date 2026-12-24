@@ -270,9 +270,17 @@
         "enabled": { "type": "boolean" },
         "networks": {
           "type": "array",
-          "items": { "type": "string", "enum": ["eip155:84532", "eip155:8453"] }
+          "items": {
+            "type": "string",
+            "enum": ["eip155:84532", "eip155:8453", "eip155:1952", "eip155:196"]
+          }
         },
-        "payer": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" },
+        "tokens": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["USDC", "USDT0"] }
+        },
+        "payer": { "type": "string", "pattern": "^(0x|[xX][kK][oO])[0-9a-fA-F]{40}$" },
+        "wallet": { "type": "string", "enum": ["okx"] },
         "signerCommand": { "type": "string" },
         "maxPerPayment": { "type": "string", "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$" },
         "maxPerDay": { "type": "string", "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$" },
