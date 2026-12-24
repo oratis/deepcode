@@ -43,13 +43,15 @@ import { runContractCommand } from './contract-cmd.js';
 import { runLedgerCommand } from './ledger-cmd.js';
 import { runPaymentsCommand } from './payments-cmd.js';
 import { runCronCommand, runSchedulerRun } from './scheduler.js';
-import { runTrustCommand } from './trust-cmd.js';
+import { dataDirectories, runTrustCommand } from './trust-cmd.js';
 import { TrustStore } from './trust.js';
 import { runPluginsCommand, runSkillsCommand } from './list-cmd.js';
 import { runSetupToken } from './setup-token.js';
 import { runCompletion } from './completion.js';
 import { runHooksCommand } from './hooks-cmd.js';
 import { runWorkspaceCommand } from './workspace-cmd.js';
+
+let leaveWorkspace: (() => Promise<void>) | undefined;
 
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
@@ -206,12 +208,14 @@ async function main(): Promise<number> {
   if (args.positional[0] === 'trust') {
     return runTrustCommand(args.positional.slice(1), {
       cwd: process.cwd(),
+      directories: dataDirectories(),
       output: process.stdout,
     });
   }
   if (args.positional[0] === 'hooks') {
     return runHooksCommand(args.positional.slice(1), {
       cwd: process.cwd(),
+      directories: dataDirectories(),
       output: process.stdout,
       errOutput: process.stderr,
     });
@@ -252,7 +256,7 @@ async function main(): Promise<number> {
       .filter(Boolean)
       .join('\n\n');
   }
-  await enterWorkspace(home, process.cwd());
+  leaveWorkspace = await enterWorkspace(home, process.cwd());
 
   // Headless one-shot (-p / --print)
   if (args.prompt !== undefined) {
@@ -389,7 +393,8 @@ async function doctor(): Promise<number> {
   return failed ? 1 : 0;
 }
 
-main().then(
+const run = main().finally(() => leaveWorkspace?.().catch(() => undefined));
+run.then(
   (code) => process.exit(code),
   (err) => {
     process.stderr.write(`Fatal: ${(err as Error).message}\n`);

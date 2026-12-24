@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 
-import { DirectoryTrustStore, writeSettings } from '@deepcode/core';
+import { approveSetup, DirectoryTrustStore, reviewSetup, writeSettings } from '@deepcode/core';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { runHooksCommand } from './hooks-cmd.js';
@@ -53,5 +53,17 @@ describe('runHooksCommand', () => {
     const revoked = sink();
     await runHooksCommand(['list'], { cwd, home, output: revoked.stream });
     expect(revoked.text()).toMatch(/pending/);
+  });
+
+  it('revokes a setup script from user settings, which needs no trusted directory', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'dc-hooks-command-data-'));
+    const cwd = await mkdtemp(join(tmpdir(), 'dc-hooks-command-cwd-'));
+    roots.push(directory, cwd);
+    await writeSettings(join(directory, 'settings.json'), { workspaces: { setup: 'true' } });
+    await approveSetup(directory, cwd, await reviewSetup(directory, cwd));
+    expect((await reviewSetup(directory, cwd)).approved).toBe(true);
+    const deps = { cwd, directories: [directory], output: sink().stream };
+    expect(await runHooksCommand(['revoke'], deps)).toBe(0);
+    expect((await reviewSetup(directory, cwd)).approved).toBe(false);
   });
 });

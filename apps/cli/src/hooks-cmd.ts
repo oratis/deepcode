@@ -7,12 +7,29 @@ import {
   loadSettings,
 } from '@deepcode/core';
 
+import { dataDirectories } from './trust-cmd.js';
+
 export async function runHooksCommand(
   args: string[],
-  deps: { cwd: string; home?: string; output?: Writable; errOutput?: Writable },
+  deps: {
+    cwd: string;
+    home?: string;
+    /** Data directories to revoke in. Default: the one in `home`. */
+    directories?: string[];
+    output?: Writable;
+    errOutput?: Writable;
+  },
 ): Promise<number> {
   const out = deps.output ?? process.stdout;
   const err = deps.errOutput ?? process.stderr;
+  if (args[0] === 'revoke') {
+    // Before the trust check: taking an approval back needs no trust, and a setup
+    // script from user settings is approved without it.
+    for (const directory of deps.directories ?? dataDirectories({}, deps.home))
+      await new HookTrustStore({ directory }).revoke(deps.cwd);
+    out.write(`Revoked project command hook and setup script approvals in ${deps.cwd}.\n`);
+    return 0;
+  }
   const directoryTrust = new DirectoryTrustStore({ home: deps.home });
   const trustStatus = await directoryTrust.statusFor(deps.cwd);
   if (trustStatus !== 'trusted') {
@@ -47,11 +64,6 @@ export async function runHooksCommand(
     }
     await store.trust(deps.cwd, selected);
     out.write(`Trusted ${selected.length} project command hook definition(s) in ${deps.cwd}.\n`);
-    return 0;
-  }
-  if (action === 'revoke') {
-    await store.revoke(deps.cwd);
-    out.write(`Revoked project command hook trust in ${deps.cwd}.\n`);
     return 0;
   }
   if (action !== 'list') {
