@@ -8,6 +8,7 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   stat,
   symlink,
@@ -19,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DirectoryTrustStore } from '../config/trust-store.js';
 import { gitSpawnEnv } from '../util/git-env.js';
-import { copyIncludedFiles, openInside } from './include.js';
+import { copyIncludedFiles, createInside, openInside } from './include.js';
 import { WorkspaceManager } from './manager.js';
 import { enterWorkspace, workspaceVariables } from './presence.js';
 import { withLock } from './registry.js';
@@ -376,10 +377,58 @@ describe('archiving', () => {
     git(path, '-c', `sequence.editor=${editor}`, 'rebase', '-q', '-i', '--autostash', 'HEAD~1');
     expect(git(path, 'status', '--porcelain')).toBe('');
     await expect(manager.archive(id)).rejects.toThrow(/rebase is unfinished/);
+    // The changes are not in the folder, so they outlive it.
+    await rename(path, `${path}-away`);
+    await expect(manager.archive(id)).rejects.toThrow(
+      /only recorded in .*autostash.*git stash store/,
+    );
+    await rename(`${path}-away`, path);
     git(path, 'rebase', '--continue');
     expect(await readFile(join(path, 'a.txt'), 'utf8')).toBe('not committed');
     git(path, 'checkout', '-q', 'a.txt');
     await manager.archive(id);
+  });
+
+  it('refuses to follow a link that took the place of the folder', async () => {
+    const { id, path } = await manager.create({ source: repo });
+    git(path, 'update-index', '--skip-worktree', 'a.txt');
+    await writeFile(join(path, 'a.txt'), 'local settings');
+    const moved = join(root, 'bigger-disk');
+    await rename(path, moved);
+    await symlink(moved, path);
+    for (let attempt = 0; attempt < 2; attempt++)
+      await expect(manager.archive(id)).rejects.toThrow(/not a folder but a link/);
+    expect(await readFile(join(moved, 'a.txt'), 'utf8')).toBe('local settings');
+    await rm(path);
+    await manager.archive(id);
+    expect(await readFile(join(moved, 'a.txt'), 'utf8')).toBe('local settings');
+  });
+
+  it('keeps commits made in a submodule, also when the folder is gone', async () => {
+    const library = join(root, 'library');
+    git(repo, 'clone', '-q', repo, library);
+    git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', library, 'lib');
+    git(repo, 'commit', '-qm', 'submodule');
+    const { id, path } = await manager.create({ source: repo });
+    git(path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init');
+    const lib = join(path, 'lib');
+    git(lib, 'config', 'user.email', 't@t');
+    git(lib, 'config', 'user.name', 't');
+    const tip = await commit(lib, 'fix.txt', 'fix');
+    const modules = git(lib, 'rev-parse', '--absolute-git-dir').replace(/\/lib$/, '');
+
+    const refused = (): Promise<string> =>
+      manager.archive(id).then(
+        () => 'archived',
+        (error: Error) => error.message,
+      );
+    expect(await refused()).toContain(`delete ${path} and ${modules}, then`);
+    await rm(path, { recursive: true });
+    expect(await refused()).toContain(`delete ${modules}, then`);
+    const object = join(modules, 'lib', 'objects', tip.slice(0, 2), tip.slice(2));
+    expect(await exists(object)).toBe(true);
+    await rm(modules, { recursive: true });
+    expect(await refused()).toBe('archived');
   });
 
   it('does not take a stash for a branch that keeps a commit', async () => {
@@ -608,6 +657,21 @@ describe('.worktreeinclude', () => {
     const file = await openInside(repo, 'local/key');
     expect(await file.readFile('utf8')).toBe('ours');
     await file.close();
+  });
+
+  it('does not create a file through a link that appeared after the check', async () => {
+    const outside = join(root, 'outside');
+    await mkdir(outside);
+    await symlink(outside, join(repo, 'local'));
+    await expect(createInside(repo, 'local/key', 0o600)).rejects.toThrow();
+    expect(await readdir(outside)).toEqual([]);
+    await rm(join(repo, 'local'));
+    await mkdir(join(repo, 'local'));
+    const file = await createInside(repo, 'local/key', 0o600);
+    await file.writeFile('ours');
+    await file.close();
+    expect(await readFile(join(repo, 'local', 'key'), 'utf8')).toBe('ours');
+    await expect(createInside(repo, 'local/key', 0o600)).rejects.toThrow(/EEXIST/);
   });
 
   it('stops at the entry and size limits, and ignores a linked list', async () => {

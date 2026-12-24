@@ -120,14 +120,18 @@ export interface Conversation {
 /** The action name of a payment approval, from `@deepcode/core`. */
 export const PAYMENT_ACTION = 'payment.send';
 
-/** What a mode lets through without asking, least first. Two that differ in kind are equal. */
+/**
+ * What a mode lets through without asking, least first. `auto` ranks above
+ * `acceptEdits` because its classifier can also allow commands. `plan` and
+ * `dontAsk` differ in kind; `plan` counts as stricter because it never writes.
+ */
 const LENIENCE: Record<AgentMode, number> = {
   plan: 0,
   dontAsk: 1,
   default: 2,
   acceptEdits: 3,
-  auto: 3,
-  bypassPermissions: 4,
+  auto: 4,
+  bypassPermissions: 5,
 };
 
 /** The mode a session reopens in: the default, unless it was left in a stricter one. */

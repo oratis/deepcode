@@ -6,19 +6,19 @@
 // process has died is treated as absent.
 
 import { randomBytes } from 'node:crypto';
-import { mkdir, readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdir, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
 import type { DeepCodeSettings } from '../config/types.js';
 import { withAdditionalWritableDirs } from '../sandbox/additional-dirs.js';
-import { git, gitOr } from './git.js';
+import { git, gitOr, worktreeGitDirectory } from './git.js';
 import { copyIncludedFiles, INCLUDE_FILE } from './include.js';
 import { isDirectory, liveOwner, liveTurns, sameId, variablesOf } from './presence.js';
 import { thisProcess, WorkspaceRegistry } from './registry.js';
 import { reviewSetup, runSetup } from './setup.js';
 import { PORT_BLOCK, WorkspaceError, type WorkspaceRecord, type WorkspaceRow } from './types.js';
-import { refuseUnsaved, unsavedFiles } from './unsaved.js';
+import { refuseLost, refuseUnsaved, unsavedFiles } from './unsaved.js';
 
 // Below the ephemeral ranges of macOS (49152+) and Linux (32768+).
 const FIRST_PORT = 20_000;
@@ -181,7 +181,7 @@ export class WorkspaceManager {
   async status(id: string) {
     const row = await this.find(id);
     const present = await isDirectory(row.path);
-    const dir = present ? await gitDirectory(row) : undefined;
+    const dir = present ? await worktreeGitDirectory(row.source, row.path) : undefined;
     if (present && !dir) throw new WorkspaceError(leftBehind(row));
     // The branch may have been renamed, so count what is checked out.
     const count = await gitOr('0', row.source, [
@@ -243,7 +243,8 @@ export class WorkspaceManager {
       // Git forgets a worktree before it deletes the files, and stops at the
       // first one it may not delete.
       const stuck =
-        (await isDirectory(row.path)) && !(await gitDirectory(row).catch(() => 'unknown'));
+        (await isDirectory(row.path)) &&
+        !(await worktreeGitDirectory(row.source, row.path).catch(() => 'unknown'));
       const problem = stuck ? leftBehind(row) : undefined;
       await this.patch(row.id, { owner: undefined, ...(problem ? { error: problem } : {}) }).catch(
         () => undefined,
@@ -398,26 +399,6 @@ async function checkOut(row: WorkspaceRow, signal: AbortSignal): Promise<void> {
   }
 }
 
-/**
- * The worktree's own git directory, found through the repository. The `.git`
- * file in the worktree is not asked: a sandboxed command may have been able to
- * write it, and could name a repository whose configuration runs programs.
- */
-async function gitDirectory(row: WorkspaceRow): Promise<string | undefined> {
-  const common = await git(row.source, ['rev-parse', '--git-common-dir']);
-  const worktrees = join(resolve(row.source, common.replace(/\n$/, '')), 'worktrees');
-  for (const name of await readdir(worktrees).catch(() => [])) {
-    const dir = join(worktrees, name);
-    const entry = await readFile(join(dir, 'gitdir'), 'utf8').catch(() => '');
-    // On macOS, Git records accented letters composed, whatever the disk says.
-    const [listed, path] = [dirname(resolve(dir, entry.trimEnd())), row.path].map((value) =>
-      value.normalize('NFC'),
-    );
-    if (entry && listed === path) return dir;
-  }
-  return undefined;
-}
-
 function leftBehind(row: WorkspaceRow): string {
   return `${row.path} is no longer a worktree of ${row.source}, so DeepCode will not delete it. Keep what you need from the folder, delete it, then archive again.`;
 }
@@ -427,9 +408,18 @@ function leftBehind(row: WorkspaceRow): string {
  * unless nothing is left to remove, and to the branch that is kept.
  */
 async function inspect(row: WorkspaceRow): Promise<{ dir?: string; branch: string }> {
-  const present = await isDirectory(row.path);
+  const found = await lstat(row.path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined;
+    throw new WorkspaceError(`Cannot look into ${row.path}: ${error.message}`, { cause: error });
+  });
+  // Git would follow a link, and delete the folder it leads to.
+  if (found && !found.isDirectory())
+    throw new WorkspaceError(
+      `${row.path} is not a folder but a link or a file. Put the workspace's folder back, or delete the link to keep what it leads to, then archive.`,
+    );
+  const present = found !== undefined;
   if (!present && !(await isDirectory(row.source))) return { branch: row.branch };
-  const dir = await gitDirectory(row);
+  const dir = await worktreeGitDirectory(row.source, row.path);
   if (!dir) {
     if (present) throw new WorkspaceError(leftBehind(row));
     return { branch: row.branch };
@@ -439,7 +429,7 @@ async function inspect(row: WorkspaceRow): Promise<{ dir?: string; branch: strin
     const commit = await git(row.source, [`--git-dir=${dir}`, 'rev-parse', 'HEAD']);
     await refuseUnreferenced(row.source, commit.trim());
   }
-  if (present) await refuseUnsaved(dir, row.path);
+  await (present ? refuseUnsaved(dir, row.path) : refuseLost(dir, row.path));
   return { dir, branch: head.replace(/^refs\/heads\//, '') || row.branch };
 }
 

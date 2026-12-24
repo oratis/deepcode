@@ -4,7 +4,7 @@
 // before. The fixtures live in $HOME: temp directories are writable by design,
 // so a probe there would prove nothing.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -372,6 +372,41 @@ describe('findGitGuard', () => {
     expect(dirs).toEqual(expect.arrayContaining(found));
     expect(dirs).not.toContain(join(found[0]!, 'refs/heads/topic'));
   });
+
+  it.runIf(process.getuid?.() !== 0)('fails if a submodule it knows by name was hidden', () => {
+    const repo = join(root, 'hidden');
+    const refs = join(repo, '.git/modules/vendor/refs');
+    mkdirSync(join(refs, 's1'), { recursive: true });
+    writeFileSync(join(repo, '.git/modules/vendor/config'), '');
+    writeFileSync(join(repo, '.git/config'), '[submodule "vendor/refs/s1"]\n\tactive = true\n');
+    chmodSync(refs, 0);
+    try {
+      expect(() => findGitGuard([repo])).toThrow(/EACCES.*refs/);
+    } finally {
+      chmodSync(refs, 0o755);
+    }
+    expect(findGitGuard([repo]).dirs).toContain(join(refs, 's1'));
+  });
+
+  it.runIf(process.platform !== 'win32').each(['config', '.git'])(
+    'does not wait for a pipe called %s',
+    (name) => {
+      const repo = mkdtempSync(join(root, 'pipe-'));
+      const pipe = join(repo, name);
+      expect(spawnSync('mkfifo', [pipe]).status).toBe(0);
+      // Ends every read that does wait, so that this fails instead of hanging.
+      const write = 'sleep 5; while :; do : > "$0"; done';
+      const writer = spawn('sh', ['-c', write, pipe], { detached: true });
+      try {
+        const start = Date.now();
+        findGitGuard([repo]);
+        linkedGitDirs(repo);
+        expect(Date.now() - start).toBeLessThan(4_000);
+      } finally {
+        process.kill(-writer.pid!, 'SIGKILL');
+      }
+    },
+  );
 });
 
 describe('platform rules', () => {

@@ -7,9 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-23
+
+### Upgrade notes
+
+- The commands `git config`, `git remote add`, `git branch -m` and `git submodule update` now fail inside the sandbox. Run them outside it.
+- Payments are new, off by default and testnet-only by default. They have been tested with simulated servers, signers and wallets only, never on a real chain or with the real OKX Wallet extension. Try a testnet first.
+- The macOS app for 0.6.0 has to be signed and notarized separately. Until `DeepCode-0.6.0-arm64.dmg` is attached to this release, 0.5.3 stays the current macOS app.
+
 ### Security
 
 - **Sandboxed commands could plant code for Git to run outside the sandbox.** Under `workspace-write`, a Bash command could write `.git/hooks` and `.git/config`, including those of the main repository from a linked worktree, and Git would run the result the next time you used it. Hooks, config and the pointers between git directories are now read-only to sandboxed commands, and `Write`, `Edit` and `NotebookEdit` refuse them in every permission mode. Some routes remain open; [the security model](docs/security-model.md#git-control-files) lists them.
+- **macOS: a background command could switch off the sandbox for later commands.** The sandbox profile was a file in `$TMPDIR`, which sandboxed commands can write. The profile is now passed inline, also for plugin subprocesses. Leftover `deepcode-sb-*.sb` files in `$TMPDIR` are no longer used and can be deleted.
+- An API key with a line break in it, for example from an `apiKeyHelper` that prints two lines, was repeated in the error message and saved with the session. The message no longer contains the key.
 - A sandboxed command could write a `.git` file naming any directory, and the next command could then write there. The named directory now has to point back to the checkout.
 
 ### Added
@@ -26,14 +36,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A desktop session reopens in the default permission mode, or in the one it was left in if that is stricter.
 - Smaller packages: the app-server in the VS Code extension and the one in the desktop app lose 155 KB each, the CLI 162 KB. Model requests no longer go through the whole OpenAI SDK; retries, timeouts, cancellation and error messages stay the same. `OPENAI_LOG` no longer prints request logs.
 - Git commands that write repository config no longer can in the sandbox. `git checkout -b x origin/main` still works but doesn't record the upstream; `git config`, `git remote add`, `git branch -m` and `git submodule update` fail and have to be run outside it. A checkout made with `--separate-git-dir` needs its git directory in `sandbox.filesystem.allowWrite`.
 
 ### Fixed
 
+- Approval requests from the app-server now say what will run. Before, the desktop app and VS Code could show only "requires approval".
+- A double-click can no longer approve the next request in the desktop app: the button takes no input for half a second after it appears or moves.
+- `turn/interrupt` no longer holds up requests of other sessions while the interrupted turn ends.
 - Cancelling a turn while DeepCode waits to repeat a failed model request takes effect at once. It used to wait for the pause to end, up to a minute if the server asked for that.
 - `deepcode trust --remove`, `--list` and `--plan-only`, and `deepcode hooks trust --all`, were rejected as unknown flags, so trust could not be withdrawn from the command line. `trust` and `hooks revoke` now also apply to the data directory in `DEEPCODE_HOME`.
 - `ExitWorktree` deleted a commit made on a detached HEAD that no branch, remote branch or tag contained. It now refuses.
+- `ExitWorktree` deleted edits that `git status` hides (files marked `skip-worktree` or `assume-unchanged`) and changes that an unfinished rebase had put aside. It now refuses.
+- `deepcode trust` with an argument it doesn't know, such as `trust remove` or `trust /other/dir`, trusted the current directory. It now prints how to use it.
 - `ExitWorktree` could delete untracked files without warning when Git was configured with `status.showUntrackedFiles=no`. It now refuses, as it does for any other uncommitted work.
 - The tool deadline stands still while AskUserQuestion waits for an answer, so a slow reply is no longer cut off after ten minutes.
 

@@ -80,9 +80,9 @@ export function App(): JSX.Element {
     () => switchingRef.current || reviewStartingRef.current,
     [],
   );
-  // The session or workspace folder whose files are being changed. Only the
-  // conversation in it has to hold still.
-  const [mutating, setMutating] = useState<string | null>(null);
+  // The sessions and workspace folders being changed. Only a conversation in
+  // one of them has to hold still.
+  const [mutating, setMutating] = useState<readonly string[]>([]);
 
   const capabilities = useCapabilities();
   const attention = useAttention(capabilities.attention);
@@ -258,7 +258,10 @@ export function App(): JSX.Element {
     if (!store.active()) showDraft(projectPath!);
   }
 
-  async function handleNewWorkspace(params: WorkspaceCreateParams): Promise<void> {
+  async function handleNewWorkspace(
+    params: WorkspaceCreateParams,
+    isWanted: () => boolean,
+  ): Promise<void> {
     const before = store.active();
     const workspace = await workspaces.create(params);
     const current = store.active();
@@ -266,7 +269,8 @@ export function App(): JSX.Element {
     // the focus and their text; the workspace is in the sidebar.
     const field = document.activeElement?.closest('input, textarea');
     const typing = field && !field.closest('.ws-form');
-    if (typing || screenRef.current !== screen || !isUntouched(before, current)) return;
+    const elsewhere = isNavigationLocked() || screenRef.current !== screen;
+    if (!isWanted() || typing || elsewhere || !isUntouched(before, current)) return;
     // Text typed before deciding where it should run comes along.
     const draft = current && !current.threadId && !current.busy ? current.draft : '';
     if (draft) store.edit(current!.key, { draft: '' });
@@ -275,7 +279,9 @@ export function App(): JSX.Element {
 
   function handleWorkspaceArchived(workspace: WorkspaceRecord): void {
     // Its folder is gone, so nothing more can run there.
-    if (store.active()?.cwd === workspace.path) showDraft(workspace.source);
+    // A session that is just being opened replaces it anyway.
+    if (store.active()?.cwd === workspace.path && !isNavigationLocked())
+      showDraft(workspace.source);
   }
 
   useEffect(() => {
@@ -415,7 +421,9 @@ export function App(): JSX.Element {
         refreshKey={revision}
         lockReason={lockReason}
         workspaces={capabilities.workspaces ? workspaces : undefined}
-        onMutation={setMutating}
+        onMutation={(target, running) =>
+          setMutating((all) => (running ? [...all, target] : all.filter((t) => t !== target)))
+        }
         onBrowseSessions={() => setScreen('sessions')}
         onPickSession={openSession}
         onNewSession={startNewSession}
@@ -454,7 +462,7 @@ export function App(): JSX.Element {
           className="conversation-view"
           inert={
             lockReason !== null ||
-            (mutating !== null && (mutating === activeSessionId || mutating === projectPath))
+            mutating.some((target) => target === activeSessionId || target === projectPath)
           }
           hidden={screen !== 'repl'}
           key={activeKey}

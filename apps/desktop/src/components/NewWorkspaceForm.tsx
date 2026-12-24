@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import type { WorkspaceCreateParams } from '@deepcode/protocol';
 import { reasonOf } from '../lib/errors.js';
 import { projectName } from '../lib/project.js';
@@ -6,7 +6,10 @@ import { projectName } from '../lib/project.js';
 interface NewWorkspaceFormProps {
   /** Repository the workspace is created from. */
   source: string;
-  onCreate: (params: WorkspaceCreateParams) => Promise<void>;
+  /** `isWanted` turns false when the user closes the form before it is done. */
+  onCreate: (params: WorkspaceCreateParams, isWanted: () => boolean) => Promise<void>;
+  /** Creating it failed after the form was closed, so it can't say so itself. */
+  onFailure: (reason: string) => void;
   onClose: () => void;
 }
 
@@ -14,11 +17,19 @@ interface NewWorkspaceFormProps {
 export function NewWorkspaceForm({
   source,
   onCreate,
+  onFailure,
   onClose,
 }: NewWorkspaceFormProps): JSX.Element {
   const [fields, setFields] = useState({ name: '', branch: '', baseRef: '' });
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
 
   async function submit(): Promise<void> {
     setCreating(true);
@@ -27,9 +38,11 @@ export function NewWorkspaceForm({
       .map(([field, value]) => [field, value.trim()])
       .filter(([, value]) => value);
     try {
-      await onCreate({ source, ...Object.fromEntries(given) });
-      onClose();
+      await onCreate({ source, ...Object.fromEntries(given) }, () => open.current);
+      // Another form may be open by now; that one is not ours to close.
+      if (open.current) onClose();
     } catch (cause) {
+      if (!open.current) return onFailure(reasonOf(cause));
       setError(reasonOf(cause));
       setCreating(false);
     }
@@ -58,7 +71,7 @@ export function NewWorkspaceForm({
         void submit();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !creating) onClose();
+        if (e.key === 'Escape') onClose();
       }}
     >
       <p>
@@ -75,8 +88,12 @@ export function NewWorkspaceForm({
         <button type="submit" disabled={creating}>
           {creating ? 'Creating…' : 'Create and start'}
         </button>
-        <button type="button" disabled={creating} onClick={onClose}>
-          Cancel
+        <button
+          type="button"
+          title={creating ? 'It goes on; the workspace appears in the list when ready' : undefined}
+          onClick={onClose}
+        >
+          {creating ? 'Hide' : 'Cancel'}
         </button>
       </div>
     </form>

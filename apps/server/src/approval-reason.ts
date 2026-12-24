@@ -41,8 +41,12 @@ function visible(text: string): string {
   return (
     text
       .replace(/\r?\n/g, ' ⏎ ')
-      // Control, format and unassigned characters, and every space but the plain one.
-      .replace(/\p{C}|[^\P{Z} ]/gu, (character) => `\\u{${character.codePointAt(0)!.toString(16)}}`)
+      // Control, format and unassigned characters, every space but the plain one,
+      // and letters and symbols that are drawn as nothing.
+      .replace(
+        /\p{C}|[^\P{Z} ]|\p{Default_Ignorable_Code_Point}|\u2800/gu,
+        (character) => `\\u{${character.codePointAt(0)!.toString(16)}}`,
+      )
   );
 }
 

@@ -262,13 +262,15 @@ export class SessionStore {
 
   /** The mode last chosen in a thread or, if a later turn ran elsewhere, that turn's. */
   private modeLeft(threadId: string, thread?: ThreadSnapshot): AgentMode | null {
-    const chosen = JSON.parse(this.storage.getItem(MODE_KEY + threadId) ?? '{}') as {
-      mode?: unknown;
-      after?: string;
-    };
-    let left = chosen.mode;
+    let chosen = null as { mode?: unknown; after?: string } | null;
+    try {
+      chosen = JSON.parse(this.storage.getItem(MODE_KEY + threadId) ?? 'null') as typeof chosen;
+    } catch {
+      // Damaged. The turns still say which mode was used.
+    }
+    let left = chosen?.mode;
     for (const turn of [...(thread?.turns ?? [])].reverse()) {
-      if (turn.id === chosen.after) break;
+      if (turn.id === chosen?.after) break;
       const input = turn.items.find(({ type }) => type === 'user_message')?.payload;
       if (!input?.mode) continue; // A review action carries none.
       left = input.mode;

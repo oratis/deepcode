@@ -117,8 +117,11 @@ It is refused, and nothing changes, while
 - a rebase, merge, cherry-pick, revert or bisect is unfinished,
 - the checkout is on a commit that no branch or tag contains,
 - it has files in a submodule or in another repository Git tracks as one. DeepCode
-  doesn't look inside those, so `status` doesn't count changes there either. Save
-  what you need, delete the folder yourself, then archive,
+  doesn't look inside those, so `status` doesn't count changes there either. A
+  submodule's commits are not in the workspace folder but in the repository's
+  `.git/worktrees/<name>/modules`. Push them and copy the files you need, delete the
+  folders the message names, then archive,
+- a link or a file has taken the place of the folder,
 - a turn or an open CLI session is running in it, or another DeepCode process is
   running its setup script.
 

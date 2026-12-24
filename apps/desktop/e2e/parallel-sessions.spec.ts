@@ -283,11 +283,60 @@ test.describe('with workspaces and the needs-me queue', () => {
     await expect(composer(page)).toHaveValue('and the bonus?');
     await expect(header(page)).not.toContainText('task/light-theme');
 
+    // Another session, still loading when the workspace is ready.
+    await create('blue-theme');
+    await fixture(page, 'deferNextRequest', 'thread/resume');
+    await goTo(page, 'Add a second phase to the boss');
+    await expect(page.locator('.sidebar').getByRole('status')).toContainText('Opening session');
+    await finish('blue-theme');
+    await fixture(page, 'releaseRequest', 'thread/resume');
+    await expect(header(page)).toContainText('task/boss-phase');
+
     // Somewhere else in the app.
     await create('sepia-theme');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await finish('sepia-theme');
     await expect(composer(page)).toHaveCount(0);
+  });
+
+  test('stays usable while a workspace is slowly made or archived', async ({ page }) => {
+    page.on('dialog', (dialog) => void dialog.accept());
+    const form = page.getByRole('form', { name: 'New workspace' });
+    const start = async (name: string): Promise<void> => {
+      await fixture(page, 'deferNextRequest', 'workspaces/create');
+      await page.getByRole('button', { name: 'New session in a new workspace' }).click();
+      await page.getByRole('textbox', { name: 'Task name' }).fill(name);
+      await page.keyboard.press('Enter');
+      await page.getByRole('button', { name: 'Hide' }).click();
+      await expect(form).toHaveCount(0);
+    };
+    // Closed before it was done: it shows up in the list and takes nothing over.
+    await start('dark-theme');
+    await page.getByRole('button', { name: 'New session in a new workspace' }).click();
+    await fixture(page, 'releaseRequest', 'workspaces/create');
+    await expect(page.getByRole('region', { name: 'Workspace dark-theme' })).toBeVisible();
+    await expect(header(page)).not.toContainText('task/dark-theme');
+    await expect(form).toBeVisible();
+    await page.keyboard.press('Escape');
+    // A failure is still reported.
+    await fixture(page, 'failNextRequest', 'workspaces/create');
+    await start('light-theme');
+    await fixture(page, 'releaseRequest', 'workspaces/create');
+    const alert = page.locator('.sidebar').getByRole('alert');
+    await expect(alert).toContainText('The workspace was not created');
+
+    await fixture(page, 'endTurn', { threadId: 'parallel-question' });
+    await fixture(page, 'deferNextRequest', 'workspaces/archive');
+    await page.getByRole('button', { name: 'Archive workspace touch-controls' }).click();
+    const leaving = page.getByRole('region', { name: 'Workspace touch-controls' });
+    await expect(leaving).toContainText('Archiving…');
+    await expect(leaving.locator('.sb-session-main')).toBeDisabled();
+    await goTo(page, 'Explain how scoring works');
+    await expect(transcript(page)).toContainText('Score is kept in');
+    await expect(composer(page)).toBeEnabled();
+    await fixture(page, 'releaseRequest', 'workspaces/archive');
+    await expect(leaving).toHaveCount(0);
+    await expect(transcript(page)).toContainText('Score is kept in');
   });
 
   test('archives a workspace, or says why the server would not', async ({ page }) => {

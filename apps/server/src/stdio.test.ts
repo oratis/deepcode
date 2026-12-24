@@ -148,8 +148,13 @@ describe('stdio transport', () => {
     expect(reply(4)).toBeUndefined();
     expect(reply(5)).toBeUndefined();
 
-    cleanedUp();
+    // Closing the input must not lose the answers that are still to come.
     input.end();
+    let closed = false;
+    void serving.then(() => (closed = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(closed).toBe(false);
+    cleanedUp();
     await serving;
     expect(reply(4)).toEqual({ id: 4, result: { interrupted: true } });
     expect(reply(5)).toMatchObject({ result: { threadId: 'thread-1' } });

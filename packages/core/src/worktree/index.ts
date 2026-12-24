@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import type { WorktreeConfig } from '../config/types.js';
 import { gitSpawnEnv } from '../util/git-env.js';
+import { worktreeGitDirectory } from '../workspaces/git.js';
+import { refuseUnsaved } from '../workspaces/unsaved.js';
 
 export interface WorktreeHandle {
   /** Absolute path to the worktree dir. */
@@ -102,6 +104,11 @@ export async function removeWorktree(handle: WorktreeHandle): Promise<void> {
       // Missing or unreadable managed link: let Git perform the final check.
     }
   }
+  // Git itself would not mention edits that `git status` hides, or changes put
+  // aside by an unfinished rebase.
+  const path = await fs.realpath(handle.path);
+  const dir = await worktreeGitDirectory(handle.source, path);
+  if (dir) await refuseUnsaved(dir, path);
   // Git asks `git status` whether the worktree is clean, and that obeys the
   // user's config: with `status.showUntrackedFiles=no` it would call a worktree
   // full of new files clean, and delete them.

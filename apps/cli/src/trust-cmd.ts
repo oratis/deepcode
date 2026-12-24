@@ -16,6 +16,7 @@ export interface TrustCmdDeps {
   /** Data directories to change. Default: the one in `home`. */
   directories?: string[];
   output?: Writable;
+  errOutput?: Writable;
 }
 
 /**
@@ -29,6 +30,14 @@ export function dataDirectories(env = process.env, home = homedir()): string[] {
 
 export async function runTrustCommand(args: string[], deps: TrustCmdDeps): Promise<number> {
   const out = deps.output ?? process.stdout;
+  // `trust remove` or `trust /some/dir` must not end up trusting this directory.
+  const known = args.length === 0 || ['--plan-only', '--remove', '--list'].includes(args[0]!);
+  if (!known || args.length > 1) {
+    const err = deps.errOutput ?? process.stderr;
+    err.write('Usage: deepcode trust [--plan-only | --remove | --list]\n');
+    err.write('It always applies to the current directory.\n');
+    return 2;
+  }
   const stores = (deps.directories ?? dataDirectories({}, deps.home)).map(
     (directory) => new TrustStore({ directory }),
   );
@@ -50,8 +59,13 @@ export async function runTrustCommand(args: string[], deps: TrustCmdDeps): Promi
   }
 
   if (args.includes('--remove')) {
+    const before = await Promise.all(stores.map((store) => store.statusFor(deps.cwd)));
     for (const store of stores) await store.untrust(deps.cwd);
-    out.write(`Removed trust for ${deps.cwd}\n`);
+    out.write(
+      before.every((status) => status === 'untrusted')
+        ? `${deps.cwd} was not trusted. See \`deepcode trust --list\`.\n`
+        : `Removed trust for ${deps.cwd}\n`,
+    );
     return 0;
   }
 

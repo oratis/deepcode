@@ -7,11 +7,13 @@
 
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readlink, type FileHandle } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import process from 'node:process';
 import { git } from './git.js';
 
 export const INCLUDE_FILE = '.worktreeinclude';
+/** macOS: fail if any part of the path is a symbolic link. */
+const O_NOFOLLOW_ANY = 0x20000000;
 export const INCLUDE_LIMITS = { entries: 200, totalBytes: 50 * 1024 * 1024 };
 
 export interface IncludeResult {
@@ -74,7 +76,7 @@ export async function copyIncludedFiles(
         refuse(entry, 'its folder is a symbolic link in the workspace');
         continue;
       }
-      const to = await open(join(target, entry), 'wx', mode & 0o777);
+      const to = await createInside(target, entry, mode & 0o777);
       try {
         await to.writeFile(await from.readFile());
       } finally {
@@ -122,7 +124,6 @@ async function plainFile(root: string, entry: string): Promise<{ size: number } 
  */
 export async function openInside(root: string, entry: string): Promise<FileHandle> {
   const path = join(root, entry);
-  const O_NOFOLLOW_ANY = 0x20000000;
   const noFollow = process.platform === 'darwin' ? O_NOFOLLOW_ANY : constants.O_NOFOLLOW;
   // Without O_NONBLOCK, a pipe put in its place would wait for a writer.
   const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | noFollow);
@@ -131,6 +132,23 @@ export async function openInside(root: string, entry: string): Promise<FileHandl
   if (!elsewhere && (await file.stat()).isFile()) return file;
   await file.close();
   throw new Error('it changed while being copied');
+}
+
+/** Create a file whose folders `safeParent` accepted, on the same terms. */
+export async function createInside(root: string, entry: string, mode: number): Promise<FileHandle> {
+  const path = join(root, entry);
+  const create = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL;
+  if (process.platform !== 'linux')
+    return open(path, process.platform === 'darwin' ? create | O_NOFOLLOW_ANY : create, mode);
+  // Afterwards would be too late here, so hold on to the folder and name the file through it.
+  const folder = await open(dirname(path), constants.O_RDONLY | constants.O_DIRECTORY);
+  try {
+    const held = `/proc/self/fd/${folder.fd}`;
+    if ((await readlink(held)) !== dirname(path)) throw new Error('it changed while being copied');
+    return await open(`${held}/${basename(path)}`, create, mode);
+  } finally {
+    await folder.close();
+  }
 }
 
 /** Create the parent folders of `entry`, refusing any that is a link. */

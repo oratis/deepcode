@@ -526,7 +526,11 @@ such back reference: list its git directory in `filesystem.allowWrite`.
   stay writable because `checkout` and `merge` must be able to update them.
 - **A rebase left in progress.** Its todo list can contain `exec` lines, which
   `git rebase --continue` runs.
-- **Repositories deeper inside a writable directory**, other than submodules.
+- **Repositories deeper inside a writable directory**, other than submodules whose
+  git directory is in `.git/modules`. A submodule that has a `.git` directory of its
+  own, as after `git clone X sub && git submodule add X sub`, is not protected.
+- **A remote your Git config doesn't define.** A command can define it in
+  `.git/remotes`, and `git push` to it can then run hooks of the repository it names.
 - **A long-running shell** keeps the protection worked out when it started. It
   doesn't cover repositories or worktrees added later.
 - **On Linux, a new `commondir` in an ordinary git directory**, and a `.git` that is

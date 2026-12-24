@@ -78,7 +78,7 @@ describe('createWorktree / removeWorktree', () => {
     const changed = join(h.path, 'a.txt');
     await fs.writeFile(changed, 'unsaved work');
 
-    await expect(removeWorktree(h)).rejects.toThrow(/worktree remove/);
+    await expect(removeWorktree(h)).rejects.toThrow(/uncommitted or untracked/);
     expect(await fs.readFile(changed, 'utf8')).toBe('unsaved work');
 
     runOrFail('git', ['worktree', 'remove', '--force', h.path], src);
@@ -91,6 +91,14 @@ describe('createWorktree / removeWorktree', () => {
 
     await expect(removeWorktree(h)).rejects.toThrow(/untracked/);
     expect(await fs.readFile(join(h.path, 'new.txt'), 'utf8')).toBe('unsaved work');
+  });
+
+  it('refuses to remove edits that git status does not show', async () => {
+    const h = await createWorktree({ source: src, parentDir: parent });
+    runOrFail('git', ['update-index', '--skip-worktree', 'a.txt'], h.path);
+    await fs.writeFile(join(h.path, 'a.txt'), 'local settings');
+    await expect(removeWorktree(h)).rejects.toThrow(/a\.txt/);
+    expect(await fs.readFile(join(h.path, 'a.txt'), 'utf8')).toBe('local settings');
   });
 
   it('refuses when a commit would be left on no branch', async () => {

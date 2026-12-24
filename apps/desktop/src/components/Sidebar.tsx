@@ -40,14 +40,14 @@ interface SidebarProps {
   onSwitchProject: () => void;
   onSessionRemoved: (id: string) => void;
   onBrowseSessions: () => void;
-  /** The session, or workspace folder, being changed: no turn may start in it. */
-  onMutation: (target: string | null) => void;
+  /** A session or workspace folder is being changed: no turn may start in it meanwhile. */
+  onMutation: (target: string, running: boolean) => void;
   /** Set while switching would race with something in progress; says with what. */
   lockReason: string | null;
   /** Absent when the app-server does not serve workspaces. */
   workspaces?: Workspaces;
   onNewSessionIn: (cwd: string) => void;
-  onNewWorkspace: (params: WorkspaceCreateParams) => Promise<void>;
+  onNewWorkspace: (params: WorkspaceCreateParams, isWanted: () => boolean) => Promise<void>;
   onWorkspaceArchived: (workspace: WorkspaceRecord) => void;
 }
 
@@ -78,6 +78,7 @@ export function Sidebar({
   const [actionError, setActionError] = useState<{ title: string; reason: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [archiving, setArchiving] = useState<readonly string[]>([]);
   const actionPending = useRef(false);
   const locked = lockReason !== null || pendingId !== null;
 
@@ -96,31 +97,28 @@ export function Sidebar({
     : rest;
   const now = new Date();
 
-  /** `mutates` is what the action changes on disk. False when it did not happen. */
+  /** `mutates` is the session the action changes. False when it did not happen. */
   async function runAction(
     id: string,
     action: () => void | Promise<void>,
-    { mutates, failure = 'Session action failed' }: { mutates?: string; failure?: string } = {},
+    { mutates }: { mutates?: string } = {},
   ): Promise<boolean> {
     if (locked || actionPending.current) return false;
     actionPending.current = true;
     setPendingId(id);
     setActionError(null);
     setNotice(null);
-    if (mutates) onMutation(mutates);
+    if (mutates) onMutation(mutates, true);
     try {
       await action();
       return true;
     } catch (cause) {
-      setActionError({
-        title: failure,
-        reason: reasonOf(cause),
-      });
+      setActionError({ title: 'Session action failed', reason: reasonOf(cause) });
       return false;
     } finally {
       actionPending.current = false;
       setPendingId(null);
-      if (mutates) onMutation(null);
+      if (mutates) onMutation(mutates, false);
     }
   }
 
@@ -130,13 +128,25 @@ export function Sidebar({
     await reload();
   }
 
+  /** Git may need minutes for this, so only the workspace itself is locked. */
   async function archiveWorkspace(target: WorkspaceRecord): Promise<void> {
-    const { keptBranch } = await workspaces!.archive(target.id);
-    setNotice(`Archived ${target.name}. Branch ${keptBranch} is kept.`);
-    onWorkspaceArchived(target);
+    setArchiving((ids) => [...ids, target.id]);
+    setActionError(null);
+    setNotice(null);
+    onMutation(target.path, true);
+    try {
+      const { keptBranch } = await workspaces!.archive(target.id);
+      setNotice(`Archived ${target.name}. Branch ${keptBranch} is kept.`);
+      onWorkspaceArchived(target);
+    } catch (cause) {
+      setActionError({ title: `${target.name} was not archived`, reason: reasonOf(cause) });
+    } finally {
+      setArchiving((ids) => ids.filter((id) => id !== target.id));
+      onMutation(target.path, false);
+    }
   }
 
-  const row = (session: SessionListEntry, within: string): JSX.Element => (
+  const row = (session: SessionListEntry, within: string, frozen = locked): JSX.Element => (
     <SessionRow
       key={session.id}
       session={session}
@@ -144,7 +154,7 @@ export function Sidebar({
       status={statuses[session.id]}
       within={within}
       now={now}
-      locked={locked}
+      locked={frozen}
       pending={pendingId === session.id}
       onOpen={() => void runAction(session.id, () => onPickSession(session.id))}
       onRename={(title) =>
@@ -213,6 +223,9 @@ export function Sidebar({
           <NewWorkspaceForm
             source={source}
             onCreate={onNewWorkspace}
+            onFailure={(reason) =>
+              setActionError({ title: 'The workspace was not created', reason })
+            }
             onClose={() => setCreatingWorkspace(false)}
           />
         ) : (
@@ -316,6 +329,7 @@ export function Sidebar({
           const progress = workspaceProgress(workspaces?.status[id]);
           const running = group.sessions.some((session) => isRunning(statuses[session.id]));
           const archivable = group.workspace.state !== 'creating';
+          const leaving = archiving.includes(id);
           return (
             <section key={id} className="ws-group" aria-label={`Workspace ${name}`}>
               <div className="ws-head" title={`${path}${port ? ` · ports from ${port}` : ''}`}>
@@ -323,7 +337,7 @@ export function Sidebar({
                 <span className="ws-actions">
                   <button
                     type="button"
-                    disabled={locked || !isUsable(group.workspace)}
+                    disabled={locked || leaving || !isUsable(group.workspace)}
                     aria-label={`New session in workspace ${name}`}
                     title="New session here"
                     onClick={() => onNewSessionIn(path)}
@@ -332,7 +346,7 @@ export function Sidebar({
                   </button>
                   <button
                     type="button"
-                    disabled={locked || running || !archivable}
+                    disabled={locked || leaving || running || !archivable}
                     aria-label={`Archive workspace ${name}`}
                     title={
                       running
@@ -345,10 +359,7 @@ export function Sidebar({
                           `Archive workspace "${name}"? Its folder is removed and branch ${branch} is kept.`,
                         )
                       )
-                        void runAction(id, () => archiveWorkspace(group.workspace), {
-                          mutates: path,
-                          failure: `${name} was not archived`,
-                        });
+                        void archiveWorkspace(group.workspace);
                     }}
                   >
                     ↓
@@ -359,14 +370,18 @@ export function Sidebar({
                   <span>{branch}</span>
                 </span>
                 {progress && <span className="ws-progress">{progress}</span>}
-                {flag && (
-                  <span className={`ws-flag ${flag.tone}`} title={flag.text}>
-                    {pendingId === id ? 'Archiving…' : flag.label}
-                  </span>
+                {leaving ? (
+                  <span className="ws-flag info">Archiving…</span>
+                ) : (
+                  flag && (
+                    <span className={`ws-flag ${flag.tone}`} title={flag.text}>
+                      {flag.label}
+                    </span>
+                  )
                 )}
               </div>
               {group.sessions.length > 0 ? (
-                group.sessions.map((session) => row(session, path))
+                group.sessions.map((session) => row(session, path, locked || leaving))
               ) : (
                 <p className="ws-empty">No sessions yet</p>
               )}

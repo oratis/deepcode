@@ -78,23 +78,52 @@ export async function refuseUnsaved(dir: string, path: string): Promise<void> {
   for (const [name, what] of UNFINISHED)
     if (await exists(join(dir, name)))
       throw new WorkspaceError(
-        `A ${what} is unfinished in ${path}. Finish or abort it, then archive.`,
+        `A ${what} is unfinished in ${path}. Finish or abort it, then try again.`,
       );
   const { files, hidden, submodules } = await unsavedFiles(dir, path);
   if (files.length) {
     const quiet = files.filter((file) => hidden.includes(file));
     throw new WorkspaceError(
-      `${files.length} uncommitted or untracked file(s) in ${path}: ${names(files)}. Commit or remove them, then archive.${
+      `${files.length} uncommitted or untracked file(s) in ${path}: ${names(files)}. Commit or remove them, then try again.${
         quiet.length
           ? ` \`git status\` does not show changes to files marked skip-worktree or assume-unchanged: ${names(quiet)}.`
           : ''
       }`,
     );
   }
-  if (submodules.length)
+  const modules = await submoduleRepositories(dir);
+  if (submodules.length || modules)
     throw new WorkspaceError(
-      `${path} contains submodules or other repositories: ${names(submodules)}. DeepCode does not look for unsaved work in them. Save what you need, delete ${path}, then archive.`,
+      `${path} contains submodules or other repositories${submodules.length ? `: ${names(submodules)}` : ''}. DeepCode does not look for unsaved work in them. ${saveFirst([path, modules])}`,
     );
+}
+
+/** Throw if the git directory `dir` holds work although the folder at `path` is gone. */
+export async function refuseLost(dir: string, path: string): Promise<void> {
+  const modules = await submoduleRepositories(dir);
+  if (modules)
+    throw new WorkspaceError(
+      `${path} is gone, but its submodules' repositories are still there. ${saveFirst([modules])}`,
+    );
+  for (const name of ['rebase-merge/autostash', 'rebase-apply/autostash', 'MERGE_AUTOSTASH'])
+    if (await exists(join(dir, name)))
+      throw new WorkspaceError(
+        `Changes that Git put aside for a rebase or merge in ${path} are only recorded in ${join(dir, name)}. To keep them, run \`git stash store\` with the commit named there. Then delete that file and try again.`,
+      );
+}
+
+/** Where a worktree's submodules keep their commits: not in its folder. */
+async function submoduleRepositories(dir: string): Promise<string | undefined> {
+  const modules = join(dir, 'modules');
+  const found = await readdir(modules).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  return found.length ? modules : undefined;
+}
+
+function saveFirst(folders: Array<string | undefined>): string {
+  return `Push the commits and copy the files you need, delete ${folders.filter(Boolean).join(' and ')}, then try again.`;
 }
 
 function names(paths: string[]): string {

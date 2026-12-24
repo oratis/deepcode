@@ -646,6 +646,27 @@ describe('the mode a session reopens in', () => {
     store.remove('A');
     expect(stored.size).toBe(0);
   });
+
+  it.each([
+    // Its classifier can allow commands that `acceptEdits` asks about.
+    ['acceptEdits', 'auto', 'acceptEdits'],
+    ['auto', 'acceptEdits', 'acceptEdits'],
+    ['dontAsk', 'plan', 'plan'],
+    ['default', 'bypassPermissions', 'default'],
+  ] as const)('with %s as default, left in %s, is %s', async (fallback, leftIn, expected) => {
+    const { key } = await reopen('A', {});
+    store.edit(key, { mode: leftIn });
+    store = connect(server);
+    expect(await reopen('A', { mode: fallback })).toMatchObject({ mode: expected });
+  });
+
+  it.each(['{', 'null', '1'])('opens although its entry is damaged: %s', async (entry) => {
+    const { key } = await reopen('A', {});
+    store.edit(key, { mode: 'plan' });
+    for (const name of stored.keys()) stored.set(name, entry);
+    store = connect(server);
+    expect(await reopen('A', { mode: 'default' })).toMatchObject({ mode: 'default' });
+  });
 });
 
 describe('isUntouched', () => {

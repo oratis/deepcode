@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { gitSpawnEnv } from '../util/git-env.js';
 import { WorkspaceError } from './types.js';
@@ -82,4 +84,27 @@ export async function gitOr(fallback: string, cwd: string, args: string[]): Prom
   } catch {
     return fallback;
   }
+}
+
+/**
+ * A worktree's own git directory, found through the repository. The `.git`
+ * file in the worktree is not asked: a sandboxed command may have been able to
+ * write it, and could name a repository whose configuration runs programs.
+ */
+export async function worktreeGitDirectory(
+  source: string,
+  worktree: string,
+): Promise<string | undefined> {
+  const common = await git(source, ['rev-parse', '--git-common-dir']);
+  const worktrees = join(resolve(source, common.replace(/\n$/, '')), 'worktrees');
+  for (const name of await readdir(worktrees).catch(() => [])) {
+    const dir = join(worktrees, name);
+    const entry = await readFile(join(dir, 'gitdir'), 'utf8').catch(() => '');
+    // On macOS, Git records accented letters composed, whatever the disk says.
+    const [listed, path] = [dirname(resolve(dir, entry.trimEnd())), worktree].map((value) =>
+      value.normalize('NFC'),
+    );
+    if (entry && listed === path) return dir;
+  }
+  return undefined;
 }

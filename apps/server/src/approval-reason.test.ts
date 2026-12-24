@@ -26,6 +26,9 @@ describe('approvalReason', () => {
     expect(reason).toBe(
       'rule ⏎ says so: ls ⏎ rm -rf ~\\u{d}\\u{1b}[2K\\u{202e}gnp.txt\\u{2066}\\u{200b}\\u{2028}\\u{a0}# ok\\u{85}',
     );
+    expect(approvalReason('Bash', { command: 'a\u3164b\u115fc\u2800d\u034fe\ufe0f' })).toBe(
+      'requires approval: a\\u{3164}b\\u{115f}c\\u{2800}d\\u{34f}e\\u{fe0f}',
+    );
     expect(approvalReason('mcp__x__y', { '\u202Ea': 'b\u202Ec' })).toBe(
       'requires approval: {"\\u{202e}a":"b\\u{202e}c"}',
     );

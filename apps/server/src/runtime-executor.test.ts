@@ -465,6 +465,9 @@ describe('RuntimeHostExecutor', () => {
 
   it('keeps session snapshots without becoming a second message writer', async () => {
     const root = await mkdtemp(join(tmpdir(), 'deepcode-executor-session-'));
+    // The run keeps a ledger under the home directory.
+    vi.stubEnv('HOME', root);
+    vi.stubEnv('USERPROFILE', root);
     try {
       const workspace = join(root, 'workspace');
       const filePath = join(workspace, 'file.txt');
@@ -540,6 +543,7 @@ describe('RuntimeHostExecutor', () => {
       expect(snapshots).toHaveLength(2);
       expect(snapshots.every((snapshot) => snapshot.turnId === 'turn-snapshots')).toBe(true);
     } finally {
+      vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }
   });

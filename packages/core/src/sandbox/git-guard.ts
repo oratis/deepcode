@@ -10,8 +10,12 @@
 // caller has to remember to pass the result in.
 
 import {
+  closeSync,
+  constants,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -241,19 +245,29 @@ function contains(root: string, path: string): boolean {
   return path === root || path.startsWith(root.endsWith('/') ? root : `${root}/`);
 }
 
+/**
+ * The text of a regular file. A repository can contain a link to `/dev/zero`, which
+ * never ends, and a command can put a pipe in a file's place at any moment, which
+ * would wait for a writer. Either would stop the whole process.
+ */
 function read(path: string): string | undefined {
+  if (!isFile(path)) return undefined;
+  let file: number | undefined;
   try {
-    return readFileSync(path, 'utf8').trim();
+    file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    return fstatSync(file).isFile() ? readFileSync(file, 'utf8').trim() : undefined;
   } catch {
     return undefined;
+  } finally {
+    if (file !== undefined) closeSync(file);
   }
 }
 
 function real(path: string): string | undefined {
   try {
     return realpathSync.native(path);
-  } catch {
-    return undefined;
+  } catch (error) {
+    return absent(error);
   }
 }
 

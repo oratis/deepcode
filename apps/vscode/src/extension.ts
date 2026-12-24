@@ -14,6 +14,7 @@ import { EditorAppServerClient } from './editor-client.js';
 import { ChatPanelController } from './chat-panel.js';
 import { chatHtml } from './chat-html.js';
 import { formatConfigDiagnostics } from './diagnostics.js';
+import { plainText } from './plain-text.js';
 import { explicitConfigValue } from './settings.js';
 import { formatWorkspaceDiffForReview } from './workspace-diff.js';
 
@@ -80,7 +81,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         );
       } catch (error) {
         void window.showErrorMessage(
-          `DeepCode review failed: ${(error as Error).message ?? String(error)}`,
+          plainText(`DeepCode review failed: ${(error as Error).message ?? String(error)}`),
         );
       }
     }),
@@ -266,7 +267,7 @@ async function respondToInteraction(
 ): Promise<void> {
   if (event.type === 'approval.requested') {
     const choice = await vscodeMod.window.showWarningMessage(
-      `${event.toolName}: ${event.reason}`,
+      plainText(`${event.toolName}: ${event.reason}`),
       'Allow once',
       'Deny',
       'Always allow',
@@ -280,7 +281,7 @@ async function respondToInteraction(
           event.options.map((option) => ({ label: option.label, description: option.description })),
           { placeHolder: event.question },
         )
-      : await vscodeMod.window.showInputBox({ prompt: event.question });
+      : await vscodeMod.window.showInputBox({ prompt: plainText(event.question) });
     await runtime.answer(
       event.turnId,
       event.requestId,
