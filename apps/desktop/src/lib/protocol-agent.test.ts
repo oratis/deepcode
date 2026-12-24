@@ -219,7 +219,7 @@ describe('DesktopProtocolAgent', () => {
       turnId: turn.id,
       requestId: 'request-1',
       toolName: 'Edit',
-      reason: 'write needs approval',
+      reason: 'requires approval: a.ts',
     });
     await agent.approve('request-1', 'always');
 
@@ -356,7 +356,7 @@ describe('several threads at once', () => {
       turnId: 'turn-a',
       requestId: 'request-a',
       toolName: 'Bash',
-      reason: 'run it',
+      reason: 'requires approval: pnpm test',
     });
 
     await expect(

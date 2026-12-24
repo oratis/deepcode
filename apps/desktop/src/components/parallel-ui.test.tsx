@@ -103,7 +103,7 @@ describe('AttentionPanel', () => {
       title: 'Speed up search',
       requestId: 'r1',
       toolName: 'Bash',
-      reason: 'pnpm test',
+      reason: 'requires approval: pnpm test',
     },
     {
       ...base,
@@ -128,6 +128,15 @@ describe('AttentionPanel', () => {
         onCollapse={nothing}
       />,
     );
+
+  it('leaves it to a payment’s reason to say what is allowed', () => {
+    const reason = 'Let this session pay for model requests without asking each time';
+    const html = render([{ ...items[0]!, toolName: 'payment.send', reason } as AttentionItem]);
+    expect(html).toContain(reason);
+    expect(html).toContain('>Allow</button>');
+    expect(html).not.toMatch(/once|persistent rules/);
+    expect(render(items)).toContain('Allow this request once.');
+  });
 
   it('gives each item the actions its kind allows, under names that tell them apart', () => {
     const html = render(items);

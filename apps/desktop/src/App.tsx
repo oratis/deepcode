@@ -19,7 +19,7 @@ import type { AgentEvt } from './lib/conversation.js';
 import { setActiveSessionId } from './lib/mac-session.js';
 import { loadProjectPath, saveProjectPath } from './lib/project.js';
 import type { DesktopAgentEvent } from './lib/protocol-agent.js';
-import { SessionStore } from './lib/session-store.js';
+import { isUntouched, SessionStore } from './lib/session-store.js';
 import { onUpdateDownloaded, startUpdaterPolling } from './lib/updater.js';
 import { changesBadge } from './lib/changes-reducer.js';
 import { useChanges } from './lib/use-changes.js';
@@ -45,13 +45,15 @@ export function App(): JSX.Element {
   const [projectPath, setProjectPath] = useState<string | null | undefined>(undefined);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [screen, setScreen] = useState<ScreenName>('repl');
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
   const [navigationError, setNavigationError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadEpoch, setLoadEpoch] = useState(0);
 
   // Every open conversation lives in the store and keeps running there; this
   // component decides which one is drawn.
-  const [store] = useState(() => new SessionStore(() => window.deepcode));
+  const [store] = useState(() => new SessionStore(() => window.deepcode, localStorage));
   const activeKey = useSessions(store, (state) => state.activeKey);
   const revision = useSessions(store, (state) => state.revision);
   const activeSessionId = useSessions(
@@ -257,9 +259,15 @@ export function App(): JSX.Element {
   }
 
   async function handleNewWorkspace(params: WorkspaceCreateParams): Promise<void> {
+    const before = store.active();
     const workspace = await workspaces.create(params);
-    // Text typed before deciding where it should run comes along.
     const current = store.active();
+    // Creating one can take minutes. Whoever went on working keeps the screen,
+    // the focus and their text; the workspace is in the sidebar.
+    const field = document.activeElement?.closest('input, textarea');
+    const typing = field && !field.closest('.ws-form');
+    if (typing || screenRef.current !== screen || !isUntouched(before, current)) return;
+    // Text typed before deciding where it should run comes along.
     const draft = current && !current.threadId && !current.busy ? current.draft : '';
     if (draft) store.edit(current!.key, { draft: '' });
     setFocusKey(showDraft(workspace.path, { draft }));

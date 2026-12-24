@@ -205,7 +205,7 @@ test.describe('with workspaces and the needs-me queue', () => {
       .getByRole('button', { name: 'Open session Add a second phase to the boss' })
       .click();
     const prompt = transcript(page).getByRole('region', { name: 'Tool approval' });
-    await expect(prompt).toContainText('Run: pnpm test --filter game');
+    await expect(prompt).toContainText('requires approval: pnpm test --filter game');
     await expect(header(page)).toContainText('task/boss-phase');
     await prompt.getByRole('button', { name: 'Allow once' }).click();
     await expect(prompt).toHaveCount(0);
@@ -253,6 +253,43 @@ test.describe('with workspaces and the needs-me queue', () => {
     );
   });
 
+  test('leaves the screen alone when the user went on while the workspace was made', async ({
+    page,
+  }) => {
+    const create = async (name: string): Promise<void> => {
+      await fixture(page, 'deferNextRequest', 'workspaces/create');
+      await page.getByRole('button', { name: 'New session in a new workspace' }).click();
+      await page.getByRole('textbox', { name: 'Task name' }).fill(name);
+      await page.keyboard.press('Enter');
+    };
+    const finish = async (name: string): Promise<void> => {
+      await fixture(page, 'releaseRequest', 'workspaces/create');
+      await expect(page.getByRole('region', { name: `Workspace ${name}` })).toBeVisible();
+      await expect(page.getByRole('form', { name: 'New workspace' })).toHaveCount(0);
+    };
+
+    // Reading another session.
+    await create('dark-theme');
+    await goTo(page, 'Explain how scoring works');
+    await finish('dark-theme');
+    await expect(transcript(page)).toContainText('Score is kept in');
+    await expect(header(page)).not.toContainText('task/dark-theme');
+
+    // The same session, but about to type in it.
+    await create('light-theme');
+    await composer(page).click();
+    await finish('light-theme');
+    await page.keyboard.type('and the bonus?');
+    await expect(composer(page)).toHaveValue('and the bonus?');
+    await expect(header(page)).not.toContainText('task/light-theme');
+
+    // Somewhere else in the app.
+    await create('sepia-theme');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await finish('sepia-theme');
+    await expect(composer(page)).toHaveCount(0);
+  });
+
   test('archives a workspace, or says why the server would not', async ({ page }) => {
     page.on('dialog', (dialog) => void dialog.accept());
     const archive = (name: string): Locator =>
@@ -288,9 +325,78 @@ test.describe('with workspaces and the needs-me queue', () => {
       await page.keyboard.press('Shift+Tab');
     }
     await expect(allow).toBeFocused();
+    await expect(allow).toBeEnabled();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: 'Needs me, 1 waiting' })).toBeVisible();
     await expect(panel(page)).toBeFocused();
+  });
+
+  test('does not approve what a click or key press was not meant for', async ({ page }) => {
+    // Straight into the page, as a real double-click is: Playwright would wait
+    // until the button is ready.
+    const press = (target: Locator): Promise<void> =>
+      target.evaluate((button: HTMLButtonElement) => button.click());
+    const decided = async (): Promise<unknown[]> =>
+      (await sent(page, 'approval/respond')).map(({ requestId }) => requestId);
+    const ask = (requestId: string): Promise<void> =>
+      fixture(page, 'event', {
+        type: 'approval.requested',
+        threadId: 'parallel-approval',
+        turnId: 'parallel-approval-now',
+        requestId,
+        toolName: 'Bash',
+        reason: `requires approval: ${requestId}`,
+      });
+    await goTo(page, 'Add a second phase to the boss');
+    const prompt = transcript(page).getByRole('region', { name: 'Tool approval' });
+    const allow = prompt.getByRole('button', { name: 'Allow once' });
+    await ask('second');
+    await expect(prompt).toContainText('requires approval: second');
+    await press(allow);
+    expect(await decided()).toEqual([]);
+    await expect(allow).toBeEnabled();
+
+    // Answering it brings back the first request, in the same place.
+    await press(allow);
+    await expect(prompt).toContainText('pnpm test --filter game');
+    await press(allow);
+    await allow.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+    expect(await decided()).toEqual(['second']);
+    // Declining needs no such care.
+    await press(prompt.getByRole('button', { name: 'Reject' }));
+    await expect.poll(decided).toEqual(['second', 'parallel-approval-request']);
+  });
+
+  test('does not approve an item that moved under the pointer', async ({ page }) => {
+    await fixture(page, 'event', {
+      type: 'approval.requested',
+      threadId: 'parallel-running',
+      turnId: 'parallel-running-now',
+      requestId: 'later',
+      toolName: 'Bash',
+      reason: 'requires approval: rm -rf assets',
+    });
+    await showPanel(page);
+    const approval = (title: string): Locator =>
+      panel(page)
+        .getByRole('region', { name: `Approval for ${title}` })
+        .getByRole('button', { name: 'Allow once' });
+    const later = approval('Add sound to every weapon');
+    await expect(later).toBeEnabled();
+    const top = async (): Promise<number> => (await later.boundingBox())!.y;
+    const before = await top();
+    await later.focus();
+    // The same press a moment ago would have been fine: the list moves now.
+    await fixture(page, 'endTurn', { threadId: 'parallel-approval', status: 'failed' });
+    await expect.poll(top).toBeLessThan(before);
+    await expect(later).toBeFocused();
+    await page.keyboard.press('Enter');
+    await later.evaluate((button: HTMLButtonElement) => button.click());
+    expect(await sent(page, 'approval/respond')).toEqual([]);
+    await later.click(); // waits until it is ready
+    await expect.poll(() => sent(page, 'approval/respond')).toMatchObject([{ requestId: 'later' }]);
   });
 
   test('fits a narrow window', async ({ page }) => {

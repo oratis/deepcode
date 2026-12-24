@@ -681,6 +681,8 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       pending.delete(asked.requestId);
       await respond({ accepted: true });
       await attentionChanged();
+      // The turn goes on once nothing is left to answer.
+      if ([...pending.values()].some((other) => other.turnId === turnId)) break;
       if (asked.type === 'approval.requested') await afterApproval(turn);
       else await say(turn, `Going with: ${String(request.params.answer)}.`);
       await endTurn(turn);
@@ -823,7 +825,7 @@ async function playTurn(turn: TurnSnapshot, prompt: string): Promise<void> {
     ...target,
     requestId: `fixture-approval-${nextRequest++}`,
     toolName: 'Edit',
-    reason: 'The fixture verifies an approval-gated write.',
+    reason: 'requires approval: /Users/oratis/Projects/DeepCode/test/打飞机.html',
   });
 }
 

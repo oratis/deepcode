@@ -9,16 +9,19 @@ import type {
   ThreadSnapshot,
   TurnSnapshot,
 } from '@deepcode/protocol';
+import { PAYMENT_ACTION as CORE_PAYMENT_ACTION } from '@deepcode/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   conversationActivity,
   currentInteraction,
+  PAYMENT_ACTION,
   type AgentEvt,
   type Conversation,
 } from './conversation.js';
 import { DesktopProtocolAgent, type ProtocolTransport } from './protocol-agent.js';
 import type { Msg } from './repl-stream.js';
-import { SessionStore, sessionStatuses } from './session-store.js';
+import { isUntouched, SessionStore, sessionStatuses, type SessionHost } from './session-store.js';
+import type { AgentMode } from './slash-commands.js';
 
 type Params = Record<string, unknown>;
 
@@ -54,7 +57,7 @@ class Server implements ProtocolTransport {
         if (!this.threads.has(threadId)) throw new Error(`Thread not found: ${threadId}`);
         return structuredClone(this.threads.get(threadId)) as T;
       case 'turn/start':
-        return this.begin(threadId) as T;
+        return this.begin(threadId, params.input as Params) as T;
       case 'turn/interrupt':
         return { interrupted: true } as T;
       default:
@@ -67,13 +70,13 @@ class Server implements ProtocolTransport {
     this.threads.set(id, thread);
     return structuredClone(thread);
   }
-  begin(threadId: string): TurnSnapshot {
+  begin(threadId: string, input?: Params): TurnSnapshot {
     const turn: TurnSnapshot = {
       id: `turn-${++this.turns}`,
       threadId,
       status: 'in_progress',
       startedAt: '',
-      items: [],
+      items: input ? [userMessage(input)] : [],
     };
     this.threads.get(threadId)!.turns.push(turn);
     this.emit({ type: 'turn.started', threadId, turn: structuredClone(turn) });
@@ -89,7 +92,7 @@ class Server implements ProtocolTransport {
       turnId,
       requestId,
       toolName,
-      reason: `${toolName} in ${threadId}`,
+      reason: 'requires approval: pnpm test',
     });
   }
   /** Ends a turn as the server does: stored first, announced after. */
@@ -104,6 +107,12 @@ class Server implements ProtocolTransport {
   }
 }
 
+const userMessage = (payload: Params) => ({
+  id: 'input',
+  type: 'user_message' as const,
+  completedAt: '',
+  payload,
+});
 const assistant = (text: string) => ({
   id: `item-${text}`,
   type: 'assistant_message' as const,
@@ -111,12 +120,20 @@ const assistant = (text: string) => ({
   payload: { message: { role: 'assistant', content: [{ type: 'text', text }] } },
 });
 
+/** What outlives a reload of the window. */
+let stored: Map<string, string>;
+const storage = {
+  getItem: (key: string) => stored.get(key) ?? null,
+  setItem: (key: string, value: string) => void stored.set(key, value),
+  removeItem: (key: string) => void stored.delete(key),
+};
+
 function connect(server: Server): SessionStore {
   const agent: DesktopProtocolAgent = new DesktopProtocolAgent(server, (event) => {
     if (event.kind === 'event' || event.kind === 'turn_done') store.receive(event as AgentEvt);
     else if (event.kind === 'connected' && event.reconnected) store.reconnected();
   });
-  const store = new SessionStore(() => ({
+  const host = (): SessionHost => ({
     agent: {
       createSession: async ({ cwd }) => ({ sessionId: await agent.createThread(cwd) }),
       start: ({ sessionId, ...args }) => agent.start({ threadId: sessionId, ...args }),
@@ -130,7 +147,8 @@ function connect(server: Server): SessionStore {
         return { history: [], thread, activity: agent.activity(id) };
       },
     },
-  }));
+  });
+  const store = new SessionStore(host, storage);
   return store;
 }
 
@@ -146,6 +164,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 let server: Server;
 let store: SessionStore;
 beforeEach(() => {
+  stored = new Map();
   server = new Server();
   server.addThread('A', '/repo/a');
   server.addThread('B', '/repo/b');
@@ -530,6 +549,121 @@ describe('unsent conversations', () => {
   });
 });
 
+describe('a payment', () => {
+  it('is noted without a claim about how often it was allowed', async () => {
+    expect(PAYMENT_ACTION).toBe(CORE_PAYMENT_ACTION);
+    const a = await run('A', 'one');
+    for (const [requestId, tool] of [
+      ['pay', PAYMENT_ACTION],
+      ['bash', 'Bash'],
+    ] as const) {
+      server.askApproval('A', a.turnId, requestId, tool);
+      await store.approve(a.key, requestId, 'allow');
+    }
+    const notes = store.active()!.messages.flatMap((m) => (m.role === 'system' ? [m.text] : []));
+    expect(notes).toEqual(['payment.send · Allowed', 'Bash · Allowed once']);
+  });
+});
+
+describe('the mode a session reopens in', () => {
+  /** Opens as the screen does: read, then given the settings defaults. */
+  async function reopen(threadId: string, defaults: { mode?: AgentMode }) {
+    await store.open(threadId);
+    const { key, mode } = store.active()!;
+    store.configure(key, defaults);
+    return { key, atOnce: mode, mode: store.active()!.mode };
+  }
+  async function openOthers() {
+    for (let i = 0; i < 25; i++) {
+      server.addThread(`idle-${i}`);
+      await store.open(`idle-${i}`);
+    }
+    expect(store.byThread('A')).toBeUndefined();
+  }
+
+  it('is never looser than it was left in, however it was forgotten', async () => {
+    const { key } = await reopen('A', { mode: 'acceptEdits' });
+    await store.send(key, 'one');
+    server.end('A');
+    store.edit(key, { mode: 'plan' }); // after the last turn, so no turn has it
+    await openOthers();
+    // Before the settings are read as well as after.
+    expect(await reopen('A', { mode: 'acceptEdits' })).toMatchObject({
+      atOnce: 'plan',
+      mode: 'plan',
+    });
+
+    store = connect(server); // the window was reloaded, or the app restarted
+    expect(await reopen('A', { mode: 'bypassPermissions' })).toMatchObject({
+      atOnce: 'plan',
+      mode: 'plan',
+    });
+    await store.send(store.active()!.key, 'two');
+    expect(server.sent('turn/start').at(-1)).toMatchObject({ input: { mode: 'plan' } });
+  });
+
+  it('takes the last turn’s mode when nothing was chosen since', async () => {
+    const plan = userMessage({ text: 'from another window', mode: 'plan' });
+    server.threads.get('A')!.turns.push(
+      { id: 't1', threadId: 'A', status: 'completed', startedAt: '', items: [plan] },
+      // A review action carries no mode of its own.
+      { id: 't2', threadId: 'A', status: 'completed', startedAt: '', items: [] },
+    );
+    const { key, mode } = await reopen('A', { mode: 'acceptEdits' });
+    expect(mode).toBe('plan');
+    // A choice counts until a later turn runs in another mode somewhere else.
+    store.edit(key, { mode: 'acceptEdits' });
+    store = connect(server);
+    expect(await reopen('A', { mode: 'acceptEdits' })).toMatchObject({ mode: 'acceptEdits' });
+    server.threads
+      .get('A')!
+      .turns.push({ id: 't3', threadId: 'A', status: 'completed', startedAt: '', items: [plan] });
+    store = connect(server);
+    expect(await reopen('A', { mode: 'acceptEdits' })).toMatchObject({ mode: 'plan' });
+  });
+
+  it('counts a choice made before the first turn, even if that never started', async () => {
+    const key = store.startDraft({ cwd: '/repo' });
+    store.edit(key, { mode: 'plan' });
+    server.on['turn/start'] = () => {
+      throw new Error('offline');
+    };
+    expect(await store.send(key, 'one')).toBe(false);
+    const { threadId } = store.active()!;
+    store = connect(server);
+    expect(await reopen(threadId!, { mode: 'acceptEdits' })).toMatchObject({ mode: 'plan' });
+  });
+
+  it('keeps a stricter default, and forgets a session that was removed', async () => {
+    const { key } = await reopen('A', {});
+    store.edit(key, { mode: 'bypassPermissions' });
+    store = connect(server);
+    expect(await reopen('A', { mode: 'default' })).toMatchObject({
+      atOnce: 'default',
+      mode: 'default',
+    });
+    store.edit(store.active()!.key, { mode: 'plan' });
+    store.remove('A');
+    expect(stored.size).toBe(0);
+  });
+});
+
+describe('isUntouched', () => {
+  it('notices typing, sending and switching, but not what the agent does', async () => {
+    const { key } = await run('A', 'one');
+    const before = store.active();
+    server.say('A', before!.activeTurnId!, 'more');
+    server.end('A');
+    expect(isUntouched(before, store.active())).toBe(true);
+    store.edit(key, { draft: 'typing' });
+    expect(isUntouched(before, store.active())).toBe(false);
+    await store.send(key, 'typing'); // which empties the composer again
+    expect(isUntouched(before, store.active())).toBe(false);
+    await store.open('B');
+    expect(isUntouched(before, store.active())).toBe(false);
+  });
+});
+
 function approvalItem(threadId: string, turnId: string, requestId: string) {
   return {
     kind: 'approval',
@@ -540,6 +674,6 @@ function approvalItem(threadId: string, turnId: string, requestId: string) {
     cwd: '/repo',
     since: '2026-12-22T00:00:00.000Z',
     toolName: 'Bash',
-    reason: 'run it',
+    reason: 'requires approval: pnpm test',
   } satisfies AttentionItem;
 }
