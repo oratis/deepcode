@@ -20,8 +20,8 @@ import type { PaymentOption, PaymentQuote } from './x402.js';
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const ZERO_ADDRESS = /^0x0{40}$/;
-/** How OKX writes an address on X Layer. It is the same account. */
-const XKO_ADDRESS = /^xko(?=[0-9a-fA-F]{40}$)/i;
+/** `XKO` is how OKX writes an address on X Layer. It is the same account. */
+const PAYER = /^(?:0x|xko)([0-9a-f]{40})$/i;
 
 /** What signs: a program of the user's, or the wallet extension in their browser. */
 export type PaymentSigner = SignerProgram | { wallet: 'okx' };
@@ -29,7 +29,7 @@ export type PaymentSigner = SignerProgram | { wallet: 'okx' };
 export interface PaymentPolicy {
   /** By network, then token, each in the order of the settings: the order of preference. */
   assets: PaymentAsset[];
-  /** Always in the `0x` form, which is what gets signed. */
+  /** `0x` and lower case: some servers refuse mixed case that is not a valid checksum. */
   payer: string;
   signer: PaymentSigner;
   maxPerPayment: bigint;
@@ -84,7 +84,8 @@ export function resolvePaymentPolicy(
     if (tokens.length > 0 && !assets.some((row) => row.network === network))
       problems.push(`payments.tokens has no token that DeepCode knows on ${network}`);
 
-  const payer = typeof raw.payer === 'string' ? raw.payer.replace(XKO_ADDRESS, '0x') : undefined;
+  const account = typeof raw.payer === 'string' && PAYER.exec(raw.payer)?.[1];
+  const payer = account && `0x${account.toLowerCase()}`;
   if (!isAddress(payer)) problems.push('payments.payer must be a 0x or XKO address');
   const signer = resolveSigner(raw, home);
   if ('problem' in signer) problems.push(signer.problem);

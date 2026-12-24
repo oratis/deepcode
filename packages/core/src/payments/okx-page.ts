@@ -2,13 +2,7 @@
 // summary, the payer from the settings and a row of the asset table.
 
 import type { PaymentAsset } from './assets.js';
-
-export interface OkxPage {
-  nonce: string;
-  payer: string;
-  asset: PaymentAsset;
-  summary: string;
-}
+import type { OkxSignOptions } from './okx-wallet.js';
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
@@ -41,7 +35,10 @@ function chainOf({ network, chainId, networkName }: PaymentAsset) {
   };
 }
 
-export function okxPage({ nonce, payer, asset, summary }: OkxPage): string {
+export function okxPage(
+  { payer, asset, summary, units }: Pick<OkxSignOptions, 'payer' | 'asset' | 'summary' | 'units'>,
+  nonce: string,
+): string {
   const data = escape(JSON.stringify({ payer, chain: chainOf(asset) }));
   return `<!doctype html>
 <html lang="en">
@@ -61,7 +58,7 @@ export function okxPage({ nonce, payer, asset, summary }: OkxPage): string {
 <main id="payment" data-payment="${data}">
   <h1>DeepCode asks you to sign a payment</h1>
   <p><strong>${escape(summary)}</strong></p>
-  <p>Paid from ${escape(payer)}. It cannot be undone. OKX Wallet shows the amount and the recipient again; sign only if they are the same.</p>
+  <p>Paid from ${escape(payer)}. It cannot be undone. OKX Wallet shows the amount and the recipient again; sign only if they are the same. It may write the amount in the token’s smallest unit, as ${escape(units)}.</p>
   <p><button id="sign">Sign with OKX Wallet</button> <button id="cancel">Do not pay</button></p>
   <p id="status" role="status"></p>
 </main>
@@ -89,7 +86,7 @@ export const OKX_PAGE_SCRIPT = `
   var plain = function (address) { return String(address).toLowerCase().replace(/^xko/, '0x'); };
   var say = function (text) { status.textContent = text; };
   var done = function (text) { say(text); sign.disabled = cancel.disabled = true; };
-  var gone = 'DeepCode is no longer waiting for this payment. Nothing was sent.';
+  var gone = 'DeepCode is no longer waiting here. Look there for what became of this payment.';
 
   async function send(action, body) {
     var answer;
@@ -109,14 +106,17 @@ export const OKX_PAGE_SCRIPT = `
   }
 
   async function useNetwork(wallet) {
+    var use = {
+      method: 'wallet_switchEthereumChain',
+      params: [{ chainId: payment.chain.chainId }],
+    };
     try {
-      await wallet.request({
-        method: 'wallet_switchEthereumChain',
-        params: [{ chainId: payment.chain.chainId }],
-      });
+      await wallet.request(use);
     } catch (error) {
       if (!error || error.code !== 4902) throw error;
       await wallet.request({ method: 'wallet_addEthereumChain', params: [payment.chain] });
+      // Adding a network does not have to select it.
+      await wallet.request(use);
     }
   }
 

@@ -132,7 +132,8 @@ Three parties must not be able to spend: the **server** that wrote the quote, th
   limit, and passes everything that came from a server on stdin.
 - **With `wallet: "okx"` it serves one page on the loopback address instead.** The
   page exists while one approved payment waits, for at most three minutes. Its port
-  is random and its address holds 256 random bits; requests with another `Host` or
+  is random and its address holds 256 random bits (other users of the computer can
+  see it in the process list while the browser is being opened); requests with another `Host` or
   `Origin` get a 404, and the page loads nothing from elsewhere. A program or web
   page that does get in can read or cancel this one payment, or make it fail with a
   wrong signature; it cannot sign. OKX Wallet asks on its own screen, so unlike a

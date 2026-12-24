@@ -8,6 +8,7 @@ import {
   fakeSigner,
   option,
   PAYER,
+  PAYER_READ,
   paymentsConfig,
   PAY_TO,
   quote,
@@ -89,7 +90,7 @@ describe('payment broker', () => {
       accepted: option(),
       payload: {
         signature: SPEC_SIGNATURE,
-        authorization: { from: PAYER, to: PAY_TO, value: '10000', validAfter: '0' },
+        authorization: { from: PAYER_READ, to: PAY_TO, value: '10000', validAfter: '0' },
       },
     });
     const { authorization } = payload.payload;
@@ -132,13 +133,13 @@ describe('payment broker', () => {
       {
         reason:
           `Pay 0.01 USDC on Base Sepolia (testnet) to ${PAY_TO} for "${URL_}". ` +
-          `Paid from ${PAYER}. It cannot be undone. Last 24 hours: 0 of 1 USD used. ` +
+          `Paid from ${PAYER_READ}. It cannot be undone. Last 24 hours: 0 of 1 USD used. ` +
           'This approves one payment only, even if you choose "always".',
         input: {
           amount: '0.01 USDC',
           network: 'Base Sepolia (testnet), eip155:84532',
           payTo: PAY_TO,
-          payer: PAYER,
+          payer: PAYER_READ,
           url: URL_,
         },
       },
@@ -282,7 +283,7 @@ describe('payment broker', () => {
       const text = await payment.finish(outcome);
       expect(text).toContain(mention);
       expect(text).toMatch(/money may (already|still) be spent/);
-      expect(text).toContain(PAYER);
+      expect(text).toContain(PAYER_READ);
       expect(from.openPaymentWarning()).toBeUndefined();
       expect((await entries()).at(-1)).toMatchObject({ state });
     }
@@ -343,8 +344,9 @@ describe('OKX Wallet', () => {
     };
     before?.();
     seen.push(typedData);
-    await send('signature', { attempt, signature: SPEC_SIGNATURE });
+    return (await send('signature', { attempt, signature: SPEC_SIGNATURE })).status;
   };
+  type Validity = { validBefore: string; nonce: string };
   let seen: Record<string, unknown>[];
   beforeEach(() => void (seen = []));
   const okx = (openBrowser: PaymentBrokerOptions['openBrowser'], more: PaymentsConfig = {}) =>
@@ -356,20 +358,20 @@ describe('OKX Wallet', () => {
       http(quote(URL_, onXLayer())),
     );
     expect(asked[0]!.reason).toContain(
-      `Pay 0.01 USDT0 on X Layer (REAL MONEY) to ${PAY_TO} for "${URL_}". Paid from ${PAYER}.`,
+      `Pay 0.01 USDT0 on X Layer (REAL MONEY) to ${PAY_TO} for "${URL_}". Paid from ${PAYER_READ}.`,
     );
     expect(asked[0]!.reason).toContain('where OKX Wallet asks you to sign');
-    expect(asked[0]!.input).toMatchObject({ amount: '0.01 USDT0', payer: PAYER });
+    expect(asked[0]!.input).toMatchObject({ amount: '0.01 USDT0', payer: PAYER_READ });
     // What the wallet was given is what the server gets.
     const { authorization } = payment.payload.payload as { authorization: { from: string } };
-    expect(authorization.from).toBe(PAYER);
+    expect(authorization.from).toBe(PAYER_READ);
     expect(seen).toEqual([
       expect.objectContaining({
         domain: { name: 'USD₮0', version: '1', chainId: 196, verifyingContract: TOKEN },
         message: authorization,
       }),
     ]);
-    expect(await entries()).toMatchObject([{ state: 'signed', asset: TOKEN, payer: PAYER }]);
+    expect(await entries()).toMatchObject([{ state: 'signed', asset: TOKEN, payer: PAYER_READ }]);
     expect(await signer.runs()).toBe(0);
   });
 
@@ -388,14 +390,31 @@ describe('OKX Wallet', () => {
     const { payload } = await paid(later, http(quote(URL_, onXLayer())));
     const { authorization } = payload.payload as { authorization: { validBefore: string } };
     expect(Number(authorization.validBefore)).toBe(Math.floor(now / 1000) + 60);
-    now -= 170_000;
-    const clock = broker(
-      { now: () => now, openBrowser: (url) => void sign(() => (now += 59_000))(url) },
+  });
+
+  it('sends the authorization that was signed, after one that took too long', async () => {
+    let now = Date.now();
+    const refusals: number[] = [];
+    const slow = broker(
+      {
+        now: () => now,
+        openBrowser: (url) =>
+          void (async () => {
+            refusals.push(await sign(() => (now += 59_000))(url));
+            refusals.push(await sign()(url));
+          })(),
+      },
       config,
     );
-    expect(await refused(clock, http(quote(`${URL_}2`, onXLayer()), `${URL_}2`))).toContain(
-      'longer than the 60 s',
-    );
+    const { payload } = await paid(slow, http(quote(URL_, onXLayer())));
+    expect(refusals).toEqual([400, 204]);
+    const { authorization } = payload.payload as { authorization: unknown };
+    expect(seen.map((data) => data.message)).toEqual([
+      expect.not.objectContaining({ validBefore: (seen[1]!.message as Validity).validBefore }),
+      authorization,
+    ]);
+    // Only one of the two could ever be redeemed.
+    expect(new Set(seen.map((data) => (data.message as Validity).nonce)).size).toBe(1);
   });
 
   it('gives the amount back when nobody signs', async () => {
@@ -439,7 +458,7 @@ describe('host settings', () => {
     expect(await port.authorize(http())).toMatchObject({ paid: true });
     expect(approve).toHaveBeenCalledTimes(1);
     expect(await new PaymentLedger(directory).entries()).toMatchObject([
-      { payer: PAYER, sessionId: 'one', state: 'signed' },
+      { payer: PAYER_READ, sessionId: 'one', state: 'signed' },
     ]);
     expect(runtimePayments({ layers: { project: { payments: config } } }, '/data')).toBeUndefined();
   });

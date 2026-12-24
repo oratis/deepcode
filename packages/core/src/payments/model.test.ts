@@ -13,7 +13,7 @@ import {
   fakeSigner,
   option,
   paymentsConfig,
-  PAYER,
+  PAYER_READ,
   PAY_TO,
   quote,
   receipt,
@@ -171,7 +171,7 @@ describe('model requests that ask for payment', () => {
         `up to 0.03 USDC in total and 0.03 USDC per request, on Base Sepolia (testnet) to ${PAY_TO}.`,
     );
     expect(verdict.reason).not.toContain('SAY YES');
-    const paid = { channel: 'model', state: 'settled', sessionId: session.id, payer: PAYER };
+    const paid = { channel: 'model', state: 'settled', sessionId: session.id, payer: PAYER_READ };
     expect(await ledger()).toMatchObject([paid, paid, paid]);
     expect(paidHits()).toHaveLength(3);
 

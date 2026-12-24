@@ -72,7 +72,7 @@ describe('deepcode payments', () => {
     const { code, out } = await run([]);
     expect(code).toBe(0);
     expect(out).toMatch(/^Payments: off\n/);
-    expect(out).not.toContain(PAYER);
+    expect(out.toLowerCase()).not.toContain(PAYER.toLowerCase());
   });
 
   it('shows limits and use, without the signer arguments', async () => {
@@ -111,7 +111,7 @@ describe('deepcode payments', () => {
     const { out } = await run(['status']);
     expect(out).toMatch(/^Payments: on\n/);
     expect(out).toContain('USDT0 on X Layer (REAL MONEY), USDC on X Layer (REAL MONEY)');
-    expect(out).toContain(`payer     : ${PAYER}`);
+    expect(out).toContain(`payer     : ${PAYER.toLowerCase()}`);
     expect(out).toContain('signer    : OKX Wallet, in your browser');
     expect(JSON.parse((await run(['status'], true)).out)).toMatchObject({
       ready: true,

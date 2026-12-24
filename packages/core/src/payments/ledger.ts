@@ -138,10 +138,13 @@ export class PaymentLedger {
 
   /**
    * A link in place of the file could lead to `/dev/null`, where every payment is
-   * the first one, or to a file that is not ours to cut short.
+   * the first one, or to a file that is not ours to cut short. Opening a pipe
+   * would wait for its other end, unless told not to.
    */
   private async open<T>(flags: number, use: (file: FileHandle) => Promise<T>): Promise<T> {
-    const file = await open(this.path, flags | (constants.O_NOFOLLOW ?? 0), 0o600);
+    // Windows has neither flag.
+    const { O_NOFOLLOW = 0, O_NONBLOCK = 0 } = constants;
+    const file = await open(this.path, flags | O_NOFOLLOW | O_NONBLOCK, 0o600);
     try {
       if (!(await file.stat()).isFile()) throw new Error('the payment ledger is not a plain file');
       return await use(file);
