@@ -1,13 +1,13 @@
 // Model requests through a gateway that answers HTTP 402.
 // Plan: docs/WEB3_PAYMENTS_PLAN.md §4.5
 //
-// The provider's SDK retries some failures by itself. A retry must never pay a
-// second time, so whatever goes wrong once a gateway has asked for money comes
-// back as a 402 of our own, which the SDK does not retry.
+// The provider retries some failures by itself. A retry must never pay a second
+// time, so whatever goes wrong once a gateway has asked for money comes back as
+// a 402 of our own, which the provider does not retry.
 
 import type { Fetch, PaymentPort } from './port.js';
 
-/** Time to the response headers, as in the OpenAI SDK, whose own timer is off. */
+/** Time to the response headers, as in the provider, whose own timer is off. */
 const HEADERS_TIMEOUT_MS = 10 * 60_000;
 
 /** The money may be gone and the answer did not arrive. */

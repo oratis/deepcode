@@ -3,7 +3,8 @@ import { modelInfo, type ProviderId } from './catalog.js';
 // Spec: docs/DEVELOPMENT_PLAN.md §3.1
 // Effort numbers: docs/design/effort-levels.md §3.2
 
-import OpenAI from 'openai';
+import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
+import { streamChatCompletion, type ChatEndpoint } from './chat-completions.js';
 import type { ContentBlock, StoredMessage, ToolUseBlock } from '../types.js';
 import type { Provider, ProviderResult, ProviderRunOpts } from './types.js';
 export { DEEPSEEK_MODELS, DEFAULT_CONTEXT_WINDOW, contextWindowFor } from './model-metadata.js';
@@ -17,7 +18,7 @@ export interface DeepSeekProviderOpts {
   authToken?: string;
   /** Injected fetch: tests, and requests that may be paid for. */
   fetch?: typeof globalThis.fetch;
-  /** Milliseconds until the response headers; the SDK's default is ten minutes. */
+  /** Milliseconds until the response headers; ten minutes by default. */
   timeout?: number;
 }
 
@@ -27,9 +28,7 @@ export { DEEPSEEK_EFFORT_PARAMS as EFFORT_PARAMS } from './catalog.js';
 export class DeepSeekProvider implements Provider {
   readonly name: ProviderId;
   private readonly maxOutput?: number;
-  private readonly client: OpenAI;
-  private readonly apiKey: string;
-  private readonly baseURL: string;
+  private readonly endpoint: ChatEndpoint;
 
   constructor(opts: DeepSeekProviderOpts) {
     this.name = opts.provider ?? 'deepseek';
@@ -37,21 +36,23 @@ export class DeepSeekProvider implements Provider {
     if (!opts.apiKey && !opts.authToken) {
       throw new Error('DeepSeekProvider requires apiKey or authToken');
     }
-    // Use whichever credential is truthy (treat '' as absent so empty apiKey falls back to authToken).
-    this.apiKey = opts.apiKey || opts.authToken || '';
-    this.baseURL = opts.baseURL ?? 'https://api.deepseek.com/v1';
-    this.client = new OpenAI({
-      apiKey: this.apiKey,
-      baseURL: this.baseURL,
+    if ('document' in globalThis || 'WorkerGlobalScope' in globalThis) {
+      throw new Error('DeepSeekProvider holds an API key and must not run in a browser or webview');
+    }
+    this.endpoint = {
+      // Treat '' as absent, so that an empty apiKey falls back to authToken.
+      // Both are sent as a Bearer token.
+      apiKey: opts.apiKey || opts.authToken || '',
+      baseURL: opts.baseURL ?? 'https://api.deepseek.com/v1',
       fetch: opts.fetch,
       timeout: opts.timeout,
-      // If authToken is set, the OpenAI SDK uses Bearer (correct for our dual-header design).
-    });
+    };
   }
 
   /** Lightweight liveness check — does NOT hit the API, just confirms construction. */
   async ping(): Promise<{ ok: boolean }> {
-    return { ok: this.apiKey.length > 0 && this.baseURL.startsWith('http') };
+    const { apiKey, baseURL } = this.endpoint;
+    return { ok: apiKey.length > 0 && baseURL.startsWith('http') };
   }
 
   async runTurn(opts: ProviderRunOpts): Promise<ProviderResult> {
@@ -70,13 +71,12 @@ export class DeepSeekProvider implements Provider {
       },
     }));
 
-    const stream = await this.client.chat.completions.create(
+    const stream = await streamChatCompletion(
+      this.endpoint,
       {
         model: opts.model,
         // OpenAI's strict generated types don't model DeepSeek-extended shapes — cast at the boundary.
-        messages: messages as unknown as Parameters<
-          typeof this.client.chat.completions.create
-        >[0]['messages'],
+        messages: messages as unknown as ChatCompletionMessageParam[],
         tools: tools.length > 0 ? tools : undefined,
         max_tokens: Math.min(
           opts.maxTokens ?? 8_192,
@@ -94,7 +94,7 @@ export class DeepSeekProvider implements Provider {
         stream: true,
         stream_options: { include_usage: true },
       },
-      { signal: opts.signal },
+      opts.signal,
     );
 
     let text = '';
