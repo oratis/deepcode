@@ -1,14 +1,16 @@
 // The workspace registry: one JSON file, replaced atomically, changed only
 // while holding a lock that works across processes.
 
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import process from 'node:process';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { durableFile } from '../sessions/lease.js';
-import { WorkspaceError, type WorkspaceRow } from './types.js';
+import { WorkspaceError, type ProcessId, type WorkspaceRow } from './types.js';
 
 export function processAlive(pid: number): boolean {
   try {
@@ -17,6 +19,32 @@ export function processAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
+}
+
+/** When `pid` started, in a form that only serves to compare; nothing if unknown. */
+function processStart(pid: number): string | undefined {
+  try {
+    // The 22nd field, counted from after the name, which may contain anything.
+    if (process.platform === 'linux')
+      return readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').pop()!.split(' ')[19];
+    const env = { ...process.env, LC_ALL: 'C', TZ: 'UTC0' };
+    const args = ['-o', 'lstart=', '-p', String(pid)];
+    return execFileSync('ps', args, { encoding: 'utf8', env, stdio: 'pipe' }).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+let self: ProcessId | undefined;
+export function thisProcess(): ProcessId {
+  return (self ??= { pid: process.pid, start: processStart(process.pid) });
+}
+
+/** Whether that same process still runs. In doubt, it does. */
+export function stillRuns({ pid, start }: ProcessId): boolean {
+  if (!processAlive(pid)) return false;
+  const now = start && processStart(pid);
+  return !now || now === start;
 }
 
 /**

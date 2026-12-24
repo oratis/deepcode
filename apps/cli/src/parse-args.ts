@@ -161,6 +161,11 @@ export function parseArgs(argv: string[]): ParsedArgs {
       case a === 'workspace' && out.positional.length === 0:
         out.workspace = argv.slice(i + 1);
         return out;
+      // Known flags only: a misspelled `trust --remove` must not grant trust.
+      case out.positional[0] === 'trust' && ['--plan-only', '--remove', '--list'].includes(a):
+      case out.positional[0] === 'hooks' && a === '--all':
+        out.positional.push(a);
+        break;
       case a === '-p' || a === '--print':
         out.prompt = next();
         break;
@@ -346,6 +351,7 @@ USAGE
   deepcode app-server                  Run the experimental lifecycle server (JSONL stdio)
   deepcode diagnostics export           Write a redacted app-server support bundle
   deepcode trust [--plan-only]          Trust this directory's project config (hooks/MCP/...)
+  deepcode trust --remove | --list      Take that back, or list trusted directories
   deepcode hooks list|trust|revoke      Review exact project command-hook definitions
   deepcode plugins list [--json]        List installed plugins
   deepcode plugins install <spec>       Install a plugin (gh:owner/repo | name@npm | ./path)

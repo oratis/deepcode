@@ -70,6 +70,8 @@ export interface RunSetupOptions {
   cwd: string;
   /** The `DEEPCODE_*` workspace variables. */
   env: Record<string, string>;
+  /** Variables that hold a provider's key under a name from the settings. */
+  keyNames?: string[];
   sandbox?: SandboxConfig;
   logPath: string;
   signal: AbortSignal;
@@ -86,6 +88,7 @@ export async function runSetup(options: RunSetupOptions): Promise<string | undef
   for (const name of [
     'DEEPSEEK_AUTH_TOKEN',
     ...Object.values(PROVIDERS).map(({ apiKeyEnv }) => apiKeyEnv),
+    ...(options.keyNames ?? []),
   ])
     delete env[name];
 

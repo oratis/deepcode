@@ -238,6 +238,22 @@ describe('helpText', () => {
   });
 });
 
+describe('flags of `trust` and `hooks`', () => {
+  it('reach the command', () => {
+    for (const flag of ['--remove', '--list', '--plan-only'])
+      expect(parseArgs(['trust', flag])).toMatchObject({
+        positional: ['trust', flag],
+        unknownFlags: [],
+      });
+    expect(parseArgs(['hooks', 'trust', '--all']).positional).toEqual(['hooks', 'trust', '--all']);
+  });
+
+  it('are refused when misspelled, which would otherwise grant trust, and elsewhere', () => {
+    expect(parseArgs(['trust', '--remvoe']).unknownFlags).toEqual(['--remvoe']);
+    expect(parseArgs(['plugins', '--remove']).unknownFlags).toEqual(['--remove']);
+  });
+});
+
 describe('--sandbox', () => {
   it('accepts each mode', () => {
     expect(parseArgs(['--sandbox', 'read-only']).sandbox).toBe('read-only');

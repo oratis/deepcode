@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Cancelling a turn while DeepCode waits to repeat a failed model request takes effect at once. It used to wait for the pause to end, up to a minute if the server asked for that.
+- `deepcode trust --remove`, `--list` and `--plan-only`, and `deepcode hooks trust --all`, were rejected as unknown flags, so trust could not be withdrawn from the command line. `trust` and `hooks revoke` now also apply to the data directory in `DEEPCODE_HOME`.
+- `ExitWorktree` deleted a commit made on a detached HEAD that no branch, remote branch or tag contained. It now refuses.
 - `ExitWorktree` could delete untracked files without warning when Git was configured with `status.showUntrackedFiles=no`. It now refuses, as it does for any other uncommitted work.
 - The tool deadline stands still while AskUserQuestion waits for an answer, so a slow reply is no longer cut off after ten minutes.
 

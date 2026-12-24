@@ -69,9 +69,9 @@ packages/api/.env.local
 ```
 
 Only regular files that exist and that Git ignores are copied. Directories,
-patterns, paths leaving the repository and anything reached through a symbolic
-link are refused, and the workspace record says which. Limits: 200 entries and
-50 MB in total.
+patterns, paths leaving the repository, files DeepCode may not read and anything
+reached through a symbolic link are refused, and the workspace record says which.
+The other files are still copied. Limits: 200 entries and 50 MB in total.
 
 ## Setup script
 
@@ -80,7 +80,9 @@ link are refused, and the workspace record says which. Limits: 200 entries and
 ```
 
 The script runs once in each new workspace, inside the sandbox and without the
-model provider's API key. It is limited to 15 minutes.
+model provider's API key, whichever variable your settings keep it in. It is
+limited to 15 minutes. `sandbox.excludedCommands` applies to it as it does to
+Bash: a script made only of such commands runs outside the sandbox.
 
 It runs only after **you approve its exact text**:
 
@@ -93,8 +95,12 @@ deepcode workspace setup "Fix login"        # runs it in an existing workspace
 Trusting the directory does not approve the script. Any change to the text,
 even one character, needs a new approval; until then new workspaces are created
 without it and show `awaiting-trust`. A script from a repository's own settings
-also needs the directory to be trusted. `deepcode hooks revoke` in the main
-checkout withdraws the approval together with that of project hooks.
+also needs the directory to be trusted.
+
+`deepcode hooks revoke` in the main checkout withdraws the approval together with
+that of project hooks, and `deepcode trust --remove` withdraws trust in the
+directory. If `DEEPCODE_HOME` is set, both commands, and `deepcode trust`, change
+that data directory as well as `~/.deepcode`, which CLI sessions read.
 
 If the script fails, the workspace stays usable and is marked `setup-failed`.
 The output is in `~/.deepcode/workspaces/logs/<id>.log`, with the values of
@@ -106,13 +112,29 @@ characters, and secrets the script reads from files, are not replaced.
 Archiving removes the folder and **always keeps the branch**. It never forces.
 It is refused, and nothing changes, while
 
-- there are uncommitted or untracked files,
-- the checkout is on a commit no branch contains,
-- a turn, an open CLI session or a setup script is running in it.
+- there are uncommitted or untracked files. Edits to files marked `skip-worktree`
+  or `assume-unchanged` count, although `git status` hides them,
+- a rebase, merge, cherry-pick, revert or bisect is unfinished,
+- the checkout is on a commit that no branch or tag contains,
+- it has files in a submodule or in another repository Git tracks as one. DeepCode
+  doesn't look inside those, so `status` doesn't count changes there either. Save
+  what you need, delete the folder yourself, then archive,
+- a turn or an open CLI session is running in it, or another DeepCode process is
+  running its setup script.
+
+A setup script started by the same DeepCode process is stopped, but only once
+nothing else stands in the way.
+
+If you renamed the branch, the renamed one is kept. `list` shows the original name
+until you archive.
 
 **Ignored files go with the folder**: `node_modules`, build output, and the
 `.env` that was copied in. Git does not count them as changes, so move anything
 you want to keep.
+
+Git may be unable to delete some files, for example in a read-only folder. The
+workspace then stays in the list with a note: keep what you need, delete the folder
+yourself and archive again.
 
 Nothing is archived or deleted automatically. If you delete a folder yourself,
 the workspace shows as `missing`; archive it to clear the record. A workspace is

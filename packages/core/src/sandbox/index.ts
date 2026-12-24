@@ -3,9 +3,6 @@
 // Spec: docs/DEVELOPMENT_PLAN.md §3.9a
 // Milestone: M3.5
 
-import { promises as fs } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
 import { linkedGitDirs } from './git-guard.js';
 import { resolveSandboxMode, sandboxConfigForMode } from './policy.js';
@@ -83,12 +80,12 @@ export async function wrapBashCommand(args: {
 
   const platform = detectPlatform();
   if (platform === 'macos') {
-    const profile = buildMacOsProfile(config, args.cwd);
-    const profilePath = join(tmpdir(), `deepcode-sb-${process.pid}-${Date.now().toString(36)}.sb`);
-    await fs.writeFile(profilePath, profile, 'utf8');
+    // Inline, not `-f`: a file in $TMPDIR is writable by commands that are
+    // already running, and one of those could replace it before it is read.
+    // Real profiles hit the size limit of sandbox-exec itself before ARG_MAX.
     return {
       command: 'sandbox-exec',
-      args: ['-f', profilePath, '/bin/sh', '-c', args.userCommand],
+      args: ['-p', buildMacOsProfile(config, args.cwd), '/bin/sh', '-c', args.userCommand],
     };
   }
   if (platform === 'linux') {

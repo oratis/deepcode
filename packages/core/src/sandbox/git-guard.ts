@@ -36,27 +36,41 @@ export function findGitGuard(roots: string[]): GitGuard {
   const visit = (dir: string): void => {
     if (dirs.has(dir)) return;
     dirs.add(dir);
-    for (const name of subdirectories(join(dir, 'worktrees'))) visit(join(dir, 'worktrees', name));
+    const linked = subdirectories(join(dir, 'worktrees')).map((name) =>
+      join(dir, 'worktrees', name),
+    );
+    linked.forEach(visit);
+    // `config` can't be changed by a command, so nothing can hide the names in it.
+    for (const [, name] of (read(join(dir, 'config')) ?? '').matchAll(/^\[submodule "(.+)"\]/gm))
+      for (const module of [dir, ...linked].map((d) => join(d, 'modules', name!)))
+        if (isDirectory(module)) visit(module);
     visitModules(join(dir, 'modules'));
   };
-  // Submodule names may contain slashes, so a directory here is either a git
-  // directory or a path component. `config` is the reliable marker: commands
-  // cannot delete it to hide the directory from the next scan.
-  const visitModules = (base: string): void => {
+  // Submodule names may contain slashes, so a directory here is a git directory,
+  // a path component, or a component a command disguised as a git directory by
+  // creating `config` in it. Only descending into all of them finds every one.
+  const visitModules = (base: string, skip: string[] = []): void => {
     for (const name of subdirectories(base)) {
+      if (skip.includes(name)) continue;
       const dir = join(base, name);
-      if (isFile(join(dir, 'config')) || isFile(join(dir, 'HEAD'))) visit(dir);
-      else visitModules(dir);
+      const marked = isFile(join(dir, 'config')) || isFile(join(dir, 'HEAD'));
+      if (marked) visit(dir);
+      // Large, and a branch may be called `config`.
+      visitModules(dir, marked ? ['objects', 'refs', 'logs'] : skip);
     }
   };
 
   for (const root of roots) {
+    // A bare repository, also after a command has created `.git` in it or moved
+    // HEAD away: `config` is the part it can't touch.
+    if (
+      /^\s*repositoryformatversion\b/m.test(read(join(root, 'config')) ?? '') ||
+      (isFile(join(root, 'HEAD')) && isDirectory(join(root, 'objects')))
+    )
+      visit(root);
     const entry = join(root, '.git');
     const kind = entryAt(entry);
-    if (!kind) {
-      if (isFile(join(root, 'HEAD')) && isDirectory(join(root, 'objects'))) visit(root);
-      continue;
-    }
+    if (!kind) continue;
     if (kind.isDirectory()) {
       visit(entry);
       continue;
@@ -132,10 +146,28 @@ export function gitGuardRules(guard: GitGuard, quote: (path: string) => string):
   const fixed = new Set<string>();
   for (const path of frozen)
     for (let p = dirname(path); p !== dirname(p); p = dirname(p)) fixed.add(p);
+  // Linked worktrees share one rule: with a rule per file, sandbox-exec took
+  // seconds for a few hundred of them and refused to start with more. The names
+  // are not a pattern, because `git worktree add` has to create new ones.
+  const linked = new Set(
+    guard.dirs
+      .filter((dir) => basename(dirname(dir)) === 'worktrees' && isFile(join(dir, 'commondir')))
+      .flatMap((dir) => real(dir) ?? []),
+  );
+  const each = (kind: string, paths: Set<string>): string =>
+    [...paths].map((path) => `(${kind} "${quote(path)}")`).join(' ');
+  const names = CONTROL_NAMES.join('|').replaceAll('.', '\\.');
   return [
-    ...frozen.map((path) => `(deny file-write* (subpath "${quote(path)}"))`),
+    ...frozen
+      .filter((path) => !linked.has(dirname(path)))
+      .map((path) => `(deny file-write* (subpath "${quote(path)}"))`),
+    ...(linked.size
+      ? [
+          `(deny file-write* (require-all (regex #"/worktrees/[^/]+/(${names})$") (require-any ${each('subpath', linked)})))`,
+        ]
+      : []),
     // Renaming a parent would leave room for a replacement with other contents.
-    ...[...fixed].map((path) => `(deny file-write-unlink (literal "${quote(path)}"))`),
+    ...(fixed.size ? [`(deny file-write-unlink ${each('literal', fixed)})`] : []),
   ];
 }
 
@@ -230,8 +262,8 @@ function subdirectories(path: string): string[] {
     return readdirSync(path, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name);
-  } catch {
-    return [];
+  } catch (error) {
+    return absent(error) ?? [];
   }
 }
 
@@ -247,11 +279,16 @@ function isDirectory(path: string): boolean {
   return entryAt(real(path))?.isDirectory() ?? false;
 }
 
-/** What is at `path` itself, links not followed. Unreadable counts as absent. */
+/** What is at `path` itself, links not followed. */
 function entryAt(path: string | undefined) {
   try {
     return path === undefined ? undefined : lstatSync(path);
-  } catch {
-    return undefined;
+  } catch (error) {
+    return absent(error);
   }
+}
+
+/** A command can `chmod` a folder to hide what is in it, so no access is an error. */
+function absent(error: unknown): undefined {
+  if ((error as NodeJS.ErrnoException).code === 'EACCES') throw error;
 }

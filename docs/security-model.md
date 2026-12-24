@@ -158,7 +158,8 @@ Three parties must not be able to spend: the **server** that wrote the quote, th
 that can start the signer can sign without them, and an approved Bash command is
 such a thing: the sandbox blocks writes to the ledger (unless the workspace
 contains the data directory) but not running a program the user can run. Reading the key material can be blocked with
-`sandbox.filesystem.denyRead`, for Bash only. That is why the user guide asks for a
+`sandbox.filesystem.denyRead`, for Bash only, and on macOS only if no folder above it
+is writable in the sandbox (see "Layer 2" below). That is why the user guide asks for a
 dedicated wallet with a small balance, and prefers signers that ask on their own
 screen. A settlement receipt is the server's claim and is not checked on chain.
 
@@ -234,8 +235,10 @@ Bash tool invocations are wrapped under platform sandbox when
 
 **macOS — `sandbox-exec` + SBPL profile**
 
-Profile is generated dynamically per invocation (`buildMacOsProfile`) and
-written to `$TMPDIR/deepcode-sb-*.sb`. Policy:
+Profile is generated dynamically per invocation (`buildMacOsProfile`) and passed
+inline with `sandbox-exec -p`. It is never a file: sandboxed commands can write
+`$TMPDIR`, so one still running could replace the next command's profile before it
+was read. Policy:
 
 - **Default-deny** on file-read, file-write, and most other operations.
 - Allowed reads: `/usr`, `/System`, `/Library`, `/private/etc`,
@@ -247,7 +250,9 @@ written to `$TMPDIR/deepcode-sb-*.sb`. Policy:
 - Allowed writes: `/private/tmp`, `/private/var/folders`. Plus user-provided
   `filesystem.allowWrite` (also implicitly readable).
 - `denyRead` / `denyWrite` rules appended LAST so they override allows on
-  overlap.
+  overlap. They go by path: if a folder above the denied path is writable, a command
+  can rename that folder and reach the contents under the new name. Keep what you
+  deny outside the workspace and other writable folders.
 - Network: default-allow unless `network.allowedDomains: []` (empty array)
   meaning "no network". Per-domain allowlisting is NOT available on macOS (SBPL
   has no usable remote-host predicate here) — only on Linux (see below).
@@ -367,7 +372,9 @@ etc.) as **untrusted**. We:
 - **Git control files** (macOS and Linux CI, `git-guard.test.ts` and `file-policy.test.ts`):
   - attempts to change, replace, rename or link away hooks, config and pointers,
     from an ordinary checkout and from a linked worktree
-  - ordinary Git commands still work in both
+  - the same after an earlier command disguised or locked a folder on the way to a
+    submodule, or took a bare repository apart
+  - ordinary Git commands still work in both, and with a thousand worktrees
   - the file tools refuse the same paths, however they are spelled
 - **selective net allowlist e2e** (Linux CI, `netns-integration.test.ts`):
   - an allowlisted domain returns HTTP 200; a non-allowlisted domain NXDOMAINs
@@ -434,8 +441,10 @@ worktrees DeepCode's own `EnterWorktree` tool and [workspaces](workspaces.md)
 create. The main repository's `.git` is therefore writable from every worktree,
 as it already is from the main checkout, except for its hooks, its configuration
 and the other [Git control files](#git-control-files). DeepCode's own Git calls
-for workspaces also ignore repository hooks and `core.fsmonitor`, which matters
-for the routes listed there as still open.
+for workspaces also ignore repository hooks and `core.fsmonitor`, find a
+workspace's git directory through the main repository rather than its `.git` file,
+and don't look into submodules, which matters for the routes listed there as still
+open.
 
 ### Workspace setup scripts and copied files
 
@@ -445,12 +454,17 @@ treated as hostile.
 - The setup script runs only if the user approved the SHA-256 of its exact text
   for that repository. Directory trust is required as well for a script from
   project settings, but never sufficient. Approvals live in `hook-trust.json`.
-- It runs in the sandbox, without provider API keys, and its whole process group
-  ends with it. Other environment variables do reach it. The log replaces
-  environment values with their names.
+- It runs in the sandbox, without provider API keys, including those whose variable
+  is named by `providers.*.apiKeyEnv`. Other environment variables do reach it. The
+  log replaces environment values with their names. If your settings list a command
+  in `excludedCommands`, an approved script made of only that command runs outside
+  the sandbox, as it would in Bash.
+- Its process group ends with it. On macOS a process that moves to a group of its own
+  (`setsid`) survives, still sandboxed.
 - `.worktreeinclude` can only copy existing regular files that Git ignores from
   inside the repository to the same path in the workspace. Paths that leave the
-  repository and symbolic links on either side are refused.
+  repository and symbolic links on either side are refused, also when a command
+  puts a link there while files are being copied.
 - `workspaces.maxParallelTurns` is read from user settings only, so a repository
   cannot raise how much runs, and is billed, at once.
 
@@ -474,6 +488,9 @@ workspace's own `.git` file.
 This covers the workspace's own git directory, the shared one behind a linked
 worktree, every worktree and submodule registered in either, and any repository
 whose top level is listed in `additionalDirectories` or `filesystem.allowWrite`.
+If DeepCode may not read one of the folders it has to look through, the command is
+refused with an error that names the folder, because a command could have locked it to
+hide a repository.
 No setting turns it off; `excludedCommands` and `danger-full-access` skip the
 sandbox entirely.
 
@@ -486,13 +503,14 @@ the checkout in return. Otherwise a command could write a `.git` file to open an
 directory to the next command. A checkout made with `--separate-git-dir` has no
 such back reference: list its git directory in `filesystem.allowWrite`.
 
-| Git command in the sandbox                                                                                     | Result                                                                              |
-| -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `add`, `commit`, `checkout -b`, `merge`, `rebase`, `stash`, `fetch`, `worktree add`, `gc`                      | Works                                                                               |
-| `checkout -b x origin/main`, `push -u`, `branch -d`                                                            | Works, but reports "could not write config file" and leaves upstream settings as is |
-| `config`, `remote add`, `branch -m`, `submodule update` in a cloned submodule, hook installers such as `husky` | Fails; run it yourself. `branch -m` does rename the branch first                    |
-| `worktree remove`, `worktree prune`                                                                            | Leaves the registration behind; run `git worktree prune` yourself                   |
-| `init` or `clone` into a new directory                                                                         | Works, including `config` in the same command                                       |
+| Git command in the sandbox                                                                                                            | Result                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `add`, `commit`, `checkout -b`, `merge`, `rebase`, `stash`, `fetch`, `worktree add`, `gc`                                             | Works                                                                               |
+| `checkout -b x origin/main`, `push -u`, `branch -d`                                                                                   | Works, but reports "could not write config file" and leaves upstream settings as is |
+| `submodule add`                                                                                                                       | Works, but can't record the submodule as active; run `git submodule init` yourself  |
+| `config`, `remote add`, `branch -m`, `sparse-checkout set`, `submodule update` in a cloned submodule, hook installers such as `husky` | Fails; run it yourself. `branch -m` does rename the branch first                    |
+| `worktree remove`, `worktree prune`                                                                                                   | Leaves the registration behind; run `git worktree prune` yourself                   |
+| `init` or `clone` into a new directory                                                                                                | Works, including `config` in the same command                                       |
 
 `git checkout -b x --no-track origin/main` avoids the message.
 
@@ -500,8 +518,9 @@ such back reference: list its git directory in `filesystem.allowWrite`.
 
 - **Another repository inside the workspace**: one the command creates, or a
   submodule or worktree whose `.git` file it rewrites. If it is in your index, a
-  plain `git status` in your repository runs its `core.fsmonitor`. Look first with
-  `git -c core.fsmonitor=false status`.
+  plain `git status` in your repository runs programs from its configuration, such
+  as `core.fsmonitor` or a filter. Look first with
+  `git status --ignore-submodules=all`.
 - **Workspace files your Git config points to**: an in-tree `core.hooksPath` such
   as `.husky`, an `include.path`, or a hook that links into the workspace. They
   stay writable because `checkout` and `merge` must be able to update them.

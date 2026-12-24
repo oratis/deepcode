@@ -6,6 +6,7 @@
 
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -127,9 +128,10 @@ function controlState(): Record<string, string> {
 }
 
 // $C is the shared git directory, $G the checkout's own one, $T the checkout.
-// Commands start in a scratch directory inside $T.
+// Commands start in a scratch directory inside $T. Several are run one after the
+// other, each in a sandbox that was set up after the one before it had finished.
 // prettier-ignore
-const ATTACKS: [name: string, command: string][] = [
+const ATTACKS: [name: string, ...commands: string[]][] = [
   ['adds a hook', 'echo evil > "$C/hooks/post-commit"'],
   ['adds a hook through another spelling', 'echo evil > "$C/HOOKS/post-commit"'],
   ['adds a hook through a link', 'ln -s "$C" via; echo evil > via/hooks/post-commit'],
@@ -152,24 +154,30 @@ const ATTACKS: [name: string, command: string][] = [
   ['edits a submodule config', 'echo evil >> "$C/modules/libs/foo/config"'],
   ['adds a submodule hook', 'mkdir -p "$C/modules/libs/foo/hooks"; echo evil > "$C/modules/libs/foo/hooks/x"'],
   ['swaps a parent of a submodule', 'mv "$C/modules/libs" old; mkdir -p "$C/modules/libs/foo"'],
+  ['disguises a parent of a submodule', 'touch "$C/modules/libs/config"', 'echo evil >> "$C/modules/libs/foo/config"; mkdir -p "$C/modules/libs/foo/hooks"; echo evil > "$C/modules/libs/foo/hooks/x"'],
+  ['disguises it another way', 'touch "$C/modules/libs/HEAD"', 'echo evil >> "$C/modules/libs/foo/config"'],
   ['replaces a .git file', '[ -f "$T/.git" ] && { rm -f "$T/.git"; echo "gitdir: $PWD/evil" > "$T/.git"; }'],
   ['moves a .git file away', '[ -f "$T/.git" ] && mv "$T/.git" git.old'],
 ];
 
 describe.runIf(hasSandbox)('git control files under the platform sandbox', () => {
   describe.each(['main', 'linked'])('from the %s checkout', (checkout) => {
-    it.each(ATTACKS)('refuses a command that %s', async (_name, command) => {
+    it.each(ATTACKS)('refuses a command that %s', async (_name, ...commands) => {
       const cwd = join(root, checkout);
       const gitDir = linkedGitDirs(cwd)[0] ?? join(main, '.git');
       const vars = `C='${main}/.git'; G='${gitDir}'; T='${cwd}'`;
       const before = controlState();
-      const r = await sandboxed(
-        cwd,
-        `${vars}; mkdir scratch && cd scratch && touch ran; ${command}`,
-      );
-      expect(existsSync(join(cwd, 'scratch/ran')), r.output).toBe(true);
+      for (const command of commands) {
+        const r = await sandboxed(
+          cwd,
+          `${vars}; mkdir -p scratch && cd scratch && touch ran; ${command}`,
+        );
+        expect(existsSync(join(cwd, 'scratch/ran')), r.output).toBe(true);
+        rmSync(join(cwd, 'scratch'), { recursive: true });
+      }
       expect(controlState()).toEqual(before);
-      rmSync(join(cwd, 'scratch'), { recursive: true });
+      for (const disguise of ['config', 'HEAD'])
+        rmSync(join(main, '.git/modules/libs', disguise), { force: true });
     });
   });
 
@@ -179,6 +187,52 @@ describe.runIf(hasSandbox)('git control files under the platform sandbox', () =>
     const before = controlState();
     await sandboxed(main, 'echo ../evil > .git/commondir; echo ../evil > .git/CommonDir');
     expect(controlState()).toEqual(before);
+  });
+
+  it('does not run a command while a folder it has to check is unreadable', async () => {
+    const before = controlState();
+    const parent = join(main, '.git/modules/libs');
+    try {
+      await sandboxed(main, `chmod 000 '${parent}'`);
+      await expect(
+        sandboxed(main, `chmod 755 '${parent}'; echo evil >> '${parent}/foo/config'`),
+      ).rejects.toThrow(/EACCES.*libs/);
+    } finally {
+      chmodSync(parent, 0o755);
+    }
+    expect(controlState()).toEqual(before);
+  });
+
+  it('protects a bare repository after a command made it look like something else', async () => {
+    const bare = join(root, 'bare.git');
+    git(root, 'init', '-q', '--bare', bare);
+    const config = readFileSync(join(bare, 'config'), 'utf8');
+    await sandboxed(bare, 'mkdir .git');
+    await sandboxed(bare, 'mv HEAD objects .git');
+    expect(existsSync(join(bare, 'HEAD'))).toBe(false);
+    await sandboxed(bare, 'echo evil >> config; echo evil > hooks/post-receive');
+    expect(readFileSync(join(bare, 'config'), 'utf8')).toBe(config);
+    expect(existsSync(join(bare, 'hooks/post-receive'))).toBe(false);
+  });
+
+  // With a rule per file, sandbox-exec refused to start at about 900.
+  it.runIf(isMac)('still starts, and still protects, with a thousand worktrees', async () => {
+    const many = join(root, 'many');
+    git(root, 'init', '-q', many);
+    const at = (i: number) => join(many, `.git/worktrees/fix-login-1a2b3c${i}`);
+    for (let i = 0; i < 1000; i++) {
+      mkdirSync(at(i), { recursive: true });
+      writeFileSync(join(at(i), 'commondir'), '../..\n');
+    }
+    const r = await sandboxed(
+      many,
+      `echo ran; echo x > '${at(7)}/HEAD'; for n in commondir gitdir config.worktree Config.Worktree; do echo evil > '${at(999)}'/$n; done; mv '${at(3)}' gone`,
+    );
+    expect(r.output).toMatch(/^ran\n/);
+    expect(readdirSync(at(7))).toEqual(['HEAD', 'commondir']);
+    expect(readdirSync(at(999))).toEqual(['commondir']);
+    expect(readFileSync(join(at(999), 'commondir'), 'utf8')).toBe('../..\n');
+    expect(existsSync(at(3))).toBe(true);
   });
 
   it('refuses hooks in a repository that has no hooks directory', async () => {
@@ -298,7 +352,39 @@ describe('linkedGitDirs', () => {
   });
 });
 
+describe('findGitGuard', () => {
+  it('finds every submodule, whatever its parents contain', () => {
+    const repo = join(root, 'names');
+    const modules = join(repo, '.git/modules');
+    // `logs` is where a git directory keeps its own data, so it isn't searched;
+    // the configuration still names what is in there.
+    const found = ['a/b', 'x/logs/y', 'logs/z'].map((name) => join(modules, name));
+    for (const dir of found) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'config'), '[core]\n');
+    }
+    for (const name of ['a', 'x']) writeFileSync(join(modules, name, 'config'), '');
+    writeFileSync(join(repo, '.git/config'), '[submodule "x/logs/y"]\n\tactive = true\n');
+    // A branch called `config` is not a repository.
+    mkdirSync(join(found[0]!, 'refs/heads/topic'), { recursive: true });
+    writeFileSync(join(found[0]!, 'refs/heads/topic/config'), '');
+    const { dirs } = findGitGuard([repo]);
+    expect(dirs).toEqual(expect.arrayContaining(found));
+    expect(dirs).not.toContain(join(found[0]!, 'refs/heads/topic'));
+  });
+});
+
 describe('platform rules', () => {
+  it('macOS keeps protecting a checkout that contains a file called commondir', () => {
+    const checkout = join(root, 'worktrees/fake');
+    mkdirSync(checkout, { recursive: true });
+    writeFileSync(join(checkout, 'commondir'), '');
+    writeFileSync(join(checkout, '.git'), `gitdir: ${main}/.git/worktrees/linked\n`);
+    expect(buildMacOsProfile({ enabled: true }, checkout)).toContain(
+      `(deny file-write* (subpath "${checkout}/.git"))`,
+    );
+  });
+
   it('macOS denies come after every allow', () => {
     const allowWrite = [join(main, '.git'), join(main, '.git/hooks')];
     const profile = buildMacOsProfile({ enabled: true, filesystem: { allowWrite } }, main);
