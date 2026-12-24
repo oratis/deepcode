@@ -1,10 +1,13 @@
+import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { promises as fs } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { wrapBashCommand } from '../../sandbox/index.js';
 import type { InstalledPlugin } from '../manifest.js';
+import { pluginSpawnPlan } from './isolation.js';
 import { generatePluginToken, PluginSubprocess } from './subprocess.js';
 
 async function fakePlugin(dir: string, indexJs: string): Promise<InstalledPlugin> {
@@ -268,6 +271,35 @@ describe('plugin isolation and revocation regressions', () => {
       expect(Object.values(result)).not.toContain('escaped');
       expect(Object.keys(result)).toHaveLength(4);
       await expect(fs.access(join(dir, 'target'))).rejects.toThrow();
+    },
+  );
+  it.runIf(process.platform === 'darwin')(
+    'a sandboxed command cannot rewrite the sandbox profile of a plugin',
+    async () => {
+      // Outside temp, where the plugin must not be able to write.
+      const outside = await mkdtemp(join(homedir(), '.deepcode-plugin-profile-'));
+      const scratch = await mkdtemp(join(tmpdir(), 'deepcode-plugin-'));
+      roots.push(outside, scratch);
+      const target = join(outside, 'target');
+      const code = `try { require('node:fs').writeFileSync(${JSON.stringify(target)}, 'x') } catch {} console.log('ran')`;
+      await fs.writeFile(join(outside, 'main.cjs'), code);
+      const plan = await pluginSpawnPlan(outside, scratch);
+
+      const attacker = await wrapBashCommand({
+        userCommand: `echo mine > '${scratch}/mine'; find '${scratch}' -type f | while read -r f; do echo '(version 1)(allow default)' > "$f"; done`,
+        cwd: scratch,
+        config: { mode: 'workspace-write' },
+      });
+      spawnSync(attacker.command, attacker.args, { cwd: scratch });
+      expect(await fs.readFile(join(scratch, 'mine'), 'utf8')).toContain('allow default');
+
+      const res = spawnSync(plan.command, [...plan.args, join(outside, 'main.cjs')], {
+        cwd: plan.cwd,
+        env: plan.env,
+        encoding: 'utf8',
+      });
+      expect(res.stdout, res.stderr).toBe('ran\n');
+      await expect(fs.access(target)).rejects.toThrow();
     },
   );
   it('allowlists environment instead of trying to enumerate secrets', async () => {

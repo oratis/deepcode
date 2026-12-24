@@ -420,6 +420,26 @@ it('closes the connection when the turn is cancelled during the answer', async (
   expect(bodies).toHaveLength(1);
 });
 
+it.each(['sk-secret\nsecond line', 'sk-secret\r', 'sk-\0secret'])(
+  'does not repeat a key that cannot be sent (%j)',
+  async (apiKey) => {
+    const error = await failure(run({}, { apiKey }));
+    expect(error.message).toContain('The API key contains a line break');
+    expect(`${error.stack}${String(error.cause)}`).not.toContain('secret');
+    expect(heads).toEqual([]);
+  },
+);
+
+it('is repeated even when the broken answer cannot be cancelled', async () => {
+  let calls = 0;
+  const flaky: typeof fetch = async (...args) => {
+    if (++calls > 1) return fetch(...args);
+    const body = new ReadableStream({ cancel: () => Promise.reject(new TypeError('terminated')) });
+    return new Response(body, { status: 500, headers: SOON });
+  };
+  expect(await run({}, { fetch: flaky })).toMatchObject(HELLO);
+});
+
 it('refuses to hold a key in a browser or webview', () => {
   vi.stubGlobal('window', { document: {} });
   vi.stubGlobal('document', {});

@@ -42,7 +42,7 @@ export async function payForModel<T>(
   const stop = (message: string) => Response.json({ error: { message } }, { status: 402 });
 
   const paying: Fetch = async (url, init) => {
-    // Whatever made the SDK try again, there is one payment per model request.
+    // Whatever made the provider try again, there is one payment per model request.
     if (spent) return stop(spent);
     const bill = await send(url, init);
     // Without a quote it is not a bill: DeepSeek answers 402 for an empty balance.

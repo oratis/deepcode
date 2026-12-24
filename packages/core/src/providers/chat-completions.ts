@@ -76,12 +76,18 @@ export async function streamChatCompletion(
     if (!response && signal?.aborted) throw userAbort(signal);
     if (retries === MAX_RETRIES || (response && !shouldRetry(response)))
       throw response ? await statusError(response) : connectionError(failure);
-    await response?.body?.cancel();
+    // A connection that has just broken cannot be cancelled, and is repeated all the same.
+    await response?.body?.cancel().catch(() => undefined);
     await sleep(pauseBefore(retries, response?.headers), signal);
   }
 }
 
 function requestHeaders(apiKey: string, retries: number): Headers {
+  // `Headers` refuses these too, in an error that repeats the whole key.
+  if (/[\0\r\n]/.test(apiKey))
+    throw new Error(
+      'The API key contains a line break or a NUL character. Check where it comes from.',
+    );
   const { arch, env, platform, version } = process;
   const os = { darwin: 'MacOS', linux: 'Linux', win32: 'Windows' }[platform as string];
   const headers = new Headers({

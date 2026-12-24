@@ -1,4 +1,4 @@
-import { realpath, mkdir, writeFile, access } from 'node:fs/promises';
+import { realpath, mkdir, access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { SandboxConfig } from '../../config/types.js';
 import { resolveSandboxMode } from '../../sandbox/policy.js';
@@ -46,9 +46,8 @@ export async function pluginSpawnPlan(plugin: string, scratch: string, sandbox?:
       '(allow file-read* file-write* (literal "/dev/null"))',
       `(allow file-read* file-write* (subpath ${quote(home)}) (subpath ${quote(temp)}))`,
     ].join('\n');
-    const path = join(privateRoot, 'sandbox.sb');
-    await writeFile(path, profile, { mode: 0o600 });
-    return { command: '/usr/bin/sandbox-exec', args: ['-f', path, node], env, cwd: directory };
+    // Inline, not `-f`: `scratch` is in $TMPDIR, which sandboxed Bash commands can write.
+    return { command: '/usr/bin/sandbox-exec', args: ['-p', profile, node], env, cwd: directory };
   }
   if (process.platform === 'linux') {
     // A private mount/net/pid namespace; no host root or home bind.
