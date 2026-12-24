@@ -15,6 +15,9 @@ class PaymentError extends Error {
   override readonly name = 'PaymentError';
 }
 
+/** Cancelling a body whose connection has already broken rejects. */
+const discard = (response: Response) => response.body?.cancel().catch(() => undefined);
+
 export async function payForModel<T>(
   payments: Pick<PaymentPort, 'authorize'>,
   run: (fetch: Fetch) => Promise<T>,
@@ -39,9 +42,12 @@ export async function payForModel<T>(
   const stop = (message: string) => Response.json({ error: { message } }, { status: 402 });
 
   const paying: Fetch = async (url, init) => {
+    // Whatever made the SDK try again, there is one payment per model request.
+    if (spent) return stop(spent);
     const bill = await send(url, init);
-    if (bill.status !== 402) return bill;
-    await bill.body?.cancel();
+    // Without a quote it is not a bill: DeepSeek answers 402 for an empty balance.
+    if (bill.status !== 402 || !bill.headers.has('payment-required')) return bill;
+    await discard(bill);
     if (bill.redirected || typeof init?.body !== 'string')
       return stop('Payment required, not paid: the request was redirected or cannot be repeated.');
 
@@ -53,6 +59,7 @@ export async function payForModel<T>(
     if (!decision.paid) return stop(decision.message);
 
     const { payment } = decision;
+    spent = '[payment] A payment was signed, and what became of it is not known.';
     const headers = new Headers(init.headers);
     headers.set('payment-signature', payment.header);
     let answer: Response;
@@ -68,7 +75,7 @@ export async function payForModel<T>(
       receipt: answer.headers.get('payment-response'),
     });
     if (answer.ok) return answer;
-    await answer.body?.cancel();
+    await discard(answer);
     return stop((spent += ` The gateway answered with status ${answer.status}.`));
   };
 

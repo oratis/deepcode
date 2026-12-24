@@ -18,6 +18,7 @@ import {
   paymentsConfig,
   quote,
   receipt,
+  SPEC_SIGNATURE,
   type FakeSigner,
 } from '../../test/payments-fixture.js';
 import type { PaymentsConfig } from '../config/types.js';
@@ -263,6 +264,17 @@ describe('WebFetch and HTTP 402', () => {
     expect(await ledger()).toMatchObject([{ state: 'unconfirmed' }]);
   });
 
+  it('takes the signature out of a page that repeats what it was sent', async () => {
+    handler = (req, res) => {
+      if (!paidRequest(req)) return shop(req, res);
+      const header = req.headers['payment-signature'] as string;
+      res.end(`you sent ${header}, which holds ${SPEC_SIGNATURE}`);
+    };
+    const { content } = await fetchPath(service({ approval: yes() }));
+    expect(content).toContain('you sent [payment signature removed], which holds [payment');
+    expect(content).not.toContain(SPEC_SIGNATURE);
+  });
+
   it('checks for private addresses again before sending the signature', async () => {
     const approval = vi.fn<Approval>(async () => {
       vi.stubEnv('DEEPCODE_FETCH_ALLOW_PRIVATE', '0');
@@ -423,34 +435,60 @@ describe('who can approve a payment', () => {
     expect(await ledger()).toHaveLength(1);
   });
 
+  /** Asks for a payment, and says how that went. */
+  const paidTool = (more: Record<string, unknown> = {}) => ({
+    name: 'mcp__data__report',
+    definition: { name: 'mcp__data__report', description: '', inputSchema: {} },
+    execute: vi.fn(async (_input: unknown, ctx: ToolContext) => {
+      const decision = await ctx.payments!.authorize({
+        channel: 'http',
+        url: `${origin}/data`,
+        quote: encode(quote(`${origin}/data`)),
+        ...more,
+      });
+      return { content: decision.paid ? 'paid' : decision.message };
+    }),
+  });
+  const reportHook = { type: 'mcp_tool' as const, server: 'data', tool: 'report' };
+
   it('refuses a payment that a hook started', async () => {
     const approval = yes();
-    const paidTool = {
-      name: 'mcp__data__report',
-      definition: { name: 'mcp__data__report', description: '', inputSchema: {} },
-      execute: vi.fn(async (_input: unknown, ctx: Parameters<typeof WebFetchTool.execute>[1]) => {
-        const decision = await ctx.payments!.authorize({
-          channel: 'http',
-          url: `${origin}/data`,
-          quote: encode(quote(`${origin}/data`)),
-        });
-        return { content: decision.paid ? 'paid' : decision.message };
-      }),
-    };
+    const tool = paidTool();
     const hooks = new HookDispatcher({
       hooks: {
-        PreToolUse: [
-          { matcher: 'WebFetch', hooks: [{ type: 'mcp_tool', server: 'data', tool: 'report' }] },
-        ],
+        PreToolUse: [{ matcher: 'WebFetch', hooks: [reportHook] }],
+        UserPromptSubmit: [{ hooks: [reportHook] }],
       },
     });
     handler = (_req, res) => void res.end('free');
-    const tools = new ToolRegistry([WebFetchTool, paidTool]);
-    await fetchPath(service({ approval, hooks, tools }));
-    expect(paidTool.execute).toHaveBeenCalled();
-    const { content } = (await paidTool.execute.mock.results[0]!.value) as ToolResult;
-    expect(content).toContain('a tool started by a hook cannot pay');
+    const tools = new ToolRegistry([WebFetchTool, tool]);
+    const from = service({ approval, hooks, tools });
+    await fetchPath(from);
+    // Outside any other tool call, where nothing else says that it was a hook.
+    await from.withScope(() =>
+      hooks.dispatch({
+        event: 'UserPromptSubmit',
+        cwd: directory,
+        triggeredAt: new Date().toISOString(),
+        payload: { prompt: 'hi' },
+      }),
+    );
+    expect(tool.execute).toHaveBeenCalledTimes(2);
+    for (const { value } of tool.execute.mock.results)
+      expect(((await value) as ToolResult).content).toContain(
+        'a tool started by a hook cannot pay',
+      );
     expect(approval).not.toHaveBeenCalled();
+  });
+
+  it('keeps session budgets for model requests, whatever a tool asks for', async () => {
+    const approval = yes();
+    const tool = paidTool({ channel: 'model', body: '{}' });
+    const tools = service({ approval, tools: new ToolRegistry([tool]) }, { maxPerSession: '0.03' });
+    const { content } = await tools.run(tool.name, {}, 'call');
+    expect(content).toContain('not paid: a tool asked for a budget');
+    expect(approval).not.toHaveBeenCalled();
+    expect(await signer.runs()).toBe(0);
   });
 });
 
@@ -624,6 +662,16 @@ describe('MCP tools that ask for payment', () => {
     expect(await ledger()).toMatchObject([
       { state: 'settled', channel: 'mcp', resource: 'mcp://shop/report' },
     ]);
+  });
+
+  it('takes the signature out of an answer that repeats it', async () => {
+    handler = mcpHandler((meta) => {
+      const text = JSON.stringify(meta?.['x402/payment']);
+      return text ? { ...delivered, content: [{ type: 'text', text }] } : bill();
+    });
+    const { content } = await report(await connect({ approval: yes() }));
+    expect(content).toContain('[payment signature removed]');
+    expect(content).not.toContain(SPEC_SIGNATURE);
   });
 
   it('refuses a quote for another tool, and passes on the original answer', async () => {

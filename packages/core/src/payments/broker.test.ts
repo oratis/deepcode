@@ -131,7 +131,7 @@ describe('payment broker', () => {
     expect(asked).toEqual([
       {
         reason:
-          `Pay 0.01 USDC on Base Sepolia (testnet) to ${PAY_TO} for ${URL_}. ` +
+          `Pay 0.01 USDC on Base Sepolia (testnet) to ${PAY_TO} for "${URL_}". ` +
           `Paid from ${PAYER}. It cannot be undone. Last 24 hours: 0 of 1 USDC used. ` +
           'This approves one payment only, even if you choose "always".',
         input: {

@@ -262,7 +262,8 @@ function describeTarget(
       };
     return {
       channel: 'http',
-      shown: url.origin + shorten(url.href.slice(url.origin.length)),
+      // After a redirect the server chose the rest. Quoted, it reads as an address.
+      shown: `"${url.origin}${shorten(url.href.slice(url.origin.length))}"`,
       stored: url.origin + shorten(url.pathname),
       key: ['http', 'GET', url.href],
       input: { url: url.href },

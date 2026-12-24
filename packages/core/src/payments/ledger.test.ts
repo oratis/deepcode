@@ -8,6 +8,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -61,7 +62,7 @@ describe('payment ledger', () => {
       await ledger.update(id, { type: 'signed', expires: 1, nonce: '0x1' });
       await ledger.update(id, outcome);
     }
-    // Expired and refused by the server, and still counted.
+    // Refused by the server and expired, and still counted.
     now += 3_600_000;
     expect(await ledger.used()).toBe(80_000n);
     expect(await ledger.reserve(other(4), limits)).toHaveProperty('refusal');
@@ -95,6 +96,28 @@ describe('payment ledger', () => {
     const result = await ledger.reserve(reservation({ amount: '1', request: 'c' }), limits);
     expect(result).toHaveProperty('refusal');
     expect((result as { refusal: string }).refusal).toContain('0.1 of 0.1 USDC');
+  });
+
+  it('counts a payment for a day from the last moment it can move money', async () => {
+    const late = await reserve(reservation({ expires: now / 1000 + 600 }));
+    await ledger.update(late, { type: 'settled' });
+    now += LIMIT_WINDOW_MS + 599_000;
+    expect(await ledger.used()).toBe(40_000n);
+    now += 1_000;
+    expect(await ledger.used()).toBe(0n);
+  });
+
+  it('refuses a link in place of the file', async () => {
+    await reserve(other(1));
+    const elsewhere = join(directory, 'elsewhere');
+    await writeFile(elsewhere, 'no newline at the end');
+    for (const target of ['/dev/null', elsewhere]) {
+      await rm(ledger.path);
+      await symlink(target, ledger.path);
+      await expect(reserve(other(2))).rejects.toThrow();
+      await expect(ledger.used()).rejects.toThrow();
+    }
+    expect(await readFile(elsewhere, 'utf8')).toBe('no newline at the end');
   });
 
   it('does not lose precision above 2^53', async () => {

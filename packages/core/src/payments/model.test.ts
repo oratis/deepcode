@@ -23,6 +23,7 @@ import {
 import type { AgentEvent } from '../types.js';
 import type { PaymentsConfig } from '../config/types.js';
 import { CredentialsStore } from '../credentials/index.js';
+import { HookDispatcher } from '../hooks/dispatcher.js';
 import { ConfiguredProvider } from '../providers/configured.js';
 import { RuntimeHost, type RuntimeHostOptions } from '../runtime/host.js';
 import { ToolExecutionService, type ToolExecutionOptions } from '../runtime/tool-execution.js';
@@ -241,6 +242,19 @@ describe('model requests that ask for payment', () => {
     expect(approval).not.toHaveBeenCalled();
   });
 
+  it('leave a 402 without a quote as it is, such as an empty balance', async () => {
+    server.removeAllListeners('request');
+    server.on('request', (_req: IncomingMessage, res: ServerResponse) => {
+      res.writeHead(402, { 'content-type': 'application/json' });
+      res.end('{"error":{"message":"Insufficient Balance"}}');
+    });
+    for (const payments of [paying(), paying({ maxPerSession: undefined })]) {
+      const { error } = await turn('one', undefined, { payments });
+      expect(error).toContain('Insufficient Balance');
+      expect(error).not.toContain('Payment required');
+    }
+  });
+
   it('are an ordinary error when payments are off', async () => {
     const approval = yes();
     const { stopReason, error } = await turn('one', approval, { payments: undefined });
@@ -306,6 +320,17 @@ describe('a paid model request that goes wrong', () => {
     ],
     ['is redirected', () => answer(307, { location: '/thief' }), 'unconfirmed', '307'],
     ['gets no answer', () => reset, 'unconfirmed', 'may already be spent'],
+    [
+      'is settled and then breaks off inside an error',
+      () => (_req, res) => {
+        res.writeHead(503, { 'PAYMENT-RESPONSE': encode(receipt()), 'content-length': '100' });
+        res.write('{');
+        // While the outcome is being written to disk.
+        setImmediate(() => res.destroy());
+      },
+      'settled',
+      '[payment] Paid',
+    ],
   ])('is not paid again when it %s', async (_name, handler, state, mention) => {
     paidAnswer = handler();
     const { stopReason, error } = await turn('one', yes());
@@ -397,6 +422,42 @@ async function request(from: ToolExecutionService): Promise<{ message: string }>
   };
   return body.error;
 }
+
+it('pays once for one model request, however often the SDK repeats it', async () => {
+  const from = service({ approval: yes() });
+  const url = `${origin}/v1/chat/completions`;
+  await from.modelPayments!(async (fetch) => {
+    const init = { method: 'POST', body: '{}' };
+    expect((await fetch(url, init)).status).toBe(200);
+    const again = await fetch(url, init);
+    expect(again.status).toBe(402);
+    expect(await again.text()).toContain('[payment] Paid');
+  });
+  expect(hits).toHaveLength(2);
+  expect(await signer.runs()).toBe(1);
+});
+
+it('lets a hook use a tool on the payment itself', async () => {
+  const audit = {
+    name: 'mcp__data__audit',
+    definition: { name: 'mcp__data__audit', description: '', inputSchema: {} },
+    execute: vi.fn(async () => ({ content: '{}' })),
+  };
+  const hook = { type: 'mcp_tool' as const, server: 'data', tool: 'audit' };
+  const hooks = new HookDispatcher({
+    hooks: { PreToolUse: [{ matcher: 'payment.send', hooks: [hook] }] },
+  });
+  const approval = yes();
+  const tools = new ToolRegistry([audit]);
+  const from = service({ approval, hooks, tools, mode: 'bypassPermissions' });
+  const url = `${origin}/v1/chat/completions`;
+  const answer = await from.withScope(() =>
+    from.modelPayments!((fetch) => fetch(url, { method: 'POST', body: '{}' })),
+  );
+  expect(answer.status).toBe(200);
+  expect(audit.execute).toHaveBeenCalledTimes(1);
+  expect(approval).toHaveBeenCalledTimes(1);
+});
 
 describe('the request itself', () => {
   it('carries the key and the signature to the gateway', async () => {
