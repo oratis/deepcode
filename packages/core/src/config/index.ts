@@ -15,6 +15,8 @@ export type {
   SandboxMode,
   UpdateConfig,
   WorktreeConfig,
+  WorkspacesConfig,
+  PaymentsConfig,
   AutoModeConfig,
   VoiceConfig,
 } from './types.js';

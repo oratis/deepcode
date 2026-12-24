@@ -1,11 +1,12 @@
 // Data plumbing for the Changes panel: fetch the working-tree diff over the
-// protocol, and collect review findings/actions from the agent event bus.
+// protocol, and follow the review findings/actions of the conversation on
+// screen.
 //
-// Subscribes to the bus directly rather than threading events through the REPL
-// screen — findings must outlive the turn that produced them, and the panel is
-// a sibling of the chat, not a child.
+// Findings are read from the conversation rather than from the event bus: they
+// must outlive the turn that produced them, and the bus also carries the
+// findings of every thread running in the background.
 
-import { useCallback, useEffect, useReducer, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useState } from 'react';
 import type { WorkspaceDiffResult } from '@deepcode/protocol';
 import { applyReviewFindings, getWorkspaceDiff, revertReviewAction } from './protocol-agent.js';
 import {
@@ -23,18 +24,13 @@ export interface UseChanges {
   toggleFile: (path: string) => void;
   apply: (findings: ReviewFinding[]) => Promise<boolean>;
   revert: (actionId: string) => Promise<boolean>;
-  clear: () => void;
-  /** Seed findings/actions carried by a resumed thread. */
-  adopt: (items: {
-    findings: Record<string, unknown>[];
-    actions: Record<string, unknown>[];
-  }) => void;
 }
 
-interface BusEvent {
-  kind?: string;
-  type?: string;
-  [key: string]: unknown;
+/** The conversation the panel is about. */
+export interface ReviewedConversation {
+  key: string;
+  findings: Record<string, unknown>[];
+  reviewActions: Record<string, unknown>[];
 }
 
 /** A session switch invalidates pending reads; within a session the newest refresh wins. */
@@ -85,9 +81,15 @@ export class ChangesDiffRequests {
   }
 }
 
-export function useChanges(): UseChanges {
+/** `activeThread` is read when a request is made, `conversation` when it changes. */
+export function useChanges(
+  activeThread: () => string | null,
+  { key, findings, reviewActions }: ReviewedConversation,
+): UseChanges {
   const [state, dispatch] = useReducer(changesReducer, initialChangesState);
-  const [requests] = useState(() => new ChangesDiffRequests(getWorkspaceDiff, dispatch));
+  const [requests] = useState(
+    () => new ChangesDiffRequests(() => getWorkspaceDiff(activeThread()), dispatch),
+  );
 
   const refresh = useCallback(() => requests.refresh(), [requests]);
 
@@ -102,26 +104,26 @@ export function useChanges(): UseChanges {
       try {
         // One batched turn, not one per finding: review/apply takes a list, and
         // the app-server allows a single active turn per thread.
-        await applyReviewFindings(findings);
+        await applyReviewFindings(activeThread(), findings);
       } catch (err) {
         if (!requests.isCurrent(generation)) return false;
         dispatch({ type: 'diff-failed', message: (err as Error).message ?? String(err) });
         dispatch({ type: 'apply-settled', findingIds });
         return false;
       }
-      // The apply runs as a normal turn; its review_action arrives on the bus.
+      // The apply runs as a normal turn; its review_action arrives in the conversation.
       // Refresh so the working-tree list reflects what it wrote.
       if (requests.isCurrent(generation)) void refresh();
       return true;
     },
-    [refresh, requests],
+    [refresh, requests, activeThread],
   );
 
   const revert = useCallback(
     async (actionId: string) => {
       const generation = requests.capture();
       try {
-        await revertReviewAction(actionId);
+        await revertReviewAction(activeThread(), actionId);
       } catch (err) {
         if (!requests.isCurrent(generation)) return false;
         dispatch({ type: 'diff-failed', message: (err as Error).message ?? String(err) });
@@ -130,53 +132,31 @@ export function useChanges(): UseChanges {
       if (requests.isCurrent(generation)) void refresh();
       return true;
     },
-    [refresh, requests],
+    [refresh, requests, activeThread],
   );
 
-  useEffect(() => {
-    return window.deepcode.agent.onEvent((raw) => {
-      const event = raw as BusEvent;
-      if (event.kind !== 'event') return;
-      const payload = (event.payload ?? {}) as Record<string, unknown>;
-      if (event.type === 'review_finding') {
-        dispatch({ type: 'finding', finding: payload as unknown as ReviewFinding });
-      } else if (event.type === 'review_action') {
-        dispatch({
-          type: 'action',
-          action: {
-            actionId: String(payload.actionId ?? ''),
-            findingIds: Array.isArray(payload.findingIds) ? payload.findingIds.map(String) : [],
-            kind: payload.kind === 'revert' ? 'revert' : 'apply',
-          },
-        });
-      }
-    });
-  }, []);
+  // Before paint: one conversation's findings must never be shown, or applied,
+  // under another.
+  useLayoutEffect(() => requests.clear(), [requests, key]);
+  // The reducer keeps one of each id, so handing over the whole list each time
+  // it grows is safe — and covers a resumed conversation the same way.
+  useLayoutEffect(() => {
+    for (const finding of findings) {
+      dispatch({ type: 'finding', finding: finding as unknown as ReviewFinding });
+    }
+    for (const action of reviewActions) {
+      dispatch({
+        type: 'action',
+        action: {
+          actionId: String(action.actionId ?? ''),
+          findingIds: Array.isArray(action.findingIds) ? action.findingIds.map(String) : [],
+          kind: action.kind === 'revert' ? 'revert' : 'apply',
+        },
+      });
+    }
+  }, [key, findings, reviewActions]);
 
   const toggleFile = useCallback((path: string) => dispatch({ type: 'toggle-file', path }), []);
-  const clear = useCallback(() => requests.clear(), [requests]);
 
-  // Resuming replays the thread's review items so the panel shows what the
-  // conversation already found, not an empty list over a repo full of changes.
-  const adopt = useCallback(
-    (items: { findings: Record<string, unknown>[]; actions: Record<string, unknown>[] }) => {
-      requests.clear();
-      for (const finding of items.findings) {
-        dispatch({ type: 'finding', finding: finding as unknown as ReviewFinding });
-      }
-      for (const action of items.actions) {
-        dispatch({
-          type: 'action',
-          action: {
-            actionId: String(action.actionId ?? ''),
-            findingIds: Array.isArray(action.findingIds) ? action.findingIds.map(String) : [],
-            kind: action.kind === 'revert' ? 'revert' : 'apply',
-          },
-        });
-      }
-    },
-    [requests],
-  );
-
-  return { state, refresh, toggleFile, apply, revert, clear, adopt };
+  return { state, refresh, toggleFile, apply, revert };
 }

@@ -10,7 +10,8 @@ interface SessionsProps {
   onNew: () => void;
   projectPath?: string;
   activeSessionId?: string | null;
-  navigationLocked?: boolean;
+  /** Set while switching would race with something in progress; says with what. */
+  lockReason?: string | null;
 }
 
 export function SessionsScreen({
@@ -18,7 +19,7 @@ export function SessionsScreen({
   onNew,
   projectPath,
   activeSessionId,
-  navigationLocked = false,
+  lockReason = null,
 }: SessionsProps): JSX.Element {
   const { sessions, loading, error, reload } = useSessionList(activeSessionId);
   const [filter, setFilter] = useState('');
@@ -26,7 +27,7 @@ export function SessionsScreen({
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const filtered = selectSessions(sessions, filter, currentProjectOnly ? projectPath : undefined);
-  const locked = navigationLocked || openingId !== null;
+  const locked = lockReason !== null || openingId !== null;
 
   async function open(id: string): Promise<void> {
     if (locked) return;
@@ -83,9 +84,9 @@ export function SessionsScreen({
             </label>
           )}
         </div>
-        {navigationLocked && (
+        {lockReason && (
           <p className="sb-notice" role="status">
-            Finish or stop the running turn before opening another session.
+            {lockReason}
           </p>
         )}
         {(error || openError) && (

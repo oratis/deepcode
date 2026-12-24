@@ -24,17 +24,17 @@ H01–H04 统一执行、Cordis、bootstrap/profile 与 session journal 的实�
 
 ## 快速上手
 
-v0.5.3 的 [GitHub Release](https://github.com/oratis/deepcode/releases/tag/v0.5.3) 提供 macOS Apple Silicon 签名公证 DMG、VSIX 和独立 CLI 安装包。
+v0.6.0 的 [GitHub Release](https://github.com/oratis/deepcode/releases/tag/v0.6.0) 提供 VSIX 和独立 CLI 安装包。macOS 应用要单独签名和公证，目前可下载的是 [v0.5.3](https://github.com/oratis/deepcode/releases/tag/v0.5.3)。
 
 - macOS：下载 `DeepCode-0.5.3-arm64.dmg`，将 DeepCode 拖入 Applications。
-- VS Code：下载 `deepcode-0.5.3.vsix`，运行 **Extensions: Install from VSIX…**。
-- CLI：安装 Node 22，下载 `oratis-deepcode-0.5.3.tgz`，运行 `npm install -g --omit=optional ./oratis-deepcode-0.5.3.tgz`。
+- VS Code：下载 `deepcode-0.6.0.vsix`，运行 **Extensions: Install from VSIX…**。
+- CLI：安装 Node 22，下载 `oratis-deepcode-0.6.0.tgz`，运行 `npm install -g --omit=optional ./oratis-deepcode-0.6.0.tgz`。
 
 CLI 从源码运行：
 
 ```bash
 # Node 22 + pnpm 9
-git clone --branch v0.5.3 https://github.com/oratis/deepcode.git
+git clone --branch v0.6.0 https://github.com/oratis/deepcode.git
 cd deepcode
 pnpm install --frozen-lockfile
 pnpm build
@@ -47,7 +47,7 @@ deepcode -p "fix the bug in src/auth.ts"
 deepcode --mode plan
 ```
 
-`deepcode` 函数在当前 shell 中有效，也可以直接用 Node 执行构建后的 CLI 绝对路径。CLI 也可通过 `npm install -g @oratis/deepcode@0.5.3` 安装。0.5.2 及更早版本须手动安装 v0.5.3 DMG 一次，以迁移到新的自动更新公钥；之后可接收使用新密钥签名的更新。DMG 内置原生引擎，实验性 Claude SDK 不随桌面包提供。桌面开发启动与发布配置见 [发布说明](docs/RELEASING.md)。升级旧会话前请读 [兼容与回滚说明](docs/HARNESS_RUNTIME_GUIDE.md)。
+`deepcode` 函数在当前 shell 中有效，也可以直接用 Node 执行构建后的 CLI 绝对路径。CLI 也可通过 `npm install -g @oratis/deepcode` 安装 npm 上的最新版。0.5.2 及更早版本须手动安装 v0.5.3 DMG 一次，以迁移到新的自动更新公钥；之后可接收使用新密钥签名的更新。DMG 内置原生引擎，实验性 Claude SDK 不随桌面包提供。桌面开发启动与发布配置见 [发布说明](docs/RELEASING.md)。升级旧会话前请读 [兼容与回滚说明](docs/HARNESS_RUNTIME_GUIDE.md)。
 
 ## 当前工程基线
 
@@ -59,17 +59,19 @@ deepcode --mode plan
 
 ### 用户文档
 
-| 文件                                                                     | 内容                                            |
-| ------------------------------------------------------------------------ | ----------------------------------------------- |
-| [docs/MIGRATION_FROM_CLAUDE_CODE.md](docs/MIGRATION_FROM_CLAUDE_CODE.md) | 从 Claude Code 5 分钟迁移指南 + 字段映射        |
-| [docs/BEHAVIOR_PARITY.md](docs/BEHAVIOR_PARITY.md)                       | 与 Claude Code 的逐项行为对比                   |
-| [docs/SHIPPING_MAC.md](docs/SHIPPING_MAC.md)                             | 给 maintainer：Apple Dev ID + 签名 + 公证全流程 |
-| [docs/VOICE_INPUT.md](docs/VOICE_INPUT.md)                               | 装 whisper.cpp 本地语音输入                     |
-| [docs/file-contract.md](docs/file-contract.md)                           | 路径维度权限契约（`deepcode contract`）         |
-| [docs/change-ledger.md](docs/change-ledger.md)                           | 变更账本与回滚（`deepcode ledger`）             |
-| [docs/combo.md](docs/combo.md)                                           | `/combo` —— 把做完的 thread 蒸馏成 skill        |
-| [docs/triggers.md](docs/triggers.md)                                     | 定时任务触发源：cron / ICS 日历 / 文件变更      |
-| [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)                               | 5 分钟 launch 视频逐段录制脚本                  |
+| 文件                                                                     | 内容                                                        |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| [docs/MIGRATION_FROM_CLAUDE_CODE.md](docs/MIGRATION_FROM_CLAUDE_CODE.md) | 从 Claude Code 5 分钟迁移指南 + 字段映射                    |
+| [docs/BEHAVIOR_PARITY.md](docs/BEHAVIOR_PARITY.md)                       | 与 Claude Code 的逐项行为对比                               |
+| [docs/SHIPPING_MAC.md](docs/SHIPPING_MAC.md)                             | 给 maintainer：Apple Dev ID + 签名 + 公证全流程             |
+| [docs/VOICE_INPUT.md](docs/VOICE_INPUT.md)                               | 装 whisper.cpp 本地语音输入                                 |
+| [docs/file-contract.md](docs/file-contract.md)                           | 路径维度权限契约（`deepcode contract`）                     |
+| [docs/change-ledger.md](docs/change-ledger.md)                           | 变更账本与回滚（`deepcode ledger`）                         |
+| [docs/combo.md](docs/combo.md)                                           | `/combo` —— 把做完的 thread 蒸馏成 skill                    |
+| [docs/workspaces.md](docs/workspaces.md)                                 | 并行工作区：一个任务一个 worktree（`deepcode workspace`）   |
+| [docs/web3-payments.md](docs/web3-payments.md)                           | 用稳定币支付 HTTP 402 付费资源，支持 OKX Wallet（默认关闭） |
+| [docs/triggers.md](docs/triggers.md)                                     | 定时任务触发源：cron / ICS 日历 / 文件变更                  |
+| [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)                               | 5 分钟 launch 视频逐段录制脚本                              |
 
 ### 设计文档
 

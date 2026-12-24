@@ -71,6 +71,7 @@ decreasing order of operator severity:
 | 9   | Unattended job runs with a permissive mode inherited from interactive settings | Mitigated        | Trigger profile clamp + `onApprovalRequired`                                                                               |
 | 10  | User cannot audit or undo what the agent wrote                                 | Mitigated        | Change ledger + `deepcode ledger rollback` through the apply ceremony                                                      |
 | 11  | An MCP peer calls DeepCode's own tools without any policy                      | Mitigated        | `mcp serve` routes every call through `ToolExecutionService`; `ask` is refused (see below)                                 |
+| 12  | A server, a repository or the model spends the user's money                    | Partly mitigated | Payment broker: user-layer settings, per-payment approval, limits (see below); Bash can still run the signer               |
 
 ### `deepcode mcp serve` runs with nobody attached
 
@@ -96,6 +97,71 @@ Every call now goes through `ToolExecutionService` and its mandatory `dispatchTo
 The practical consequence: a peer can do what `permissions.allow` says it can,
 and nothing else. That is a real reduction in capability for anyone who was
 relying on the old behaviour, and it is the point.
+
+### Payments: who can spend
+
+With `payments.enabled`, a tool that is answered with HTTP 402 may pay in USDC
+or USDT0 through [x402](web3-payments.md). Off by default; the code is
+[`packages/core/src/payments`](../packages/core/src/payments/broker.ts).
+
+Three parties must not be able to spend: the **server** that wrote the quote, the
+**repository**, and the **model**.
+
+- **Settings come from the user layer only.** The loader drops `payments` from
+  project and local settings even in a trusted directory, and hosts read the user
+  layer directly, so `--settings` does not reach it either.
+- **Only a person can approve, one payment at a time.** (Model requests are the one
+  exception, below.) The broker calls the
+  host's approval callback itself. Deny rules, hooks, plan mode and `dontAsk` can
+  refuse; `bypassPermissions`, allow rules, a hook's `allow` and the auto-mode
+  classifier cannot grant. `always` counts once and is never stored. A run without
+  an approver, a sub-agent and a tool started by a hook cannot pay.
+- **The runtime asks, not the host's payment code.** A host passes in the part that
+  makes a payment (`runtimePayments`), never the approval. The execution service
+  supplies that and drops a payment it did not see approved. The CLI, the desktop
+  sidecar and `deepcode app-server` pass it in; the VS Code bundle and the
+  app-server behind the LSP server do not, and there a 402 stays a plain error.
+- **The prompt contains no server text**, with one exception: after a redirect the
+  server chose the path of the address, which is percent-encoded, cut at 160
+  characters and shown in quotes. Network, token contract, decimals and
+  EIP-712 domain come from a built-in table. A quote for another URL or another
+  MCP tool, a non-HTTPS address, or an unknown token is refused before anyone is
+  asked.
+- **DeepCode never holds a key.** It runs `signerCommand` without a shell, outside
+  the project directory, with a minimal environment, a time limit and an output
+  limit, and passes everything that came from a server on stdin.
+- **With `wallet: "okx"` it serves one page on the loopback address instead.** The
+  page exists while one approved payment waits, for at most three minutes. Its port
+  is random and its address holds 256 random bits (other users of the computer can
+  see it in the process list while the browser is being opened); requests with another `Host` or
+  `Origin` get a 404, and the page loads nothing from elsewhere. A program or web
+  page that does get in can read or cancel this one payment, or make it fail with a
+  wrong signature; it cannot sign. OKX Wallet asks on its own screen, so unlike a
+  signer program it cannot be used by a command without the user noticing.
+- **Limits fail closed.** An amount is reserved under a cross-process lock before
+  signing. Once signed it counts until 24 hours after the signature expires,
+  whatever the server replies, because until then the server can redeem it. A
+  ledger that cannot be read, or is not a plain file, stops payments.
+- **Model requests are paid from a session budget.** A person approves an origin, a
+  recipient and a total (`payments.maxPerSession`) once per session. The execution
+  service, not the payment code, remembers that yes: in memory, for this exact
+  text, for at most 24 hours. Payments inside the budget still pass deny rules,
+  hooks, the mode, the per-payment and daily limits and the ledger, which also
+  enforces the total across processes. Without `maxPerSession`, with
+  OKX Wallet, or once the budget is used up, a model gateway is not paid. A failed request is never paid for twice: after
+  a payment the provider's SDK gets an error that it does not retry.
+- **A signature goes to one address once.** The paid request does not follow
+  redirects and passes the SSRF check again. If the answer repeats the signature,
+  it is taken out before the model or the transcript sees it.
+
+**What this does not cover.** The limits are DeepCode's, not the wallet's. Anything
+that can start the signer can sign without them, and an approved Bash command is
+such a thing: the sandbox blocks writes to the ledger (unless the workspace
+contains the data directory) but not running a program the user can run. Reading the key material can be blocked with
+`sandbox.filesystem.denyRead`, for Bash only, and on macOS only if no folder above it
+is writable in the sandbox (see "Layer 2" below). That is why the user guide asks for a
+dedicated wallet with a small balance, and prefers signers that ask on their own
+screen. A settlement receipt is the server's claim and is not checked on chain.
 
 ### Residual risk: the file contract is policy, not a boundary
 
@@ -169,8 +235,10 @@ Bash tool invocations are wrapped under platform sandbox when
 
 **macOS — `sandbox-exec` + SBPL profile**
 
-Profile is generated dynamically per invocation (`buildMacOsProfile`) and
-written to `$TMPDIR/deepcode-sb-*.sb`. Policy:
+Profile is generated dynamically per invocation (`buildMacOsProfile`) and passed
+inline with `sandbox-exec -p`. It is never a file: sandboxed commands can write
+`$TMPDIR`, so one still running could replace the next command's profile before it
+was read. Policy:
 
 - **Default-deny** on file-read, file-write, and most other operations.
 - Allowed reads: `/usr`, `/System`, `/Library`, `/private/etc`,
@@ -182,7 +250,9 @@ written to `$TMPDIR/deepcode-sb-*.sb`. Policy:
 - Allowed writes: `/private/tmp`, `/private/var/folders`. Plus user-provided
   `filesystem.allowWrite` (also implicitly readable).
 - `denyRead` / `denyWrite` rules appended LAST so they override allows on
-  overlap.
+  overlap. They go by path: if a folder above the denied path is writable, a command
+  can rename that folder and reach the contents under the new name. Keep what you
+  deny outside the workspace and other writable folders.
 - Network: default-allow unless `network.allowedDomains: []` (empty array)
   meaning "no network". Per-domain allowlisting is NOT available on macOS (SBPL
   has no usable remote-host predicate here) — only on Linux (see below).
@@ -299,6 +369,13 @@ etc.) as **untrusted**. We:
   - write inside the rw-bound cwd succeeds; write to `/etc` is read-only-denied
   - `/usr` readable (sandbox is usable); deny-all-net blocks outbound
   - block write outside cwd (host file never created)
+- **Git control files** (macOS and Linux CI, `git-guard.test.ts` and `file-policy.test.ts`):
+  - attempts to change, replace, rename or link away hooks, config and pointers,
+    from an ordinary checkout and from a linked worktree
+  - the same after an earlier command disguised or locked a folder on the way to a
+    submodule, or took a bare repository apart
+  - ordinary Git commands still work in both, and with a thousand worktrees
+  - the file tools refuse the same paths, however they are spelled
 - **selective net allowlist e2e** (Linux CI, `netns-integration.test.ts`):
   - an allowlisted domain returns HTTP 200; a non-allowlisted domain NXDOMAINs
   - the sandbox resolv.conf points at the slirp gateway
@@ -312,6 +389,7 @@ etc.) as **untrusted**. We:
 | Allowlist where `127.0.0.1:53` can't be bound      | fails closed to deny-all-net (documented)      |
 | OS sandbox wrapping the plugin subprocess          | M5.1-ext                                       |
 | Pipeline analysis (`git ... && rm -rf /`)          | M5.2                                           |
+| Some ways to make Git run planted code             | see "Git control files" below                  |
 | Image input prompt injection (model multimodal)    | v1.1                                           |
 | Side-channel timing leaks (e.g. via exec duration) | Out of scope                                   |
 | Local malicious binaries already on $PATH          | Out of scope (assume host is trusted)          |
@@ -359,7 +437,36 @@ permission error while protecting nothing.
 
 A linked git worktree's git directories live outside the workspace, so they are
 added to the writable set — otherwise every git command fails inside the
-worktrees DeepCode's own `EnterWorktree` tool creates.
+worktrees DeepCode's own `EnterWorktree` tool and [workspaces](workspaces.md)
+create. The main repository's `.git` is therefore writable from every worktree,
+as it already is from the main checkout, except for its hooks, its configuration
+and the other [Git control files](#git-control-files). DeepCode's own Git calls
+for workspaces also ignore repository hooks and `core.fsmonitor`, find a
+workspace's git directory through the main repository rather than its `.git` file,
+and don't look into submodules, which matters for the routes listed there as still
+open.
+
+### Workspace setup scripts and copied files
+
+`workspaces.setup` and `.worktreeinclude` come from the repository, so both are
+treated as hostile.
+
+- The setup script runs only if the user approved the SHA-256 of its exact text
+  for that repository. Directory trust is required as well for a script from
+  project settings, but never sufficient. Approvals live in `hook-trust.json`.
+- It runs in the sandbox, without provider API keys, including those whose variable
+  is named by `providers.*.apiKeyEnv`. Other environment variables do reach it. The
+  log replaces environment values with their names. If your settings list a command
+  in `excludedCommands`, an approved script made of only that command runs outside
+  the sandbox, as it would in Bash.
+- Its process group ends with it. On macOS a process that moves to a group of its own
+  (`setsid`) survives, still sandboxed.
+- `.worktreeinclude` can only copy existing regular files that Git ignores from
+  inside the repository to the same path in the workspace. Paths that leave the
+  repository and symbolic links on either side are refused, also when a command
+  puts a link there while files are being copied.
+- `workspaces.maxParallelTurns` is read from user settings only, so a repository
+  cannot raise how much runs, and is billed, at once.
 
 ### Verified on macOS
 
@@ -368,3 +475,68 @@ Under `workspace-write`: workspace read/write, temp writes, `git`, `node`,
 reads of `~/.ssh` are denied. Under `read-only` the same holds except workspace
 writes are denied. Linux (bwrap) already bound cwd read-write and is unchanged
 apart from the shared mode resolution.
+
+### Git control files
+
+Git runs hooks and some config values as programs. A command that could write
+them would get its code run outside the sandbox the next time you use Git. So
+under `workspace-write` the git directory stays writable except for `hooks`,
+`config`, `config.worktree`, `commondir` and `gitdir`. These can't be created,
+changed, renamed or replaced, and neither can the directories that hold them or the
+workspace's own `.git` file.
+
+This covers the workspace's own git directory, the shared one behind a linked
+worktree, every worktree and submodule registered in either, and any repository
+whose top level is listed in `additionalDirectories` or `filesystem.allowWrite`.
+If DeepCode may not read one of the folders it has to look through, the command is
+refused with an error that names the folder, because a command could have locked it to
+hide a repository.
+No setting turns it off; `excludedCommands` and `danger-full-access` skip the
+sandbox entirely.
+
+`Write`, `Edit` and `NotebookEdit` refuse the same files, whatever the permission
+mode, unless the sandbox mode is `danger-full-access`. They don't run in the sandbox,
+so DeepCode checks the resolved path itself.
+
+A `.git` file makes the directory it names writable only if that directory names
+the checkout in return. Otherwise a command could write a `.git` file to open any
+directory to the next command. A checkout made with `--separate-git-dir` has no
+such back reference: list its git directory in `filesystem.allowWrite`.
+
+| Git command in the sandbox                                                                                                            | Result                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `add`, `commit`, `checkout -b`, `merge`, `rebase`, `stash`, `fetch`, `worktree add`, `gc`                                             | Works                                                                               |
+| `checkout -b x origin/main`, `push -u`, `branch -d`                                                                                   | Works, but reports "could not write config file" and leaves upstream settings as is |
+| `submodule add`                                                                                                                       | Works, but can't record the submodule as active; run `git submodule init` yourself  |
+| `config`, `remote add`, `branch -m`, `sparse-checkout set`, `submodule update` in a cloned submodule, hook installers such as `husky` | Fails; run it yourself. `branch -m` does rename the branch first                    |
+| `worktree remove`, `worktree prune`                                                                                                   | Leaves the registration behind; run `git worktree prune` yourself                   |
+| `init` or `clone` into a new directory                                                                                                | Works, including `config` in the same command                                       |
+
+`git checkout -b x --no-track origin/main` avoids the message.
+
+**Still open.** These can still get code run outside the sandbox:
+
+- **Another repository inside the workspace**: one the command creates, or a
+  submodule or worktree whose `.git` file it rewrites. If it is in your index, a
+  plain `git status` in your repository runs programs from its configuration, such
+  as `core.fsmonitor` or a filter. Look first with
+  `git status --ignore-submodules=all`.
+- **Workspace files your Git config points to**: an in-tree `core.hooksPath` such
+  as `.husky`, an `include.path`, or a hook that links into the workspace. They
+  stay writable because `checkout` and `merge` must be able to update them.
+- **A rebase left in progress.** Its todo list can contain `exec` lines, which
+  `git rebase --continue` runs.
+- **Repositories deeper inside a writable directory**, other than submodules whose
+  git directory is in `.git/modules`. A submodule that has a `.git` directory of its
+  own, as after `git clone X sub && git submodule add X sub`, is not protected.
+- **A remote your Git config doesn't define.** A command can define it in
+  `.git/remotes`, and `git push` to it can then run hooks of the repository it names.
+- **A long-running shell** keeps the protection worked out when it started. It
+  doesn't cover repositories or worktrees added later.
+- **On Linux, a new `commondir` in an ordinary git directory**, and a `.git` that is
+  itself a symbolic link. bwrap can only protect a path that exists and isn't a
+  link, and Git refuses to run with an empty `commondir`.
+
+On Linux, missing `hooks` and `config.worktree` entries are created empty so that
+they can be protected; Git ignores them. If one of the protected names is a link
+that leads out of the workspace, the whole git directory becomes read-only.

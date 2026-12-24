@@ -89,6 +89,8 @@ export interface ProtocolRuntimeOptions {
   workspaceDiff?: boolean;
   reviewActions?: boolean;
   reasoningDeltas?: boolean;
+  workspaces?: boolean;
+  attention?: boolean;
 }
 
 /** Title for a thread list row: its first user message, truncated. */
@@ -150,6 +152,8 @@ export class ProtocolRuntime {
         ...(this.options.store.rename && this.options.store.fileSnapshots
           ? { sessionJournal: true }
           : {}),
+        ...(this.options.workspaces ? { workspaces: true } : {}),
+        ...(this.options.attention ? { attention: true } : {}),
         threadManagement:
           typeof this.options.store.list === 'function' &&
           typeof this.options.store.archive === 'function',

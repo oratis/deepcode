@@ -35,6 +35,7 @@ export const TRUST_GATED_FIELDS = [
   'statusLine',
   'voice',
   'worktree',
+  'workspaces',
   'update',
   'plugins',
 ] as const;

@@ -25,6 +25,8 @@ import {
   ToolRegistry,
 } from '@deepcode/core/tools';
 
+import { withWorkspaceVariables, workspacePrompt } from './workspace-tools.js';
+
 export const DEFAULT_APP_SERVER_SYSTEM_PROMPT =
   'You are DeepCode, an AI coding assistant powered by DeepSeek. Help the user with their ' +
   'codebase using the available tools. Be concise and accurate. When you modify files, briefly ' +
@@ -69,6 +71,8 @@ export interface RuntimeCompositionOptions {
   signal?: AbortSignal;
   services?: Partial<RuntimeCompositionServices>;
   includeReviewRestore?: boolean;
+  /** Set when `cwd` is a parallel workspace. */
+  workspaceVariables?: Record<string, string>;
 }
 
 export interface RuntimeComposition {
@@ -149,7 +153,16 @@ export async function composeRuntime(
     loadOutputStyles({ cwd, directory }),
   ]);
 
-  const tools = new ToolRegistry(BUILTIN_TOOLS);
+  const { workspaceVariables } = options;
+  const tools = new ToolRegistry(
+    workspaceVariables
+      ? withWorkspaceVariables(
+          BUILTIN_TOOLS,
+          workspaceVariables,
+          settings.sandbox?.excludedCommands,
+        )
+      : BUILTIN_TOOLS,
+  );
   if (options.includeReviewRestore) tools.register(RestoreReviewActionTool);
   if (skills.length > 0) tools.register(makeSkillTool(skills));
   const hooks = new HookDispatcher({
@@ -250,6 +263,7 @@ export async function composeRuntime(
   }
 
   let systemPrompt = DEFAULT_APP_SERVER_SYSTEM_PROMPT;
+  if (workspaceVariables) systemPrompt += `\n\n${workspacePrompt(workspaceVariables)}`;
   if (memory.text) systemPrompt += `\n\n${memory.text}`;
   const skillsBlock = buildSkillsDescriptionBlock(skills);
   if (skillsBlock) systemPrompt += `\n\n${skillsBlock}`;

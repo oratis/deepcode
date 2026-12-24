@@ -14,6 +14,7 @@
 import { homedir, platform } from 'node:os';
 import { dirname } from 'node:path';
 import type { SandboxConfig } from '../config/types.js';
+import { findGitGuard, gitGuardBinds, gitGuardRules } from './git-guard.js';
 
 export type SandboxPlatform = 'macos' | 'linux' | 'unsupported';
 
@@ -124,6 +125,10 @@ export function buildMacOsProfile(config: SandboxConfig, cwd: string): string {
   for (const p of fs.denyWrite ?? []) {
     lines.push(`(deny file-write* (subpath "${escapeSbpl(expandTilde(p, home))}"))`);
   }
+
+  // Git control files, last of the file rules: no allow above may reopen them.
+  const writable = [cwd, ...(fs.allowWrite ?? []).map((p) => expandTilde(p, home))];
+  lines.push(...gitGuardRules(findGitGuard(writable), escapeSbpl));
 
   // Network rules
   if ((net.allowedDomains ?? []).length === 0 && (net.allowedDomains ?? null) !== null) {
@@ -241,7 +246,13 @@ export function buildLinuxBwrapArgs(
   // An absent mode keeps the historical read-write bind, so a caller using the
   // legacy `enabled: true` shape is unaffected.
   if (config.mode === 'read-only') args.push('--ro-bind-try', cwd, cwd);
-  else args.push('--bind', cwd, cwd);
+  else {
+    args.push('--bind', cwd, cwd);
+    // After every writable bind, so none of them can cover these. Skipped in
+    // read-only, where the binds that hold a directory in place would open it.
+    const writable = [cwd, ...(fs.allowWrite ?? [])];
+    args.push(...gitGuardBinds(findGitGuard(writable), writable));
+  }
 
   // Network — three modes:
   //  1. allowedDomains: [] → no network at all

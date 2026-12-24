@@ -118,6 +118,11 @@ export async function loadSettings(opts: LoadSettingsOpts): Promise<LoadedSettin
     readJson(sources.localPath),
     opts.settingsPath ? readJsonRequired(opts.settingsPath) : Promise.resolve(undefined),
   ]);
+  // Spending limits belong to the person, not the repository. Unlike the trust
+  // gate this applies to trusted directories too, and it happens before the
+  // merge so neither the values nor their provenance can name a project file.
+  delete project?.payments;
+  delete local?.payments;
   let merged = deepMerge(
     deepMerge({}, (user ?? {}) as Record<string, unknown>),
     deepMerge((project ?? {}) as Record<string, unknown>, (local ?? {}) as Record<string, unknown>),

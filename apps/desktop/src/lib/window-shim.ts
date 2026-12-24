@@ -6,13 +6,22 @@ import type { DeepCodeAPI } from '../types/global.js';
 import { loadProjectPath } from './project.js';
 import {
   abortProtocolTurn,
+  acknowledgeAttention,
   answerProtocolRequest,
   approveProtocolRequest,
   archiveProtocolThread,
+  archiveWorkspace,
+  createProtocolThread,
+  createWorkspace,
   deleteProtocolThread,
   getConfigDiagnostics,
+  getOptionalCapabilities,
+  getWorkspaceStatus,
   installProtocolAgentEmitter,
+  listAttention,
   listProtocolThreads,
+  listWorkspaces,
+  protocolThreadActivity,
   resumeProtocolThread,
   startProtocolTurn,
 } from './protocol-agent.js';
@@ -51,6 +60,9 @@ export function installTauriShim(): void {
     async version() {
       const info = await getAppInfo();
       return info.version;
+    },
+    capabilities() {
+      return getOptionalCapabilities();
     },
     creds: {
       async load() {
@@ -119,7 +131,29 @@ export function installTauriShim(): void {
             timestamp: line.timestamp ?? '',
           }));
         });
-        return { history, sessionId: id, thread };
+        return { history, sessionId: id, thread, activity: protocolThreadActivity(id) };
+      },
+    },
+    workspaces: {
+      async list() {
+        return (await listWorkspaces()).workspaces;
+      },
+      create(params) {
+        return createWorkspace(params);
+      },
+      status({ workspaceId }) {
+        return getWorkspaceStatus(workspaceId);
+      },
+      archive({ workspaceId }) {
+        return archiveWorkspace(workspaceId);
+      },
+    },
+    attention: {
+      list() {
+        return listAttention();
+      },
+      async ack({ id }) {
+        await acknowledgeAttention(id);
       },
     },
     plugins: {
@@ -174,24 +208,27 @@ export function installTauriShim(): void {
       },
     },
     agent: {
-      async start({ userMessage, model, mode, effort, cwd }) {
-        const result = await startProtocolTurn({
+      async createSession({ cwd }) {
+        return { sessionId: await createProtocolThread(cwd) };
+      },
+      async start({ sessionId, userMessage, model, mode, effort }) {
+        const { turnId } = await startProtocolTurn({
+          threadId: sessionId,
           userMessage,
           model,
           mode,
-          cwd,
           effort,
         });
-        return { turnId: result.turnId, sessionId: result.threadId };
+        return { turnId };
       },
       async abort({ turnId }) {
         return abortProtocolTurn(turnId);
       },
-      async approve({ requestId, decision }) {
-        await approveProtocolRequest(requestId, decision);
+      async approve({ requestId, decision, threadId, turnId }) {
+        await approveProtocolRequest(requestId, decision, { threadId, turnId });
       },
-      async answer({ requestId, answer }) {
-        await answerProtocolRequest(requestId, answer);
+      async answer({ requestId, answer, threadId, turnId }) {
+        await answerProtocolRequest(requestId, answer, { threadId, turnId });
       },
       onEvent(cb: (e: unknown) => void): () => void {
         listeners.push(cb);

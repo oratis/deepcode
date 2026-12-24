@@ -28,6 +28,12 @@ const protocolMethods = {
   'turn/interrupt': true,
   'approval/respond': true,
   'user-input/respond': true,
+  'workspaces/list': true,
+  'workspaces/create': true,
+  'workspaces/status': true,
+  'workspaces/archive': true,
+  'attention/list': true,
+  'attention/ack': true,
 } satisfies Record<ProtocolMethod, true>;
 
 export function encodeProtocolMessage(

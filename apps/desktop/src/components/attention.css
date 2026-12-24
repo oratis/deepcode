@@ -1,0 +1,75 @@
+/* Needs-me panel. Shares the inspector's column, head and section headings. */
+.attention-panel:focus {
+  outline: none;
+}
+.attention-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.attention-item {
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--text-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  padding: 10px;
+  margin-bottom: 8px;
+}
+.attention-item.approval,
+.attention-item.question {
+  border-left-color: var(--warn);
+}
+.attention-item.failed {
+  border-left-color: var(--error);
+}
+.attention-item.finished {
+  border-left-color: var(--accent);
+}
+.attention-item.running {
+  border-left-color: var(--brand);
+}
+.attention-title {
+  color: var(--text-0);
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.attention-meta {
+  margin-top: 2px;
+  color: var(--text-2);
+  font-size: 11px;
+}
+.attention-item .interaction-panel {
+  margin: 8px 0 0;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+.attention-item .interaction-panel .approval-row {
+  flex-wrap: wrap;
+}
+.attention-item .interaction-panel .btn {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+.attention-item > [role='alert'] {
+  margin: 6px 0 0;
+  color: var(--error);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.attention-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.attention-panel > .ch-error {
+  margin: 8px 0;
+}
+.rail-btn .dot-badge.waiting {
+  height: 18px;
+  min-width: 18px;
+  border-radius: 9px;
+  background: var(--warn);
+  color: var(--bg-0);
+}

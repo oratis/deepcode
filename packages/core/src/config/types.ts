@@ -115,6 +115,57 @@ export interface WorktreeConfig {
   bgIsolation?: boolean;
 }
 
+/**
+ * Long-lived parallel workspaces (one task, one worktree, one branch).
+ * Distinct from `worktree`, which configures the throwaway worktrees the
+ * EnterWorktree tool makes. Plan: docs/ORCA_MIRA_ADOPTION_PLAN.md
+ */
+export interface WorkspacesConfig {
+  /** Where worktrees are created. Default: `<deepcode home>/worktrees`. */
+  root?: string;
+  /** Shell command run once in a new workspace. Never runs until its exact text is approved. */
+  setup?: string;
+  /** Turns that may run at once across all threads; the rest wait. Default 4. */
+  maxParallelTurns?: number;
+}
+
+/**
+ * Paying for resources that answer HTTP 402 (x402, stablecoins). Read from the
+ * user layer only, never from a project, trusted or not: a repository must not
+ * be able to raise a spending limit. Plan: docs/WEB3_PAYMENTS_PLAN.md
+ */
+export interface PaymentsConfig {
+  /** Default false. While false, a 402 is reported and nothing is signed. */
+  enabled?: boolean;
+  /** CAIP-2 ids. Default `['eip155:84532']` (Base Sepolia, a testnet). */
+  networks?: string[];
+  /** `'USDC'` (the default) and `'USDT0'`, in order of preference. */
+  tokens?: string[];
+  /** Address that pays, `0x…` or OKX's `XKO…`. Public, not a secret. */
+  payer?: string;
+  /**
+   * Sign in the OKX Wallet browser extension, which asks about every payment.
+   * Instead of `signerCommand`, and not for model requests.
+   */
+  wallet?: 'okx';
+  /**
+   * Program that signs EIP-712 typed data: JSON on stdin, `0x…` signature on
+   * stdout. DeepCode never asks for, reads or stores a private key.
+   */
+  signerCommand?: string;
+  /**
+   * Decimal dollar amounts such as `"0.05"`; every token counts as one dollar.
+   * Both are required to pay anything.
+   */
+  maxPerPayment?: string;
+  maxPerDay?: string;
+  /**
+   * What one session may spend on model requests after one approval. Without it
+   * a model gateway that asks for payment is never paid.
+   */
+  maxPerSession?: string;
+}
+
 export interface AutoModeConfig {
   allow?: string[];
   soft_deny?: string[];
@@ -206,6 +257,12 @@ export interface DeepCodeSettings {
 
   // Worktree
   worktree?: WorktreeConfig;
+
+  // Parallel workspaces
+  workspaces?: WorkspacesConfig;
+
+  // x402 payments (user layer only)
+  payments?: PaymentsConfig;
 
   // Voice input (M8 — local whisper.cpp ASR; see docs/VOICE_INPUT.md)
   voice?: VoiceConfig;

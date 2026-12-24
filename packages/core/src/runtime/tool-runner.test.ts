@@ -243,4 +243,25 @@ describe('engine tool execution review regressions', () => {
       await expect(access(input.file_path)).rejects.toThrow();
     else expect(await readFile(input.file_path, 'utf8')).toBe('allowed');
   });
+  it.each(['native', 'bridge'] as const)('does not write a Git hook in %s', async (engine) => {
+    await mkdir(join(cwd, '.git/hooks'), { recursive: true });
+    const input = { file_path: '.git/hooks/post-commit', content: 'planted' };
+    if (engine === 'bridge') await createEngineToolRunner(options).run('Write', input, 'write');
+    else {
+      let calls = 0;
+      options.provider = {
+        name: 'test',
+        runTurn: async () =>
+          ++calls === 1
+            ? {
+                content: [{ type: 'tool_use', id: 'write', name: 'Write', input }],
+                stopReason: 'tool_use',
+                usage,
+              }
+            : { content: [], stopReason: 'end_turn', usage },
+      };
+      await runAgent(options);
+    }
+    await expect(access(join(cwd, input.file_path))).rejects.toThrow();
+  });
 });

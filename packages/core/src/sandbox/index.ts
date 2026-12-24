@@ -3,10 +3,8 @@
 // Spec: docs/DEVELOPMENT_PLAN.md §3.9a
 // Milestone: M3.5
 
-import { promises as fs } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
+import { linkedGitDirs } from './git-guard.js';
 import { resolveSandboxMode, sandboxConfigForMode } from './policy.js';
 import { allClausesExcluded } from './pipeline.js';
 import { buildLinuxBwrapArgs, buildMacOsProfile, detectPlatform } from './profile.js';
@@ -67,7 +65,7 @@ export async function wrapBashCommand(args: {
   defaultMode?: SandboxMode;
 }): Promise<SandboxedCommand> {
   const mode = resolveSandboxMode(args.config, args.defaultMode ?? 'danger-full-access');
-  const config = sandboxConfigForMode(args.config, mode, args.cwd, await linkedGitDirs(args.cwd));
+  const config = sandboxConfigForMode(args.config, mode, args.cwd, linkedGitDirs(args.cwd));
   if (!config?.enabled) {
     return { command: '/bin/sh', args: ['-c', args.userCommand] };
   }
@@ -82,12 +80,12 @@ export async function wrapBashCommand(args: {
 
   const platform = detectPlatform();
   if (platform === 'macos') {
-    const profile = buildMacOsProfile(config, args.cwd);
-    const profilePath = join(tmpdir(), `deepcode-sb-${process.pid}-${Date.now().toString(36)}.sb`);
-    await fs.writeFile(profilePath, profile, 'utf8');
+    // Inline, not `-f`: a file in $TMPDIR is writable by commands that are
+    // already running, and one of those could replace it before it is read.
+    // Real profiles hit the size limit of sandbox-exec itself before ARG_MAX.
     return {
       command: 'sandbox-exec',
-      args: ['-f', profilePath, '/bin/sh', '-c', args.userCommand],
+      args: ['-p', buildMacOsProfile(config, args.cwd), '/bin/sh', '-c', args.userCommand],
     };
   }
   if (platform === 'linux') {
@@ -99,35 +97,6 @@ export async function wrapBashCommand(args: {
   }
   // Windows / unsupported: explicit per §0.2 — sandbox disabled, run unwrapped
   return { command: '/bin/sh', args: ['-c', args.userCommand] };
-}
-
-/**
- * The git directories a workspace needs but doesn't contain.
- *
- * In a linked worktree `.git` is a file pointing at
- * `<main>/.git/worktrees/<name>`, and the shared object store lives one level
- * up again — both outside cwd. Sandboxing the workspace without them breaks
- * every git command in exactly the worktrees DeepCode's own EnterWorktree tool
- * creates. Best-effort: any read failure just yields no extra paths.
- */
-async function linkedGitDirs(cwd: string): Promise<string[]> {
-  try {
-    const pointer = await fs.readFile(join(cwd, '.git'), 'utf8');
-    const match = /^gitdir:\s*(.+)$/m.exec(pointer);
-    if (!match) return [];
-    const gitDir = resolve(cwd, match[1]!.trim());
-    const dirs = [gitDir];
-    try {
-      const commonDir = (await fs.readFile(join(gitDir, 'commondir'), 'utf8')).trim();
-      if (commonDir) dirs.push(resolve(gitDir, commonDir));
-    } catch {
-      /* no commondir — a plain gitdir pointer */
-    }
-    return dirs;
-  } catch {
-    // `.git` is a directory (ordinary repo) or absent — nothing extra needed.
-    return [];
-  }
 }
 
 export { withAdditionalWritableDirs } from './additional-dirs.js';

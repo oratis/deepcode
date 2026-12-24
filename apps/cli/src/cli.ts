@@ -19,8 +19,18 @@ import {
   AppBootstrap,
   ConfiguredProvider,
   loadProfileLayers,
+  enterWorkspace,
+  runtimePayments,
+  WorkspaceManager,
+  workspaceVariables,
 } from '@deepcode/core';
-import { capabilitiesFor, runAppServer } from '@deepcode/app-server';
+import {
+  AttentionQueue,
+  capabilitiesFor,
+  runAppServer,
+  workspacePrompt,
+  WorkspaceRequests,
+} from '@deepcode/app-server';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { runDiagnosticsCommand } from './diagnostics-cmd.js';
@@ -31,13 +41,17 @@ import { helpText, parseArgs } from './parse-args.js';
 import { startRepl } from './repl.js';
 import { runContractCommand } from './contract-cmd.js';
 import { runLedgerCommand } from './ledger-cmd.js';
+import { runPaymentsCommand } from './payments-cmd.js';
 import { runCronCommand, runSchedulerRun } from './scheduler.js';
-import { runTrustCommand } from './trust-cmd.js';
+import { dataDirectories, runTrustCommand } from './trust-cmd.js';
 import { TrustStore } from './trust.js';
 import { runPluginsCommand, runSkillsCommand } from './list-cmd.js';
 import { runSetupToken } from './setup-token.js';
 import { runCompletion } from './completion.js';
 import { runHooksCommand } from './hooks-cmd.js';
+import { runWorkspaceCommand } from './workspace-cmd.js';
+
+let leaveWorkspace: (() => Promise<void>) | undefined;
 
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
@@ -137,11 +151,15 @@ async function main(): Promise<number> {
     return 0;
   }
   if (args.positional[0] === 'app-server') {
+    const home = process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode');
     await runAppServer({
       input: process.stdin,
       output: process.stdout,
       profileId: args.profile,
-      home: process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode'),
+      home,
+      workspaces: new WorkspaceRequests(new WorkspaceManager(home)),
+      attention: AttentionQueue,
+      payments: runtimePayments,
     });
     return 0;
   }
@@ -169,15 +187,35 @@ async function main(): Promise<number> {
       json: args.json,
     });
   }
+  if (args.workspace) {
+    return runWorkspaceCommand(args.workspace, {
+      cwd: process.cwd(),
+      directory: process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode'),
+      output: process.stdout,
+      errOutput: process.stderr,
+      json: args.json,
+    });
+  }
+  if (args.positional[0] === 'payments') {
+    return runPaymentsCommand(args.positional.slice(1), {
+      cwd: process.cwd(),
+      directory: process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode'),
+      output: process.stdout,
+      errOutput: process.stderr,
+      json: args.json,
+    });
+  }
   if (args.positional[0] === 'trust') {
     return runTrustCommand(args.positional.slice(1), {
       cwd: process.cwd(),
+      directories: dataDirectories(),
       output: process.stdout,
     });
   }
   if (args.positional[0] === 'hooks') {
     return runHooksCommand(args.positional.slice(1), {
       cwd: process.cwd(),
+      directories: dataDirectories(),
       output: process.stdout,
       errOutput: process.stderr,
     });
@@ -207,6 +245,18 @@ async function main(): Promise<number> {
       errOutput: process.stderr,
     });
   }
+
+  // In a workspace: export its variables to every command, and keep it from
+  // being archived until this process exits.
+  const home = process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode');
+  const variables = await workspaceVariables(home, process.cwd());
+  if (variables) {
+    Object.assign(process.env, variables);
+    args.appendSystemPrompt = [workspacePrompt(variables), args.appendSystemPrompt]
+      .filter(Boolean)
+      .join('\n\n');
+  }
+  leaveWorkspace = await enterWorkspace(home, process.cwd());
 
   // Headless one-shot (-p / --print)
   if (args.prompt !== undefined) {
@@ -343,7 +393,8 @@ async function doctor(): Promise<number> {
   return failed ? 1 : 0;
 }
 
-main().then(
+const run = main().finally(() => leaveWorkspace?.().catch(() => undefined));
+run.then(
   (code) => process.exit(code),
   (err) => {
     process.stderr.write(`Fatal: ${(err as Error).message}\n`);

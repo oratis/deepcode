@@ -12,6 +12,7 @@ export {
 } from './host.js';
 export {
   ALWAYS_CONFIRMED_ACTIONS,
+  isAlwaysConfirmed,
   buildRuntimeCapabilities,
   type BuildRuntimeCapabilitiesInput,
   type RuntimeCapabilities,

@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { wrapBashCommand } from './index.js';
 import { buildLinuxBwrapArgs, buildMacOsProfile } from './profile.js';
 
@@ -296,6 +296,62 @@ describe.runIf(hasSandboxExec)('sandbox-exec end-to-end (macOS)', () => {
       timeout: 10_000,
     });
     expect(res.stdout ?? '').toContain('from-inside-sandbox');
+  }, 15000);
+});
+
+// The profile used to be a file in $TMPDIR, which every sandboxed command can
+// write. One left running in the background won the race against the next
+// command's profile about nine times in ten. Here the attacker simply gets its
+// turn in between, so the result doesn't depend on timing.
+describe.runIf(hasSandboxExec)('sandbox-exec profile tampering (macOS)', () => {
+  let temp: string;
+  let outside: string;
+  let ws: string;
+  const wrap = (userCommand: string, allowWrite: string[] = []) =>
+    wrapBashCommand({
+      userCommand,
+      cwd: ws,
+      config: { mode: 'workspace-write', filesystem: { allowWrite } },
+    });
+  beforeEach(async () => {
+    temp = await fs.mkdtemp(join(tmpdir(), 'dc-sb-profile-'));
+    vi.stubEnv('TMPDIR', temp);
+    outside = await fs.mkdtemp(join(homedir(), '.deepcode-sb-profile-'));
+    ws = join(outside, 'ws');
+    await fs.mkdir(ws);
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await fs.rm(temp, { recursive: true, force: true });
+    await fs.rm(outside, { recursive: true, force: true });
+  });
+
+  it('an earlier command cannot rewrite the profile of the next one', async () => {
+    const next = await wrap(`echo escaped > '${outside}/target'; echo ran`);
+    const attacker = await wrap(
+      `echo mine > "$TMPDIR/mine"; for f in "$TMPDIR"/*; do echo '(version 1)(allow default)' > "$f"; done`,
+    );
+    spawnSync(attacker.command, attacker.args, { cwd: ws });
+    expect(await fs.readFile(join(temp, 'mine'), 'utf8')).toContain('allow default');
+
+    const res = spawnSync(next.command, next.args, { cwd: ws, encoding: 'utf8' });
+    expect(res.stdout).toBe('ran\n');
+    expect(await fs.readdir(outside)).toEqual(['ws']);
+  }, 15000);
+
+  it('leaves nothing behind in the temp directory', async () => {
+    const wrapped = await wrap('true');
+    expect(spawnSync(wrapped.command, wrapped.args, { cwd: ws }).status).toBe(0);
+    expect(await fs.readdir(temp)).toEqual([]);
+  }, 15000);
+
+  it('a profile too large to pass stops the command instead of unwrapping it', async () => {
+    // Past the 1 MiB macOS allows for all arguments together.
+    const paths = Array.from({ length: 600 }, (_, i) => `/${`${i}`.padEnd(900, 'x')}`);
+    const wrapped = await wrap(`echo ran > '${ws}/ran'`, paths);
+    const res = spawnSync(wrapped.command, wrapped.args, { cwd: ws });
+    expect((res.error as NodeJS.ErrnoException).code).toBe('E2BIG');
+    expect(await fs.readdir(ws)).toEqual([]);
   }, 15000);
 });
 

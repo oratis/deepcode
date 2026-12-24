@@ -21,6 +21,7 @@ import { FileLedger, ledgerPath, type LedgerSink } from '../ledger/index.js';
 import { buildRuntimeCapabilities, type RuntimeCapabilities } from './capabilities.js';
 import { resolveSandboxMode } from '../sandbox/policy.js';
 import type { HookDispatcher } from '../hooks/index.js';
+import type { RuntimePayments } from '../payments/port.js';
 import type { Provider } from '../providers/types.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { Mode } from '../types.js';
@@ -63,6 +64,8 @@ export interface RuntimeHostOptions {
   ledger?: LedgerSink;
   /** Turn off change recording entirely. */
   disableLedger?: boolean;
+  /** From `runtimePayments(loaded, directory)`. Absent means no payments. */
+  payments?: RuntimePayments;
 }
 
 type HostBoundOption =
@@ -78,7 +81,8 @@ type HostBoundOption =
   | 'sandboxDefaultMode'
   | 'pluginDirs'
   | 'contract'
-  | 'ledger';
+  | 'ledger'
+  | 'payments';
 
 export type RuntimeTurnOptions = Omit<RunAgentOptions, HostBoundOption | 'cwd'> & {
   cwd?: string;
@@ -293,6 +297,7 @@ export class RuntimeHost {
       sandboxConfig: this.options.sandboxConfig,
       sandboxDefaultMode: this.options.sandboxDefaultMode ?? 'workspace-write',
       pluginDirs: this.options.pluginDirs,
+      payments: this.options.payments,
     };
     await bindSessionEngine(options, this.options.engine?.name ?? 'native');
     const execution = new ToolExecutionService(options);

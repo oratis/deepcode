@@ -102,4 +102,63 @@ describe('stdio transport', () => {
       }),
     });
   });
+
+  it('serves other sessions while an interrupted turn is still ending', async () => {
+    const input = new PassThrough();
+    const messages: Array<Record<string, unknown>> = [];
+    const output = new Writable({
+      write(chunk, _encoding, callback) {
+        messages.push(JSON.parse(chunk.toString()) as Record<string, unknown>);
+        callback();
+      },
+    });
+    let sequence = 0;
+    let cleanedUp!: () => void;
+    const cleanup = new Promise<void>((resolve) => (cleanedUp = resolve));
+    let aborted = false;
+    const server = new AppServer({
+      newId: (prefix) => `${prefix}-${++sequence}`,
+      executor: {
+        execute: async ({ input: { text }, signal }) => {
+          if (text !== 'slow to stop') return {};
+          await new Promise((resolve) => signal.addEventListener('abort', resolve));
+          aborted = true;
+          await cleanup;
+          throw new DOMException('aborted', 'AbortError');
+        },
+      },
+    });
+    const serving = serveStdio(server, input, output);
+    const send = (id: number, method: string, params: Record<string, unknown> = {}) =>
+      input.write(`${JSON.stringify({ id, method, params })}\n`);
+    const reply = (id: number) => messages.find((message) => message.id === id);
+
+    send(1, 'thread/start', { cwd: '/a' });
+    send(2, 'thread/start', { cwd: '/b' });
+    send(3, 'turn/start', { threadId: 'thread-1', input: { text: 'slow to stop' } });
+    await expect.poll(() => reply(3)).toBeDefined();
+    const { id: turnId } = reply(3)!.result as { id: string };
+
+    send(4, 'turn/interrupt', { threadId: 'thread-1', turnId });
+    send(5, 'turn/start', { threadId: 'thread-1', input: { text: 'next' } });
+    send(6, 'turn/start', { threadId: 'thread-2', input: { text: 'other' } });
+    await expect.poll(() => reply(6)).toMatchObject({ result: { threadId: 'thread-2' } });
+    expect(aborted).toBe(true);
+    // The reply still means that the turn is over, and its thread still waits for that.
+    expect(reply(4)).toBeUndefined();
+    expect(reply(5)).toBeUndefined();
+
+    // Closing the input must not lose the answers that are still to come.
+    input.end();
+    let closed = false;
+    void serving.then(() => (closed = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(closed).toBe(false);
+    cleanedUp();
+    await serving;
+    expect(reply(4)).toEqual({ id: 4, result: { interrupted: true } });
+    expect(reply(5)).toMatchObject({ result: { threadId: 'thread-1' } });
+    const ids = messages.map((message) => message.id);
+    expect(ids.indexOf(4)).toBeLessThan(ids.indexOf(5));
+  });
 });

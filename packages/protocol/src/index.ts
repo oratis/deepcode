@@ -3,5 +3,7 @@ export * from './runtime.js';
 export * from './codec.js';
 export * from './client.js';
 export * from './review.js';
+export * from './workspaces.js';
+export * from './attention.js';
 
 export type { SessionSnapshotEntry } from './types.js';

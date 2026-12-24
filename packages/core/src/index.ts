@@ -6,7 +6,7 @@
 // Kept in lockstep with apps/cli/package.json by scripts/version-consistency.test.ts,
 // and rewritten from the tag by .github/workflows/release.yml at publish time —
 // before this it stayed at 0.1.0 while the CLI shipped as 0.1.6.
-export const VERSION = '0.5.3';
+export const VERSION = '0.6.0';
 export const PROJECT_NAME = 'DeepCode';
 
 // Types
@@ -153,6 +153,8 @@ export {
   type SandboxMode,
   type UpdateConfig,
   type WorktreeConfig,
+  type WorkspacesConfig,
+  type PaymentsConfig,
   type AutoModeConfig,
   type VoiceConfig,
 } from './config/index.js';
@@ -317,6 +319,7 @@ export {
 // Sandbox (M3.5 — macOS sandbox-exec + Linux bwrap; M3.5-ext — slirp4netns
 // selective per-domain network allowlist)
 export {
+  allClausesExcluded,
   wrapBashCommand,
   buildMacOsProfile,
   buildLinuxBwrapArgs,
@@ -499,6 +502,21 @@ export {
   type CreateWorktreeOpts,
 } from './worktree/index.js';
 
+// Parallel workspaces — long-lived worktrees, one per task (ADR 0004)
+export {
+  WorkspaceManager,
+  WorkspaceError,
+  PORT_BLOCK,
+  enterWorkspace,
+  findRepository,
+  workspaceVariables,
+  reviewSetup,
+  approveSetup,
+  type CreateWorkspaceOptions,
+  type SetupReview,
+  type WorkspaceRecord,
+} from './workspaces/index.js';
+
 // Scrubbed environment for spawning `git` against an explicit cwd (strips
 // inherited GIT_* so a leaked GIT_DIR can't redirect the call).
 export { gitSpawnEnv } from './util/git-env.js';
@@ -652,10 +670,24 @@ export { planRollback, type RollbackContext, type RollbackPlanResult } from './l
 // Runtime capability declaration (plan §2.C)
 export {
   ALWAYS_CONFIRMED_ACTIONS,
+  isAlwaysConfirmed,
   buildRuntimeCapabilities,
   type BuildRuntimeCapabilitiesInput,
   type RuntimeCapabilities,
 } from './runtime/capabilities.js';
+
+// Payments for resources that answer HTTP 402 (docs/web3-payments.md)
+export {
+  formatUsdc,
+  PaymentLedger,
+  paymentAsset,
+  PAYMENT_ACTION,
+  resolvePaymentPolicy,
+  runtimePayments,
+  type PaymentEntry,
+  type PaymentState,
+  type RuntimePayments,
+} from './payments/index.js';
 
 // Combo — distil a finished thread into a SKILL.md draft (plan §2.D)
 export {
