@@ -125,6 +125,8 @@ describe.skipIf(!RUN)('selective network allowlist (slirp4netns, real-kernel)', 
         // This sandbox runs as uid 0 of its own user namespace.
         'umount -l secret; umount -l locked; mount -o remount,rw locked',
         'cat secret; echo evil > locked',
+        'exec 9<.; bwrap --ro-bind /usr /usr --ro-bind-try /bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --bind /proc /proc sh -c "cd /proc/self/fd/9 && mv secret s && mv locked l && echo evil > locked"',
+        'cat s',
       ].join('\n'),
       linked,
       ['example.com'],

@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SandboxConfig } from '../config/types.js';
+import { addDenyWrite, denial, denyReadArgs, type Denial } from './bwrap-mounts.js';
 import { buildLinuxBwrapArgs } from './profile.js';
 
 let base: string;
@@ -159,6 +160,17 @@ describe('a folder that cannot be entered', () => {
     locked(join(work, 'a'), () => {
       expect(mounts({ denyRead: ['a/b/file'] }, { mode: 'read-only' })).toEqual([]);
     });
+  });
+
+  it.skipIf(process.getuid?.() === 0)('is still refused if it opens again too soon', () => {
+    // The link was not followed, so the entry can't be trusted any more.
+    symlinkSync(join(base, 'other'), join(work, 'a/link'));
+    let denied!: Denial;
+    locked(join(work, 'a'), () => {
+      denied = denial('a/link/file', (entry) => join(work, entry));
+    });
+    expect(() => denyReadArgs(new Map(), [denied], [work], [work])).toThrow(/EACCES/);
+    expect(() => addDenyWrite(new Map(), [denied], [work])).toThrow(/EACCES/);
   });
 
   it('can itself be denied', () => {

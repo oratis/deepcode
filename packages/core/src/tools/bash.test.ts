@@ -162,31 +162,33 @@ describe('BashTool', () => {
 
   const network = { allowedDomains: ['example.com'] };
   it.each([
-    ['mode', { sandboxConfig: { mode: 'workspace-write', network } }],
-    ['default mode', { sandboxConfig: { network }, sandboxDefaultMode: 'workspace-write' }],
-  ])('applies the allowlist when only the %s turns the sandbox on', async (_name, sandbox) => {
-    const requests: SpawnNetworkSandboxOpts[] = [];
-    const ctx = allowlistCtx({
-      ...sandbox,
-      sessionDir: tmp,
-      sandboxNetSpawn: async (opts: SpawnNetworkSandboxOpts) => {
-        requests.push(opts);
-        return fakeNetHandle('net-sandbox-ran\n', 0);
-      },
-    }) as never;
+    ['mode', 'workspace-write', { sandboxConfig: { mode: 'workspace-write', network } }],
+    // Not the mode the spawner falls back to, so losing it on the way shows.
+    ['default mode', 'read-only', { sandboxConfig: { network }, sandboxDefaultMode: 'read-only' }],
+  ])(
+    'applies the allowlist when only the %s turns the sandbox on',
+    async (_name, mode, sandbox) => {
+      const requests: SpawnNetworkSandboxOpts[] = [];
+      const ctx = allowlistCtx({
+        ...sandbox,
+        sessionDir: tmp,
+        sandboxNetSpawn: async (opts: SpawnNetworkSandboxOpts) => {
+          requests.push(opts);
+          return fakeNetHandle('net-sandbox-ran\n', 0);
+        },
+      }) as never;
 
-    const foreground = await BashTool.execute({ command: 'echo escaped' }, ctx);
-    expect(foreground.content).toContain('net-sandbox-ran');
-    expect(foreground.content).not.toContain('escaped');
-    // The spawner has to resolve the same mode this tool did.
-    expect(resolveSandboxMode(requests[0]!.config, requests[0]!.defaultMode)).toBe(
-      'workspace-write',
-    );
+      const foreground = await BashTool.execute({ command: 'echo escaped' }, ctx);
+      expect(foreground.content).toContain('net-sandbox-ran');
+      expect(foreground.content).not.toContain('escaped');
+      // The spawner has to resolve the same mode this tool did.
+      expect(resolveSandboxMode(requests[0]!.config, requests[0]!.defaultMode)).toBe(mode);
 
-    const background = await BashTool.execute({ command: 'true', run_in_background: true }, ctx);
-    expect(background.content).toContain('running with NO network');
-    expect(requests).toHaveLength(1);
-  });
+      const background = await BashTool.execute({ command: 'true', run_in_background: true }, ctx);
+      expect(background.content).toContain('running with NO network');
+      expect(requests).toHaveLength(1);
+    },
+  );
 
   it('leaves excluded commands out of the network sandbox, and does not claim otherwise', async () => {
     const ctx = allowlistCtx({

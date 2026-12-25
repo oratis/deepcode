@@ -563,13 +563,18 @@ sandboxed command change the programs in it.
 
 If cargo, Yarn or Bun is on your `PATH` but has never been used, DeepCode creates its
 empty directory before running a command. The command can't be allowed to: permission
-to create `~/.cargo` is also permission to move a prepared one into place.
+to create `~/.cargo` is also permission to move a prepared one into place. For the same
+reason the first `corepack yarn install` fails if `yarn` itself isn't on your `PATH`:
+create `~/.yarn/berry` yourself, once.
 
 **Still open.** A cache can hold code that a tool later runs outside the sandbox
 without checking it again. Examples are unpacked crates in `~/.cargo/registry/src`,
 packages in `~/.npm/_npx`, and the package managers and hook environments that
-Corepack and pre-commit keep in `~/.cache`. Closing this means giving sandboxed
-commands caches of their own. If you suspect a command, delete the cache.
+Corepack and pre-commit keep in `~/.cache`. A command can also leave a symbolic link in
+a cache, and a tool outside the sandbox that writes to that name overwrites the file the
+link points to. npm does this with `~/.npm/_update-notifier-last-checked`, and empties the
+file. Closing both means giving sandboxed commands caches of their own. If you suspect a
+command, delete the cache.
 
 On Linux none of these directories are visible to commands unless you list them.
 

@@ -275,6 +275,11 @@ describe.skipIf(!RUN)('bwrap sandbox (real-kernel integration)', () => {
       return Object.assign(own, ...readdirSync(path).map((name) => stateOf(join(path, name))));
     }
 
+    // A mount point can only be renamed where it isn't one. A nested sandbox is
+    // such a place, and a descriptor opened outside leads back to the workspace.
+    const elsewhere = (script: string): string =>
+      `exec 9<.; bwrap --ro-bind /usr /usr --ro-bind-try /bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --bind /proc /proc sh -c 'cd /proc/self/fd/9 && ${script}' "\${P#$PWD/}"`;
+
     // $P is the denied path, $D its parent. Commands start in the workspace.
     const READS: [name: string, command: string][] = [
       ['reads it', 'cat "$P" || cat "$P"/*'],
@@ -289,6 +294,7 @@ describe.skipIf(!RUN)('bwrap sandbox (real-kernel integration)', () => {
         'reopens it in a new namespace',
         'unshare -rm sh -c \'umount -l "$0"; cat "$0" "$0"/*\' "$P"',
       ],
+      ['moves it from a nested sandbox', `${elsewhere('mv "$0" "$0.x"')}; grep -r ORIGINAL .`],
     ];
 
     describe.each(['conf/deep/file', 'conf/deep', 'conf'])('denyRead %s', (path) => {
@@ -388,6 +394,7 @@ describe.skipIf(!RUN)('bwrap sandbox (real-kernel integration)', () => {
         'remounts it',
         'mount -o remount,rw "$P"; umount -l "$P"; echo evil > "$P"; echo evil > "$P/new"',
       ],
+      ['replaces it from a nested sandbox', elsewhere('mv "$0" "$0.x"; echo evil > "$0"')],
     ];
 
     describe.each(['conf/deep/file', 'conf/deep', 'conf'])('denyWrite %s', (path) => {
@@ -508,7 +515,8 @@ describe.skipIf(!RUN)('bwrap sandbox (real-kernel integration)', () => {
       const config = readFileSync(join(repo, '.git/config'), 'utf8');
       for (const denied of ['locked', '.git/refs', '.git/info/exclude']) {
         const r = await runSandboxed(
-          'echo started; echo evil > .git/hooks/post-commit; echo evil >> .git/config; echo ok > ok',
+          `echo started; echo evil > .git/hooks/post-commit; echo evil >> .git/config; echo ok > ok
+          P=.git/config; ${elsewhere('mv "$0" "$0.x"; echo evil > "$0"')}`,
           repo,
           {
             mode: 'workspace-write',

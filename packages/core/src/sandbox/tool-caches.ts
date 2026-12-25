@@ -7,7 +7,7 @@
 // sandbox, so only the caches inside them are writable.
 
 import { accessSync, constants, mkdirSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 
 /** Nothing but caches, so writable as a whole. */
 const CACHE_DIRS = ['.npm', '.cache', '.pnpm-store', 'Library/Caches'];
@@ -49,11 +49,13 @@ export function toolCacheRules(home: string, quote: (path: string) => string): s
  * The sandbox can't leave this to the command: a rule that allows creating
  * ~/.cargo also allows moving a prepared one, `bin` included, into its place.
  */
-export function createToolDirs(home: string, searchPath = process.env.PATH ?? ''): void {
+export function createToolDirs(home: string, env = process.env): void {
   for (const { tool, path } of TOOL_DIRS) {
     const dir = join(home, path);
+    // Cargo doesn't use ~/.cargo then.
+    if (tool === 'cargo' && env.CARGO_HOME && resolve(env.CARGO_HOME) !== dir) continue;
     if (isAccessible(dir, constants.F_OK)) continue;
-    const bins = searchPath.split(delimiter).filter(Boolean);
+    const bins = (env.PATH ?? '').split(delimiter).filter(Boolean);
     if (!bins.some((bin) => isAccessible(join(bin, tool), constants.X_OK))) continue;
     try {
       mkdirSync(dir, { recursive: true });

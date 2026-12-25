@@ -176,7 +176,10 @@ describe.runIf(hasSandboxExec)('tool directories under sandbox-exec', () => {
   // programs included, into place. So the host creates it, and only for a tool
   // that is there to use it.
   describe('before a tool was ever used', () => {
-    beforeEach(() => vi.stubEnv('PATH', `${join(home, 'tools')}:/usr/bin:/bin`));
+    beforeEach(() => {
+      vi.stubEnv('PATH', `${join(home, 'tools')}:/usr/bin:/bin`);
+      vi.stubEnv('CARGO_HOME', undefined);
+    });
 
     it('refuses a prepared directory', async () => {
       const r = await sandboxed(
@@ -194,6 +197,17 @@ describe.runIf(hasSandboxExec)('tool directories under sandbox-exec', () => {
       expect(readdirSync(home).sort()).toEqual(['.cargo', 'Library', 'tools', 'ws']);
       await sandboxed('mkdir ~/.cargo/bin');
       expect(existsSync(join(home, '.cargo/bin'))).toBe(false);
+    });
+
+    it('creates no ~/.cargo when cargo was told to use another directory', async () => {
+      put('tools/cargo', '#!/bin/sh\n');
+      chmodSync(join(home, 'tools/cargo'), 0o755);
+      vi.stubEnv('CARGO_HOME', join(home, 'elsewhere'));
+      await sandboxed('true');
+      expect(existsSync(join(home, '.cargo'))).toBe(false);
+      vi.stubEnv('CARGO_HOME', join(home, '.cargo/'));
+      await sandboxed('true');
+      expect(readdirSync(join(home, '.cargo'))).toEqual([]);
     });
   });
 });
