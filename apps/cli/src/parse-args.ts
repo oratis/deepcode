@@ -373,7 +373,7 @@ SANDBOX (what commands may touch — independent of --mode, which is how they're
 
 MODEL & EFFORT
   --profile <name>                     Composition profile; inspect with profile inspect
-  --model <id>                          deepseek-chat | deepseek-reasoner
+  --model <id>                          deepseek-chat | deepseek-flash | deepseek-v4-pro
   --effort <tier>                       low | medium | high | xhigh | max
   --max-turns <n>                       Cap agent loop turns
 

@@ -108,6 +108,7 @@ export async function compact(
     ],
     maxTokens: opts.summaryMaxTokens ?? DEFAULT_SUMMARY_TOKENS,
     temperature: 0.2,
+    reasoning: 'none',
   });
 
   opts.signal?.throwIfAborted();

@@ -308,7 +308,8 @@ describe('RuntimeHostExecutor', () => {
       expect.objectContaining({
         systemPrompt: 'composed instructions',
         model: 'deepseek-reasoner',
-        maxTokens: 1_500,
+        maxTokens: 16_384,
+        reasoning: 'low',
       }),
     );
     expect(provider.seenMessages.at(-1)).toEqual(

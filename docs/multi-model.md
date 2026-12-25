@@ -2,6 +2,25 @@
 
 DeepCode 默认使用原生引擎。此分支新增 Kimi、GLM 的 OpenAI Chat Completions 适配，并提供显式启用的 Claude Agent SDK 实验引擎。预设是 `kimi-k2.5`、`glm-4.7`；真实厂商验收尚未完成。架构决定和验收范围见 [ADR 0002](adr/0002-multi-model-agent-engine.md)。
 
+## DeepSeek
+
+按[官方文档](https://api-docs.deepseek.com/zh-cn/quick_start/pricing)（2026-12-25 读取），API 只剩两个模型。旧名字已停用，DeepCode 继续接受它们，并在请求时换成对应的模型：
+
+| DeepCode 里的名字                        | 实际请求的模型    | 思考 |
+| ---------------------------------------- | ----------------- | ---- |
+| `deepseek-chat`（默认）                  | `deepseek-flash`  | 关   |
+| `deepseek-flash`                         | `deepseek-flash`  | 开   |
+| `deepseek-v4-pro`                        | `deepseek-v4-pro` | 开   |
+| `deepseek-reasoner`、`deepseek-v4-flash` | `deepseek-flash`  | 开   |
+
+- 换名和思考开关只用于 `api.deepseek.com`。配置了其他 `baseURL` 时，请求里的模型名不变，也不加任何字段。
+- 开启思考时，`effort` 决定思考强度和输出上限（思考也算输出）：`low` 是 low 和 16,384，`medium` 是 high 和 32,768，`high`、`xhigh` 是 high 和 65,536，`max` 是 max 和 131,072。
+- API 要求带工具的请求把之前的思考全部传回，缺了会返回 400。DeepCode 会传回；从别的模型切换过来的回答没有思考，传空字符串。
+- 上下文仍按 128,000 预算压缩，因为每次请求都要为整个上下文付费。API 最多支持 100 万，可用 `providers.deepseek.contextWindow` 调高。
+- 费用估算按官方人民币价格，工作日北京时间 9–12 点和 14–18 点按两倍计。程序不知道中国法定节假日，那几天会估高。
+
+以上行为依据官方文档实现，并用本地模拟服务测试；真实接口的验证命令是 `DEEPCODE_LIVE_TESTS=1 pnpm --filter @deepcode/core test live`，会产生少量费用。
+
 ## 原生引擎配置
 
 密钥可以存在本机，也可以放在后端进程的环境变量里，不写进项目配置。桌面端在 Settings → Models 按 provider 保存，写入 `~/.deepcode/credentials.json`（仅当前用户可读）：

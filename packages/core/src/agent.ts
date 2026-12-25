@@ -16,7 +16,7 @@ import { ToolExecutionService, type PreparedToolCall } from './runtime/tool-exec
 import { TaskManager, type TaskRunner } from './tasks/manager.js';
 import type { HookDispatcher } from './hooks/index.js';
 import type { Mode } from './types.js';
-import type { Provider } from './providers/types.js';
+import type { Provider, Reasoning } from './providers/types.js';
 import { resolveRuntimePolicy } from './runtime/policy.js';
 import type { SpillStore } from './spill/index.js';
 import { ShellRegistry } from './shell/registry.js';
@@ -65,6 +65,7 @@ export interface RunAgentOptions {
   model: string;
   maxTokens?: number;
   temperature?: number;
+  reasoning?: Reasoning;
   /** Caps the number of provider round-trips per `run()` call. */
   maxTurns?: number;
   cwd: string;
@@ -437,6 +438,7 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
         model,
         maxTokens: opts.maxTokens,
         temperature: opts.temperature,
+        reasoning: opts.reasoning,
         maxTurns: subMaxTurns,
         cwd: opts.cwd,
         // A background task passes its own signal so TaskStop can cancel just
@@ -634,6 +636,7 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
         messages: [...history],
         maxTokens: opts.maxTokens,
         temperature: opts.temperature,
+        reasoning: opts.reasoning,
         signal: opts.signal,
         payments: execution.modelPayments,
         handlers: {

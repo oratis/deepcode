@@ -3,6 +3,8 @@
 > **状态**：M0 必出 · 数字需 M1 实测验证 · 写代码前 review 通过  
 > **依赖章节**：DEVELOPMENT_PLAN.md §3.13c (effort levels) / §3.1 (DeepSeek provider)
 
+> **2026-12-25 更正**：本文 §2 和 §3 记录的是 2026 年上半年的 API。DeepSeek 已换成 `deepseek-flash` 和 `deepseek-v4-pro`，思考计入 `max_tokens` 和输出价格，并可用 `reasoning_effort` 控制强度。现行的模型、档位和价格见[多模型说明](../multi-model.md#deepseek)。
+
 ## 1. 问题陈述
 
 DEVELOPMENT_PLAN.md §3.13c 给了一份"5 档 effort → DeepSeek 参数映射"表：

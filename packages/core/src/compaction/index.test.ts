@@ -74,7 +74,7 @@ describe('compact', () => {
     const history = Array.from({ length: 20 }, (_, i) => msg('user', `m${i}`));
     const provider = new MockProvider('s');
     await compact(history, { provider, summarizerModel: 'custom-model' });
-    expect(provider.received?.model).toBe('custom-model');
+    expect(provider.received).toMatchObject({ model: 'custom-model', reasoning: 'none' });
   });
 
   it('reports usage from the summarizer call', async () => {

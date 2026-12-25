@@ -22,6 +22,9 @@ export interface ProviderStreamHandlers {
   onThinkingDelta?: (text: string) => void;
 }
 
+/** How long a model thinks before it answers. */
+export type Reasoning = 'none' | 'low' | 'high' | 'max';
+
 export interface ProviderRunOpts {
   model: string;
   systemPrompt: string;
@@ -29,6 +32,8 @@ export interface ProviderRunOpts {
   messages: StoredMessage[];
   maxTokens?: number;
   temperature?: number;
+  /** For a model that thinks. Absent: as long as it does by itself. */
+  reasoning?: Reasoning;
   handlers?: ProviderStreamHandlers;
   signal?: AbortSignal;
   /** Present when a gateway that answers HTTP 402 may be paid for this request. */

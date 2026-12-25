@@ -42,7 +42,7 @@ overrides), local.
 | ---------------------------------- | ---------------------------------------- | ------------------------ |
 | "Don't ask me about reads" | `permissions.allow: ["Read"]` |
 | "Stop running tests for me" | `permissions.deny: ["Bash(npm test:*)"]` |
-| "Use deepseek-reasoner by default" | `model: "deepseek-reasoner"` |
+| "Use deepseek-v4-pro by default" | `model: "deepseek-v4-pro"` |
 | "Lower the effort" | `effortLevel: "low"` |
 | "Turn off the sandbox" | `sandbox.enabled: false` |
 | "Disable plugin X" | `disabledPlugins: ["X"]` |

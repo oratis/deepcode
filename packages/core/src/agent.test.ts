@@ -496,7 +496,8 @@ describe('runAgent', () => {
       tools: new ToolRegistry(), // includes TaskTool
       systemPrompt: '',
       userMessage: 'how many routes?',
-      model: 'deepseek-chat',
+      model: 'deepseek-flash',
+      reasoning: 'low',
       cwd,
     });
     expect(result.stopReason).toBe('end_turn');
@@ -509,7 +510,7 @@ describe('runAgent', () => {
       expect(block.content).toContain('Found 3 routes.');
     }
     // 3 provider calls total: top turn1, sub-agent turn, top turn2.
-    expect(provider.received).toHaveLength(3);
+    expect(provider.received.map(({ reasoning }) => reasoning)).toEqual(['low', 'low', 'low']);
   });
 
   it('a sub-agent inherits the file contract', async () => {

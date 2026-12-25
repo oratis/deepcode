@@ -82,7 +82,7 @@ Tracked in `packages/core/src/config/types.ts`. Roughly 50 fields total; most ar
 
 Specific deviations:
 
-- ⚠️ `model` enum: only `deepseek-chat` / `deepseek-reasoner` / `deepseek-v4-flash` / `deepseek-v4-pro` (DeepSeek constraint). Aliases align.
+- ⚠️ `model` enum: DeepSeek serves `deepseek-flash` and `deepseek-v4-pro`; the older names are translated (DeepSeek constraint).
 - 🆕 `update.*` for Mac client auto-update via electron-updater (Claude Code has its own equivalent).
 - 🟡 `managed/MDM policy` layer: explicit non-goal v1 per §0.2 — schema reserved.
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrade notes
 
+- `deepseek-v4-pro`, `deepseek-v4-flash` and `deepseek-reasoner` now think before every step, as DeepSeek intends, and may write more in one step. That takes longer and costs more than an answer without thinking. The default, `deepseek-chat`, does not think.
 - If you saved a key in the desktop app and also set one up with the CLI on macOS, the CLI has used the one in the Keychain. It still does, until you save a key in the desktop app again: from then on, the key saved last is the one used.
 - A `Notification` hook in your settings now also runs after a turn in the desktop app, VS Code and other app-server clients, not only in the CLI. As in the CLI, the turn is not over until the hook has ended.
 
@@ -23,9 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop: choose what updates do without being asked: install, only tell you, or nothing. **Check now** looks for one at any time.
 - Permission rules can name one exact input: `Bash(=npm test)` matches `npm test` and nothing else. `Bash(npm test)` is a prefix and also matches `npm test; rm -rf dist`.
 - App-server: `rule` in `approval.requested`, and `compaction` items in a thread. See [the protocol](docs/design/app-server-v1.md).
+- `deepseek-flash` in the model lists. See [models and thinking](docs/multi-model.md#deepseek).
 
 ### Fixed
 
+- **DeepSeek took the model names `deepseek-chat` and `deepseek-reasoner` out of service on 2026-07-24, and the first is DeepCode's default.** They are now sent as `deepseek-flash`, without and with thinking, which is what they stood for. Settings and sessions need no change. Only requests to `api.deepseek.com` are affected; a gateway or a server of your own gets the name you configured.
+- **DeepSeek models that think failed after their first tool call**, because the API wants their earlier thinking back and DeepCode left it out. It is sent back now.
+- `--effort` sets how long these models think, and leaves enough room for the answer: thinking counts as output.
+- Cost estimates use DeepSeek's current prices, which double on weekdays from 9 to 12 and from 14 to 18 in Beijing. `/cost` shows both totals. Thinking is no longer charged twice.
 - **Desktop: a key saved on the welcome screen was never used.** The app wrote it under a name that nothing else reads, so the first message failed with "No deepseek credentials". Files written by earlier versions work now too.
 - **Long sessions in the desktop app and editors stopped when they outgrew the model.** The app-server now summarizes the older part, as the CLI does, and continues from that summary in later turns. The conversation itself keeps every message.
 - Compaction could separate a tool result from its call, which providers refuse. It also shortened the summary of an earlier compaction to 500 characters.

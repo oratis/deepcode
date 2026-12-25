@@ -79,8 +79,8 @@ DeepCode:
 { "model": "deepseek-chat" }
 ```
 
-Valid values: `deepseek-chat` (general/tool-use) · `deepseek-reasoner`
-(multi-step reasoning) · `deepseek-v4-flash` · `deepseek-v4-pro`.
+Valid values: `deepseek-chat` (Flash without thinking) · `deepseek-flash` and
+`deepseek-v4-pro` (think before they answer).
 
 ## Slash commands
 

@@ -121,6 +121,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
         model,
         maxTokens: effortParams.maxTokens,
         temperature: effortParams.temperature,
+        reasoning: effortParams.reasoning,
         autoCompact: lease.contextWindow && { contextWindow: lease.contextWindow(model) },
         ...(reviewAction?.kind === 'revert' ? { allowedTools: ['RestoreReviewAction'] } : {}),
         signal: args.signal,

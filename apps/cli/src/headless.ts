@@ -180,7 +180,7 @@ export async function runHeadless(opts: HeadlessOpts): Promise<number> {
   const effectivePermissions = tightenPermissions(settings.permissions, opts.permissionsOverride);
 
   const provider = new ConfiguredProvider({ settings, store: credsStore });
-  const { maxTokens, temperature } = provider.parameters(model, effort as Effort);
+  const { maxTokens, temperature, reasoning } = provider.parameters(model, effort as Effort);
 
   // ─── tools (with --allowedTools / --disallowedTools filter) ──────────
   let tools: ToolRegistry;
@@ -372,6 +372,7 @@ export async function runHeadless(opts: HeadlessOpts): Promise<number> {
       model,
       maxTokens,
       temperature,
+      reasoning,
       maxTurns,
       signal: ctrl.signal,
       session: { manager: sessions, id: session.id },
