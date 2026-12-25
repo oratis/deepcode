@@ -76,6 +76,9 @@ export interface ParsedArgs {
    */
   unimplementedFlags: string[];
 
+  /** Everything after `workspace`, which parses its own flags. */
+  workspace?: string[];
+
   // Positional args (rarely used)
   positional: string[];
 }
@@ -154,6 +157,14 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       case a === 'upgrade':
         out.upgrade = true;
+        break;
+      case a === 'workspace' && out.positional.length === 0:
+        out.workspace = argv.slice(i + 1);
+        return out;
+      // Known flags only: a misspelled `trust --remove` must not grant trust.
+      case out.positional[0] === 'trust' && ['--plan-only', '--remove', '--list'].includes(a):
+      case out.positional[0] === 'hooks' && a === '--all':
+        out.positional.push(a);
         break;
       case a === '-p' || a === '--print':
         out.prompt = next();
@@ -333,11 +344,14 @@ USAGE
   deepcode cron <cmd>                   Scheduled tasks: install/uninstall/list/status
   deepcode contract <show|init|check>   Inspect or create the path-axis file contract
   deepcode ledger <list|show|export>    Audit what the agent changed
+  deepcode workspace <cmd>              Parallel workspaces: create/list/status/archive/setup
+  deepcode payments <status|history>    x402 payment limits and past payments
   deepcode scheduler run                Run due scheduled jobs (invoked by launchd)
   deepcode mcp serve                    Expose DeepCode tools as an MCP server (stdio)
   deepcode app-server                  Run the experimental lifecycle server (JSONL stdio)
   deepcode diagnostics export           Write a redacted app-server support bundle
   deepcode trust [--plan-only]          Trust this directory's project config (hooks/MCP/...)
+  deepcode trust --remove | --list      Take that back, or list trusted directories
   deepcode hooks list|trust|revoke      Review exact project command-hook definitions
   deepcode plugins list [--json]        List installed plugins
   deepcode plugins install <spec>       Install a plugin (gh:owner/repo | name@npm | ./path)

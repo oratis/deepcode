@@ -50,6 +50,23 @@ describe('runTrustCommand', () => {
     expect(await new TrustStore({ home }).statusFor(cwd)).toBe('untrusted');
   });
 
+  it('--remove says when there was nothing to remove', async () => {
+    const out = sink();
+    await runTrustCommand(['--remove'], { cwd, home, output: out.stream });
+    expect(out.text()).toMatch(/was not trusted/);
+  });
+
+  it.each([['remove'], ['list'], ['revoke'], ['/other/dir'], ['--plan-only', 'x']])(
+    'does not grant trust for `trust %s`',
+    async (...args) => {
+      const [out, err] = [sink(), sink()];
+      const deps = { cwd, home, output: out.stream, errOutput: err.stream };
+      expect(await runTrustCommand(args, deps)).toBe(2);
+      expect(err.text()).toMatch(/Usage: deepcode trust/);
+      expect(await new TrustStore({ home }).statusFor(cwd)).toBe('untrusted');
+    },
+  );
+
   it('--list shows trusted directories', async () => {
     await runTrustCommand([], { cwd, home, output: sink().stream });
     await runTrustCommand(['--plan-only'], { cwd: '/Users/x/other', home, output: sink().stream });

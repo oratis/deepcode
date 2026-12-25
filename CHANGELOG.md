@@ -7,6 +7,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-25
+
+### Upgrade notes
+
+- On macOS, `cargo install`, `cargo login`, `rustup self update`, `bun add -g`, `bun link` and `bun upgrade` no longer work in the sandbox. Run them yourself, or add `~/.cargo` or `~/.bun` to `sandbox.filesystem.allowWrite`. Ordinary installs and builds are unaffected.
+- On Linux, `sandbox.network.allowedDomains`, `sandbox.filesystem.denyRead` and `denyWrite` now do what they say. If you set one of them, commands that worked before can fail.
+- The macOS app for 0.6.1 has to be signed and notarized separately. Until `DeepCode-0.6.1-arm64.dmg` is attached to this release, 0.5.3 stays the current macOS app.
+
+### Security
+
+- **On Linux, `sandbox.network.allowedDomains` was ignored unless the legacy `sandbox.enabled` was set.** With `sandbox.mode`, or with no mode configured, commands had unrestricted network access. The allowlist now applies in every sandboxed mode. If it can't be enforced, the command has no network.
+- **On Linux, `sandbox.filesystem.denyRead` and `denyWrite` had no effect on Bash commands.** Both are now enforced, including against renaming the directories above a denied path. If a command takes away access to a folder that holds a denied path, later commands are refused until you restore it. [The security model](docs/security-model.md#filesystem-limits-on-linux) lists what remains open.
+- **On Linux, a command could get around the protection of Git hooks and config** by starting a sandbox of its own and renaming the files from there. On x64 and arm64, commands can no longer create user namespaces.
+- **A persistent shell could be opened in any directory, and that directory became writable**, `.git/hooks` or a folder outside the workspace included. The shell still starts where it was asked to if the sandbox shows that directory, but only the workspace and `allowWrite` are writable.
+- **`sandbox.excludedCommands` let other commands out of the sandbox** when they came after a line break or `&`, or inside `$(…)`, backquotes or a heredoc. Such a command now runs in the sandbox, and so does anything too complex to be sure about.
+- On Linux, Git hooks and config were writable if `allowWrite` listed a symbolic link to a folder that contains the workspace.
+- **macOS: sandboxed commands could change programs in `~/.cargo`, `~/.bun` and `~/.yarn`**, along with `~/.cargo/env`, which your shell may load at startup, and `~/.cargo/config.toml`. Only the caches inside those directories are writable now. Code planted in a cache itself is still possible; see [the security model](docs/security-model.md#package-caches).
+
+### Changed
+
+- On Linux, background commands and persistent shells have no network when `allowedDomains` is not empty, and of several commands running at once only one does. The tool result says so. Commands in `excludedCommands` now skip the allowlist, as they already skipped the rest of the sandbox.
+- On Linux, `~` and relative paths now work in all four `sandbox.filesystem` lists. Credential stores such as `~/.ssh` stay hidden when you allow your home directory; list one by name to use it.
+- On Linux, programs that need a user namespace no longer work in the sandbox: rootless Podman, Bubblewrap, and Chromium unless it runs with `--no-sandbox`. Run them yourself or list them in `sandbox.excludedCommands`.
+- `Write`, `Edit` and `NotebookEdit` expand `~` in `sandbox.filesystem.allowWrite` and `denyWrite`, as the sandbox does.
+- On Linux, a `denyWrite` path that doesn't exist is created empty so that it can be protected. End the entry with `/` to get a directory instead of a file.
+
+### Fixed
+
+- On Linux, commands under a network allowlist occasionally failed with `bwrap: loopback: Failed RTM_NEWADDR` on a busy machine.
+- On Linux, a missing `bwrap` or `slirp4netns` no longer delays every command under a network allowlist by ten seconds.
+- On Linux, a command under a network allowlist could run a second time, without a network, when setting up the allowlist had failed.
+- On Linux, some failures while the allowlist was being set up left port 53 in use, so later commands had no network, or left the tool call hanging.
+- Aborting a command while its network allowlist is being set up now stops it.
+- Opening a persistent shell in a directory that doesn't exist, or starting a background command in one, ended DeepCode.
+
+## [0.6.0] — 2026-12-23
+
+### Upgrade notes
+
+- The commands `git config`, `git remote add`, `git branch -m` and `git submodule update` now fail inside the sandbox. Run them outside it.
+- Payments are new, off by default and testnet-only by default. They have been tested with simulated servers, signers and wallets only, never on a real chain or with the real OKX Wallet extension. Try a testnet first.
+- The macOS app for 0.6.0 has to be signed and notarized separately. Until `DeepCode-0.6.0-arm64.dmg` is attached to this release, 0.5.3 stays the current macOS app.
+
+### Security
+
+- **Sandboxed commands could plant code for Git to run outside the sandbox.** Under `workspace-write`, a Bash command could write `.git/hooks` and `.git/config`, including those of the main repository from a linked worktree, and Git would run the result the next time you used it. Hooks, config and the pointers between git directories are now read-only to sandboxed commands, and `Write`, `Edit` and `NotebookEdit` refuse them in every permission mode. Some routes remain open; [the security model](docs/security-model.md#git-control-files) lists them.
+- **macOS: a background command could switch off the sandbox for later commands.** The sandbox profile was a file in `$TMPDIR`, which sandboxed commands can write. The profile is now passed inline, also for plugin subprocesses. Leftover `deepcode-sb-*.sb` files in `$TMPDIR` are no longer used and can be deleted.
+- An API key with a line break in it, for example from an `apiKeyHelper` that prints two lines, was repeated in the error message and saved with the session. The message no longer contains the key.
+- A sandboxed command could write a `.git` file naming any directory, and the next command could then write there. The named directory now has to point back to the checkout.
+
+### Added
+
+- Parallel workspaces: `deepcode workspace create|list|status|archive|setup`, and `workspaces/*` in the app-server. Each task gets its own Git worktree and branch, a block of ports, and the ignored files named in `.worktreeinclude`. A setup script runs only after its exact text is approved. Archiving never forces and always keeps the branch. See [docs/workspaces.md](docs/workspaces.md).
+- App-server queue of what needs the user across all sessions (`attention/list`, `attention/ack`, `attention.changed`).
+- `workspaces.maxParallelTurns` (default 4) limits how many turns the app-server runs at once; further turns wait.
+- Desktop sessions run side by side. Switching sessions, starting a new one or changing project no longer waits for the running turn; each session keeps its own transcript, draft, pending approval and usage, and the sidebar shows which ones are working, waiting or done.
+- Desktop "Needs me" panel and workspace groups in the sidebar, shown only when the app-server declares the `attention` and `workspaces` capabilities.
+- Pay for web pages and MCP tools that answer HTTP 402, in USDC or USDT0 with x402, on Base or X Layer. Off by default and testnet-only by default; every payment needs an approval that no permission mode can skip, limits are enforced across processes, and DeepCode never holds a private key. Works in the CLI, the desktop app and `deepcode app-server`; VS Code and LSP editors do not pay. See `docs/web3-payments.md`.
+- Pay a model gateway that charges per request, from a budget that you approve once per session (`payments.maxPerSession`). Without that setting model requests are never paid for.
+- `deepcode payments status` and `deepcode payments history`.
+- Sign payments in the OKX Wallet browser extension with `"payments": { "wallet": "okx" }`, and write the paying address in the `XKO…` or the `0x…` form. DeepCode opens a page on this computer and the wallet asks about every payment. Tested with a pretend wallet, not yet with the real extension. See [docs/web3-payments.md](docs/web3-payments.md).
+
+### Changed
+
+- A desktop session reopens in the default permission mode, or in the one it was left in if that is stricter.
+- Smaller packages: the app-server in the VS Code extension and the one in the desktop app lose 155 KB each, the CLI 162 KB. Model requests no longer go through the whole OpenAI SDK; retries, timeouts, cancellation and error messages stay the same. `OPENAI_LOG` no longer prints request logs.
+- Git commands that write repository config no longer can in the sandbox. `git checkout -b x origin/main` still works but doesn't record the upstream; `git config`, `git remote add`, `git branch -m` and `git submodule update` fail and have to be run outside it. A checkout made with `--separate-git-dir` needs its git directory in `sandbox.filesystem.allowWrite`.
+
+### Fixed
+
+- Approval requests from the app-server now say what will run. Before, the desktop app and VS Code could show only "requires approval".
+- A double-click can no longer approve the next request in the desktop app: the button takes no input for half a second after it appears or moves.
+- `turn/interrupt` no longer holds up requests of other sessions while the interrupted turn ends.
+- Cancelling a turn while DeepCode waits to repeat a failed model request takes effect at once. It used to wait for the pause to end, up to a minute if the server asked for that.
+- `deepcode trust --remove`, `--list` and `--plan-only`, and `deepcode hooks trust --all`, were rejected as unknown flags, so trust could not be withdrawn from the command line. `trust` and `hooks revoke` now also apply to the data directory in `DEEPCODE_HOME`.
+- `ExitWorktree` deleted a commit made on a detached HEAD that no branch, remote branch or tag contained. It now refuses.
+- `ExitWorktree` deleted edits that `git status` hides (files marked `skip-worktree` or `assume-unchanged`) and changes that an unfinished rebase had put aside. It now refuses.
+- `deepcode trust` with an argument it doesn't know, such as `trust remove` or `trust /other/dir`, trusted the current directory. It now prints how to use it.
+- `ExitWorktree` could delete untracked files without warning when Git was configured with `status.showUntrackedFiles=no`. It now refuses, as it does for any other uncommitted work.
+- The tool deadline stands still while AskUserQuestion waits for an answer, so a slow reply is no longer cut off after ten minutes.
+
 ## [0.5.3] — 2026-11-18
 
 ### Added

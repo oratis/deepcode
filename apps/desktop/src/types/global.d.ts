@@ -1,7 +1,15 @@
 // Canonical renderer types. Window.deepcode is installed at runtime by
 // src/lib/window-shim.ts (which uses Tauri's invoke() under the hood).
 
-import type { ConfigDiagnosticsResult } from '@deepcode/protocol';
+import type {
+  AttentionListResult,
+  ConfigDiagnosticsResult,
+  WorkspaceArchiveResult,
+  WorkspaceCreateParams,
+  WorkspaceRecord,
+  WorkspaceStatusResult,
+} from '@deepcode/protocol';
+import type { OptionalCapabilities, ThreadActivity } from '../lib/protocol-agent.js';
 
 export interface UpdateInfo {
   version: string;
@@ -41,6 +49,8 @@ export interface SkillRow {
 
 export interface DeepCodeAPI {
   version: () => Promise<string>;
+  /** Features this app-server may or may not serve. Hide the entry when it does not. */
+  capabilities: () => Promise<OptionalCapabilities>;
   creds: {
     load: () => Promise<{ hasKey: boolean; baseURL?: string }>;
     save: (args: { apiKey: string; baseURL?: string }) => Promise<boolean>;
@@ -54,14 +64,32 @@ export interface DeepCodeAPI {
     /**
      * Resumes the protocol thread and returns its snapshot. `history` remains
      * the canonical message projection for legacy threads that have no items.
+     * `activity` is present while the thread has a turn running.
      */
-    resume: (args: {
-      id: string;
-    }) => Promise<{ history: unknown[]; sessionId: string; thread?: unknown }>;
+    resume: (args: { id: string }) => Promise<{
+      history: unknown[];
+      sessionId: string;
+      thread?: unknown;
+      activity?: ThreadActivity;
+    }>;
     /** Move a thread out of the listing. Reversible on disk. */
     archive: (args: { id: string }) => Promise<void>;
     /** Irreversibly drop a thread and everything it owns. */
     delete: (args: { id: string }) => Promise<void>;
+  };
+  /** Only when `capabilities().workspaces`. */
+  workspaces: {
+    list: () => Promise<WorkspaceRecord[]>;
+    create: (args: WorkspaceCreateParams) => Promise<WorkspaceRecord>;
+    status: (args: { workspaceId: string }) => Promise<WorkspaceStatusResult>;
+    /** Removes a clean worktree and keeps its branch; rejects with the reason otherwise. */
+    archive: (args: { workspaceId: string }) => Promise<WorkspaceArchiveResult>;
+  };
+  /** Only when `capabilities().attention`. */
+  attention: {
+    list: () => Promise<AttentionListResult>;
+    /** Clear a finished or failed item. */
+    ack: (args: { id: string }) => Promise<void>;
   };
   plugins: {
     list: () => Promise<PluginRow[]>;
@@ -76,6 +104,8 @@ export interface DeepCodeAPI {
     body: (args: { path: string }) => Promise<string>;
   };
   agent: {
+    /** Create the thread a new conversation will run in. */
+    createSession: (args: { cwd: string }) => Promise<{ sessionId: string }>;
     start: (args: {
       sessionId: string;
       userMessage: string;
@@ -84,16 +114,25 @@ export interface DeepCodeAPI {
       /** 'low' | 'medium' | 'high' | 'xhigh' | 'max' — controls
        *  maxTokens + temperature. Defaults to 'medium'. */
       effort?: string;
-      /** Absolute project folder path. When unset, tools error. */
-      cwd?: string;
-      allowedTools?: string[];
-    }) => Promise<{ turnId: string; sessionId?: string }>;
+    }) => Promise<{ turnId: string }>;
     abort: (args: { turnId: string }) => Promise<boolean>;
     /** Resolve an in-flight permission_request event. `decision === 'always'`
-     *  also persists a matcher to ~/.deepcode/settings.json. */
-    approve: (args: { requestId: string; decision: 'allow' | 'deny' | 'always' }) => Promise<void>;
+     *  also persists a matcher to ~/.deepcode/settings.json. The thread and
+     *  turn must be the ones that asked. */
+    approve: (args: {
+      requestId: string;
+      decision: 'allow' | 'deny' | 'always';
+      threadId: string;
+      turnId: string;
+    }) => Promise<void>;
     /** Resolve an in-flight ask_user event with the chosen option label / text. */
-    answer: (args: { requestId: string; answer: string }) => Promise<void>;
+    answer: (args: {
+      requestId: string;
+      answer: string;
+      threadId: string;
+      turnId: string;
+    }) => Promise<void>;
+    /** Agent events for every thread, each naming its own. */
     onEvent: (cb: (e: unknown) => void) => () => void;
   };
   onUpdateDownloaded: (cb: (info: UpdateInfo) => void) => () => void;

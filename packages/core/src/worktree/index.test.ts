@@ -78,10 +78,53 @@ describe('createWorktree / removeWorktree', () => {
     const changed = join(h.path, 'a.txt');
     await fs.writeFile(changed, 'unsaved work');
 
-    await expect(removeWorktree(h)).rejects.toThrow(/worktree remove/);
+    await expect(removeWorktree(h)).rejects.toThrow(/uncommitted or untracked/);
     expect(await fs.readFile(changed, 'utf8')).toBe('unsaved work');
 
     runOrFail('git', ['worktree', 'remove', '--force', h.path], src);
+  });
+
+  it('refuses to remove untracked files the user configured Git not to show', async () => {
+    const h = await createWorktree({ source: src, parentDir: parent });
+    runOrFail('git', ['config', 'status.showUntrackedFiles', 'no'], src);
+    await fs.writeFile(join(h.path, 'new.txt'), 'unsaved work');
+
+    await expect(removeWorktree(h)).rejects.toThrow(/untracked/);
+    expect(await fs.readFile(join(h.path, 'new.txt'), 'utf8')).toBe('unsaved work');
+  });
+
+  it('refuses to remove edits that git status does not show', async () => {
+    const h = await createWorktree({ source: src, parentDir: parent });
+    runOrFail('git', ['update-index', '--skip-worktree', 'a.txt'], h.path);
+    await fs.writeFile(join(h.path, 'a.txt'), 'local settings');
+    await expect(removeWorktree(h)).rejects.toThrow(/a\.txt/);
+    if (process.platform === 'darwin')
+      await expect(removeWorktree({ ...h, path: h.path.toUpperCase() })).rejects.toThrow(/a\.txt/);
+    // Moved away, with a link in its place.
+    const moved = join(parent, 'moved');
+    await fs.rename(h.path, moved);
+    await fs.symlink(moved, h.path);
+    await expect(removeWorktree(h)).rejects.toThrow(/is a link now/);
+    expect(await fs.readFile(join(moved, 'a.txt'), 'utf8')).toBe('local settings');
+  });
+
+  it('leaves a folder alone that is not a worktree of the repository', async () => {
+    const path = join(parent, 'other');
+    runOrFail('git', ['clone', '-q', src, path], parent);
+    const handle = { path, branch: 'main', source: src };
+    await expect(removeWorktree(handle)).rejects.toThrow(/not a worktree of/);
+    expect(await fs.readFile(join(path, 'a.txt'), 'utf8')).toBe('A');
+  });
+
+  it('refuses when a commit would be left on no branch', async () => {
+    const h = await createWorktree({ source: src, parentDir: parent });
+    runOrFail('git', ['checkout', '-q', '--detach'], h.path);
+    const args = ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty'];
+    runOrFail('git', [...args, '-m', 'only here'], h.path);
+    await expect(removeWorktree(h)).rejects.toThrow(/not on any branch/);
+    runOrFail('git', ['branch', 'saved'], h.path);
+    await removeWorktree(h);
+    await expect(fs.access(h.path)).rejects.toThrow();
   });
 
   it('honors baseRef from config', async () => {

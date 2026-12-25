@@ -8,7 +8,7 @@ import type {
   TurnSnapshot,
   WorkspaceDiffResult,
 } from '@deepcode/protocol';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { DesktopProtocolAgent, type ProtocolTransport } from './protocol-agent.js';
 
@@ -16,7 +16,10 @@ class FakeTransport implements ProtocolTransport {
   handler?: (event: ProtocolEvent) => void;
   requests: Array<{ method: ProtocolMethod; params: Record<string, unknown> }> = [];
 
-  async connect(): Promise<InitializeResult> {
+  // One object per connection, as ProtocolClient keeps it.
+  initialized: InitializeResult = FakeTransport.server();
+
+  static server(): InitializeResult {
     return {
       protocolVersion: 1,
       capabilities: {
@@ -35,6 +38,10 @@ class FakeTransport implements ProtocolTransport {
         workspaceDiff: true,
       },
     };
+  }
+
+  async connect(): Promise<InitializeResult> {
+    return this.initialized;
   }
 
   subscribe(handler: (event: ProtocolEvent) => void): () => void {
@@ -100,33 +107,24 @@ const turn: TurnSnapshot = {
   items: [],
 };
 
+const delta = (threadId: string, turnId: string, text: string): ProtocolEvent => ({
+  type: 'item.delta',
+  threadId,
+  turnId,
+  itemId: 'assistant',
+  delta: text,
+});
+
+/** Without the connection notices, which most tests are not about. */
+const agentEvents = (events: unknown[]): unknown[] =>
+  events.filter((event) => (event as { kind: string }).kind !== 'connected');
+
 describe('DesktopProtocolAgent', () => {
-  it('retains the old send target when preparing a resumed transcript fails', async () => {
-    const transport = new FakeTransport();
-    const agent = new DesktopProtocolAgent(transport, () => {});
-    await agent.resume(thread.id);
-    const request = transport.request.bind(transport);
-    transport.request = async <T>(method: ProtocolMethod, params: Record<string, unknown> = {}) => {
-      if (method === 'thread/resume') return { ...thread, id: 'other-thread' } as T;
-      return request<T>(method, params);
-    };
-    await expect(
-      agent.resume('other-thread', async () => {
-        throw new Error('History unavailable');
-      }),
-    ).rejects.toThrow('History unavailable');
-    await agent.start({ userMessage: 'continue here' });
-    expect(transport.requests.at(-1)).toEqual({
-      method: 'turn/start',
-      params: { threadId: thread.id, input: { text: 'continue here' } },
-    });
-  });
-  it('reads workspace diff only through an adopted canonical thread', async () => {
+  it('reads workspace diff only for a named thread', async () => {
     const transport = new FakeTransport();
     const agent = new DesktopProtocolAgent(transport, () => undefined);
-    await expect(agent.diff()).rejects.toThrow('No active workspace thread');
-    await agent.resume(thread.id);
-    await expect(agent.diff()).resolves.toEqual(workspaceDiff);
+    await expect(agent.diff(null)).rejects.toThrow('No active workspace thread');
+    await expect(agent.diff(thread.id)).resolves.toEqual(workspaceDiff);
     expect(transport.requests.at(-1)).toEqual({
       method: 'workspace/diff',
       params: { threadId: thread.id },
@@ -136,8 +134,7 @@ describe('DesktopProtocolAgent', () => {
   it('applies a finding as a normal agent turn', async () => {
     const transport = new FakeTransport();
     const agent = new DesktopProtocolAgent(transport, () => undefined);
-    await agent.resume(thread.id);
-    await agent.applyFinding(finding);
+    await agent.applyFindings(thread.id, [finding]);
     expect(transport.requests.at(-1)).toEqual({
       method: 'review/apply',
       params: { threadId: thread.id, findingIds: ['finding-1'] },
@@ -147,8 +144,7 @@ describe('DesktopProtocolAgent', () => {
   it('reverts a review action through the canonical conflict-safe turn', async () => {
     const transport = new FakeTransport();
     const agent = new DesktopProtocolAgent(transport, () => undefined);
-    await agent.resume(thread.id);
-    await agent.revertAction('turn-apply');
+    await agent.revertAction(thread.id, 'turn-apply');
     expect(transport.requests.at(-1)).toEqual({
       method: 'review/revert',
       params: { threadId: thread.id, actionId: 'turn-apply' },
@@ -165,14 +161,12 @@ describe('DesktopProtocolAgent', () => {
     ]);
   });
 
-  it('buffers fast server events until turn/start returns, then projects them in order', async () => {
-    vi.useFakeTimers();
+  it('projects a turn that ends before turn/start returns, and does not revive it', async () => {
     const transport = new FakeTransport();
     const events: unknown[] = [];
     const agent = new DesktopProtocolAgent(transport, (event) => events.push(event));
     transport.request = async <T>(method: ProtocolMethod, params = {}) => {
       transport.requests.push({ method, params });
-      if (method === 'thread/start') return thread as T;
       if (method === 'turn/start') {
         transport.handler?.({ type: 'turn.started', threadId: thread.id, turn });
         transport.handler?.({
@@ -193,25 +187,23 @@ describe('DesktopProtocolAgent', () => {
     };
 
     await expect(
-      agent.start({ userMessage: 'hello', cwd: '/workspace', effort: 'high' }),
+      agent.start({ threadId: thread.id, userMessage: 'hello', effort: 'high' }),
     ).resolves.toEqual({ turnId: turn.id, threadId: thread.id });
-    expect(events).toEqual([]);
-    await vi.runAllTimersAsync();
 
-    expect(events).toEqual([
+    expect(agentEvents(events)).toEqual([
       expect.objectContaining({ type: 'turn_started', turnId: turn.id }),
       expect.objectContaining({ type: 'text_delta', text: 'done' }),
       expect.objectContaining({ kind: 'turn_done', stopReason: 'end_turn' }),
     ]);
-    vi.useRealTimers();
+    expect(agent.activity(thread.id)).toBeUndefined();
+    await expect(agent.abort(turn.id)).resolves.toBe(false);
   });
 
   it('binds approval responses to the request context and maps tool activity', async () => {
     const transport = new FakeTransport();
     const events: unknown[] = [];
     const agent = new DesktopProtocolAgent(transport, (event) => events.push(event));
-    await agent.resume(thread.id);
-    await agent.start({ userMessage: 'change it' });
+    await agent.start({ threadId: thread.id, userMessage: 'change it' });
 
     transport.handler?.({
       type: 'tool.started',
@@ -227,11 +219,11 @@ describe('DesktopProtocolAgent', () => {
       turnId: turn.id,
       requestId: 'request-1',
       toolName: 'Edit',
-      reason: 'write needs approval',
+      reason: 'requires approval: a.ts',
     });
     await agent.approve('request-1', 'always');
 
-    expect(events).toEqual([
+    expect(agentEvents(events)).toEqual([
       expect.objectContaining({ type: 'tool_use', id: 'tool-1', name: 'Edit' }),
       expect.objectContaining({ type: 'permission_request', requestId: 'request-1' }),
     ]);
@@ -250,8 +242,7 @@ describe('DesktopProtocolAgent', () => {
   it('interrupts only known active turns', async () => {
     const transport = new FakeTransport();
     const agent = new DesktopProtocolAgent(transport, () => undefined);
-    await agent.resume(thread.id);
-    await agent.start({ userMessage: 'wait' });
+    await agent.start({ threadId: thread.id, userMessage: 'wait' });
 
     await expect(agent.abort(turn.id)).resolves.toBe(true);
     await expect(agent.abort('unknown')).resolves.toBe(false);
@@ -265,8 +256,7 @@ describe('DesktopProtocolAgent', () => {
     const transport = new FakeTransport();
     const events: unknown[] = [];
     const agent = new DesktopProtocolAgent(transport, (event) => events.push(event));
-    await agent.resume(thread.id);
-    await agent.start({ userMessage: 'review' });
+    await agent.start({ threadId: thread.id, userMessage: 'review' });
     transport.handler?.({
       type: 'item.completed',
       threadId: thread.id,
@@ -316,27 +306,139 @@ describe('DesktopProtocolAgent', () => {
     );
   });
 
-  it('drops late events after clearing an active thread', async () => {
+  it('ignores what a turn reports after it ended', async () => {
     const transport = new FakeTransport();
     const events: unknown[] = [];
     const agent = new DesktopProtocolAgent(transport, (event) => events.push(event));
-    await agent.resume(thread.id);
-    await agent.start({ userMessage: 'wait' });
-
-    agent.clear();
+    await agent.start({ threadId: thread.id, userMessage: 'wait' });
     transport.handler?.({
-      type: 'item.delta',
+      type: 'turn.interrupted',
+      threadId: thread.id,
+      turn: { ...turn, status: 'interrupted' },
+    });
+    const ended = agentEvents(events).length;
+
+    transport.handler?.(delta(thread.id, turn.id, 'too late'));
+
+    expect(agentEvents(events)).toHaveLength(ended);
+    expect(agent.activity(thread.id)).toBeUndefined();
+  });
+});
+
+describe('several threads at once', () => {
+  it('names the thread on every event and interrupts none of them', async () => {
+    const transport = new FakeTransport();
+    const events: unknown[] = [];
+    new DesktopProtocolAgent(transport, (event) => events.push(event));
+    for (const id of ['a', 'b']) {
+      transport.handler?.({
+        type: 'turn.started',
+        threadId: id,
+        turn: { ...turn, id: `turn-${id}`, threadId: id },
+      });
+    }
+    transport.handler?.(delta('a', 'turn-a', 'from a'));
+    transport.handler?.(delta('b', 'turn-b', 'from b'));
+
+    expect(events.slice(2)).toEqual([
+      expect.objectContaining({ threadId: 'a', turnId: 'turn-a', text: 'from a' }),
+      expect.objectContaining({ threadId: 'b', turnId: 'turn-b', text: 'from b' }),
+    ]);
+    expect(transport.requests).toEqual([]);
+  });
+
+  it('refuses to answer a request under another thread', async () => {
+    const transport = new FakeTransport();
+    const agent = new DesktopProtocolAgent(transport, () => undefined);
+    transport.handler?.({
+      type: 'approval.requested',
+      threadId: 'a',
+      turnId: 'turn-a',
+      requestId: 'request-a',
+      toolName: 'Bash',
+      reason: 'requires approval: pnpm test',
+    });
+
+    await expect(
+      agent.approve('request-a', 'allow', { threadId: 'b', turnId: 'turn-b' }),
+    ).rejects.toThrow('does not belong to b');
+    expect(transport.requests).toEqual([]);
+
+    await agent.approve('request-a', 'allow', { threadId: 'a', turnId: 'turn-a' });
+    expect(transport.requests).toEqual([
+      {
+        method: 'approval/respond',
+        params: { threadId: 'a', turnId: 'turn-a', requestId: 'request-a', decision: 'allow' },
+      },
+    ]);
+  });
+
+  it('answers a request it only knows from the queue', async () => {
+    const transport = new FakeTransport();
+    const agent = new DesktopProtocolAgent(transport, () => undefined);
+    await expect(agent.answer('request-q', 'yes')).rejects.toThrow('not found');
+    await agent.answer('request-q', 'yes', { threadId: 'a', turnId: 'turn-a' });
+    expect(transport.requests).toEqual([
+      {
+        method: 'user-input/respond',
+        params: { threadId: 'a', turnId: 'turn-a', requestId: 'request-q', answer: 'yes' },
+      },
+    ]);
+  });
+
+  it('claims a running turn found on resume, with what it is waiting for', async () => {
+    const transport = new FakeTransport();
+    const agent = new DesktopProtocolAgent(transport, () => undefined);
+    transport.request = async <T>() => ({ ...thread, turns: [turn] }) as T;
+    await agent.resume(thread.id);
+    transport.handler?.({
+      type: 'user-input.requested',
       threadId: thread.id,
       turnId: turn.id,
-      itemId: 'assistant',
-      delta: 'too late',
+      requestId: 'request-2',
+      question: 'Which one?',
+      options: [],
     });
+    expect(agent.activity(thread.id)).toEqual({
+      turnId: turn.id,
+      interactions: [expect.objectContaining({ kind: 'user-input', requestId: 'request-2' })],
+    });
+  });
+});
 
-    expect(events).toEqual([]);
-    expect(transport.requests.at(-1)).toEqual({
-      method: 'turn/interrupt',
-      params: { threadId: thread.id, turnId: turn.id },
-    });
+describe('optional capabilities', () => {
+  it('reads absent flags as not offered', async () => {
+    const transport = new FakeTransport();
+    const agent = new DesktopProtocolAgent(transport, () => undefined);
+    await expect(agent.capabilities()).resolves.toEqual({ workspaces: false, attention: false });
+    transport.initialized = {
+      ...FakeTransport.server(),
+      capabilities: { ...FakeTransport.server().capabilities, workspaces: true, attention: true },
+    };
+    await expect(agent.capabilities()).resolves.toEqual({ workspaces: true, attention: true });
+  });
+
+  it('says when another server took over, and forgets the turns of the first', async () => {
+    const transport = new FakeTransport();
+    const events: unknown[] = [];
+    const agent = new DesktopProtocolAgent(transport, (event) => events.push(event));
+    await agent.start({ threadId: thread.id, userMessage: 'wait' });
+    transport.initialized = FakeTransport.server();
+    await agent.capabilities();
+
+    expect(events).toEqual([
+      { kind: 'connected', reconnected: false },
+      { kind: 'connected', reconnected: true },
+    ]);
+    expect(agent.activity(thread.id)).toBeUndefined();
+  });
+
+  it('passes on the queue revision and nothing else', async () => {
+    const transport = new FakeTransport();
+    const events: unknown[] = [];
+    new DesktopProtocolAgent(transport, (event) => events.push(event));
+    transport.handler?.({ type: 'attention.changed', revision: 7 });
+    expect(events).toEqual([{ kind: 'attention', revision: 7 }]);
   });
 });
 

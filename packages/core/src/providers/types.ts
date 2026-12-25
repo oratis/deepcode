@@ -1,6 +1,7 @@
 // Provider interface — DeepSeek today, extensible to other OpenAI-compatible providers.
 // Spec: docs/DEVELOPMENT_PLAN.md §3.1
 
+import type { ModelPayments } from '../payments/port.js';
 import type { ContentBlock, StoredMessage, ToolDefinition } from '../types.js';
 
 export interface ProviderUsage {
@@ -30,6 +31,8 @@ export interface ProviderRunOpts {
   temperature?: number;
   handlers?: ProviderStreamHandlers;
   signal?: AbortSignal;
+  /** Present when a gateway that answers HTTP 402 may be paid for this request. */
+  payments?: ModelPayments;
 }
 
 export interface Provider {

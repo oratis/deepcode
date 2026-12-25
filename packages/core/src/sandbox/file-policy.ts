@@ -1,7 +1,10 @@
 import { realpath, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
+import { isGitControlPath } from './git-guard.js';
 import { resolveSandboxMode } from './policy.js';
+import { expandTilde } from './profile.js';
 
 async function resolvedTarget(path: string): Promise<string> {
   try {
@@ -30,6 +33,7 @@ export async function fileWriteDenial(
   if (mode === 'read-only') return 'The sandbox is read-only';
   const path = tool === 'NotebookEdit' ? input.notebook_path : input.file_path;
   if (typeof path !== 'string' || !path) return 'A file path is required';
+  const toPath = (entry: string): string => resolve(cwd, expandTilde(entry, homedir()));
   try {
     const target = await resolvedTarget(resolve(cwd, path));
     try {
@@ -38,11 +42,14 @@ export async function fileWriteDenial(
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
     for (const root of config?.filesystem?.denyWrite ?? []) {
-      if (contains(await resolvedTarget(resolve(cwd, root)), target))
+      if (contains(await resolvedTarget(toPath(root)), target))
         return 'File write is excluded by sandbox.filesystem.denyWrite';
     }
-    for (const root of [cwd, ...(config?.filesystem?.allowWrite ?? [])]) {
-      const resolvedRoot = await resolvedTarget(resolve(cwd, root));
+    const roots = [cwd, ...(config?.filesystem?.allowWrite ?? []).map(toPath)];
+    if (isGitControlPath(target, roots))
+      return 'This is a Git hook, config or pointer file. Git runs programs from it outside the sandbox, so the user has to change it';
+    for (const root of roots) {
+      const resolvedRoot = await resolvedTarget(root);
       if (contains(resolvedRoot, target)) return;
     }
     return 'File write escapes the writable workspace (including symlinks)';

@@ -1,0 +1,147 @@
+import { useState, type JSX } from 'react';
+import type { ConversationStatus } from '../lib/conversation.js';
+import { projectName } from '../lib/project.js';
+import { sameProject, sessionRelativeTime, sessionTitle } from '../lib/session-navigation.js';
+import type { SessionListEntry } from '../types/global.js';
+
+export const STATUS_LABEL: Record<ConversationStatus, string> = {
+  approval: 'Needs approval',
+  question: 'Needs an answer',
+  running: 'Working',
+  failed: 'Failed',
+  finished: 'Finished',
+};
+
+/** The turn is not over, so the thread's file is being written to. */
+export function isRunning(status: ConversationStatus | undefined): boolean {
+  return status === 'approval' || status === 'question' || status === 'running';
+}
+
+interface SessionRowProps {
+  session: SessionListEntry;
+  active: boolean;
+  status?: ConversationStatus;
+  /** Folder already named by the surroundings, so the row need not repeat it. */
+  within: string;
+  now: Date;
+  locked: boolean;
+  /** This row's own action is in progress. */
+  pending: boolean;
+  onOpen: () => void;
+  /** False when it did not happen; the form then stays open. */
+  onRename: (title: string) => Promise<boolean>;
+  onRemove: (action: 'archive' | 'delete') => void;
+}
+
+export function SessionRow({
+  session,
+  active,
+  status,
+  within,
+  now,
+  locked,
+  pending,
+  onOpen,
+  onRename,
+  onRemove,
+}: SessionRowProps): JSX.Element {
+  const [title, setTitle] = useState<string | null>(null);
+  const label = sessionTitle(session);
+  const running = isRunning(status);
+  const frozen = locked || running;
+  const why = running ? ' — available when its turn ends' : '';
+
+  return (
+    <div className={'item' + (active ? ' active' : '')}>
+      {title !== null ? (
+        <form
+          className="sb-rename"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void onRename(title.trim()).then((renamed) => renamed && setTitle(null));
+          }}
+        >
+          <input
+            autoFocus
+            aria-label="Session title"
+            value={title}
+            placeholder="Session name…"
+            disabled={frozen}
+            onChange={(e) => setTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setTitle(null);
+            }}
+          />
+          <div>
+            <button type="submit" disabled={frozen}>
+              Save
+            </button>
+            <button type="button" disabled={locked} onClick={() => setTitle(null)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="sb-session-main"
+            aria-current={active ? 'page' : undefined}
+            disabled={locked}
+            onClick={onOpen}
+            title={`${label} · ${session.id}${session.cwd ? ` · ${session.cwd}` : ''}`}
+          >
+            <span className={'dot' + (status ? ` ${status}` : '')} aria-hidden="true" />
+            <span className="sb-session-copy">
+              <span className="label">{label}</span>
+              {status && <small className={`sb-status ${status}`}>{STATUS_LABEL[status]}</small>}
+              {session.cwd && !sameProject(session.cwd, within) && (
+                <small>{projectName(session.cwd)}</small>
+              )}
+            </span>
+            <span className="meta">
+              {pending ? '…' : sessionRelativeTime(session.updatedAt, now)}
+            </span>
+          </button>
+          <span className="row-actions">
+            <button
+              type="button"
+              className="row-act"
+              disabled={frozen}
+              aria-label={`Rename session ${label}`}
+              title={`Rename session${why}`}
+              onClick={() => setTitle(session.title?.trim() || '')}
+            >
+              ✎
+            </button>
+            <button
+              type="button"
+              className="row-act"
+              disabled={frozen}
+              aria-label={`Archive session ${label}`}
+              title={`Archive session${why}`}
+              onClick={() => onRemove('archive')}
+            >
+              ↓
+            </button>
+            <button
+              type="button"
+              className="row-act danger"
+              disabled={frozen}
+              aria-label={`Delete session ${label}`}
+              title={`Delete session${why}`}
+              onClick={() => {
+                if (
+                  window.confirm(`Delete session "${label}"? This permanently removes its history.`)
+                )
+                  onRemove('delete');
+              }}
+            >
+              ×
+            </button>
+          </span>
+        </>
+      )}
+    </div>
+  );
+}

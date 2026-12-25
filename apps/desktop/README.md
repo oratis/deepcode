@@ -17,6 +17,9 @@ src/                 renderer（React + Vite，无 Tailwind，手写设计系统
   components/        Sidebar / InspectorRail / ToolCard / UpdateBanner …
   lib/               tauri-api（renderer↔Rust IPC 封装）· protocol-client ·
                      protocol-agent · repl-stream · updater …
+                     conversation / session-store：每个线程一份会话状态
+                     attention-queue / workspaces / use-host：服务端可选能力
+  preview-app.tsx    浏览器里的预览夹具（不进产物），数据见 preview-parallel.ts
 src-tauri/           Rust 主进程
   src/app_server.rs  bundled runtime 启停、stdio 与 crash event
   src/commands.rs    #[tauri::command] —— renderer 通过 invoke() 调用
@@ -54,6 +57,33 @@ session materialization 和凭证明文都只存在于 sidecar；renderer 不再
 
 `tauri.conf.json` 的 dev/build hooks 会先生成 app-server bundle 和目标 runtime，再启动 Vite 或
 Tauri release build，所以平时只跑 `pnpm tauri:dev` 即可。
+
+### 并行会话
+
+多个线程可以同时跑。每个事件都带线程 id，由 `SessionStore` 归到对应的会话；当前显示哪个会话，只决定
+画什么，不影响消息、停止和批准发给谁。“需要我”队列和工作区是服务端的可选能力，
+`initialize` 没有声明时不显示入口，也不发相应请求。方案与完成情况见
+[docs/ORCA_MIRA_ADOPTION_PLAN.md](../../docs/ORCA_MIRA_ADOPTION_PLAN.md)。
+
+- 批准按钮在请求出现或移动位置后约半秒内不响应鼠标和键盘，以免双击的第二下批准了另一个请求。拒绝和
+  停止不受影响。
+- 重新打开会话时使用设置里的默认权限模式；如果离开时的模式更严格，就保持离开时的模式。重新加载窗口和
+  重启应用后也一样。
+- 新工作区准备好时，如果你已经转到别的会话或页面，或正在输入，界面不会跳转，工作区会出现在侧栏里。创建时间长
+  可以先收起表单，创建会继续；归档时只锁住那个工作区，其他会话照常使用。
+
+### 预览夹具
+
+不需要 Tauri 和后端，跑 `pnpm dev` 后用浏览器打开：
+
+| 地址                                                                         | 内容                                                             |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `http://localhost:5173/preview-app.html`                                     | 服务端没有声明可选能力                                           |
+| `http://localhost:5173/preview-app.html?scenario=parallel`                   | 三个工作区；等批准、等回答、失败、完成、运行中的会话各一个       |
+| `http://localhost:5173/preview-app.html?scenario=parallel&capabilities=none` | 同样的会话，没有可选能力；也可以只写 `workspaces` 或 `attention` |
+
+输入 `fixture:hold` 得到一个一直运行的回合，`fixture:question` 得到提问，`fixture:fast` 得到在
+`turn/start` 返回前就结束的回合，其他文字得到一个等待批准的回合。`pnpm test:e2e` 用的就是这个夹具。
 
 ### 前置工具
 

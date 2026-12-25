@@ -268,7 +268,7 @@ export class EditorProtocolRuntime {
 }
 
 function turnIdFrom(event: ProtocolEvent): string | undefined {
-  if (event.type === 'thread.started') return undefined;
+  if (event.type === 'thread.started' || event.type === 'attention.changed') return undefined;
   if (
     event.type === 'turn.started' ||
     event.type === 'turn.completed' ||

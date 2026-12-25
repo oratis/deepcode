@@ -194,6 +194,12 @@ export interface ToolContext {
    * can't spawn more) and in the renderer.
    */
   tasks?: import('./tasks/manager.js').TaskManager;
+  /**
+   * Present only when the user has turned payments on. A tool that was answered
+   * with HTTP 402 may ask for a payment here; policy, approval, limits and the
+   * signer are on the other side. Supplied by ToolExecutionService alone.
+   */
+  payments?: import('./payments/port.js').ToolPayments;
 }
 
 export interface ToolResult {

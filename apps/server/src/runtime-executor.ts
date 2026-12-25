@@ -10,6 +10,7 @@ import {
 import { modelParameters } from '@deepcode/core';
 import type { CompletedItem, ThreadSnapshot } from '@deepcode/protocol';
 
+import { approvalReason } from './approval-reason.js';
 import type { TurnExecutionArgs, TurnExecutionItem, TurnExecutor } from './server.js';
 
 export interface RuntimeHostExecutorOptions {
@@ -117,10 +118,10 @@ export class RuntimeHostExecutor implements TurnExecutor {
           : undefined,
         persistSessionMessages: false,
         systemReminders: false,
-        approval: async (toolName, _input, verdict) => {
+        approval: async (toolName, input, verdict) => {
           const decision = await requestApproval(
             toolName,
-            verdict.reason ?? `Approve ${toolName}?`,
+            approvalReason(toolName, input, verdict.reason),
           );
           return decision === 'always' ? 'always' : decision === 'allow';
         },

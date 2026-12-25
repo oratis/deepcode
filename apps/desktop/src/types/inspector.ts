@@ -1,10 +1,9 @@
 // Shared data shape for the right-hand inspector panel (design spec screen #3).
 //
 // The panel's four sections (Plan · Context · Recent files · Session info) are
-// fed by state that originates in ReplScreen (token usage, tool activity) and
-// in App (project / model / mode). ReplScreen lifts its slice up via a single
-// `onInspector` callback; App merges it into one InspectorData object that both
-// the collapsed rail (badges) and the expanded panel render from.
+// fed by the conversation on screen (lib/conversation.ts): App reads it from the
+// session store, and both the collapsed rail (badges) and the expanded panel
+// render from it.
 
 /**
  * The four inspector sections, in render order. The collapsed rail's middle
@@ -34,16 +33,4 @@ export interface InspectorData {
   recentFiles: string[];
   /** Latest TodoWrite list — drives the Plan section. */
   todos: TodoItem[];
-}
-
-/** Initial empty inspector state. */
-export function emptyInspectorData(model = 'deepseek-chat', mode = 'default'): InspectorData {
-  return {
-    usage: { inputTokens: 0, outputTokens: 0 },
-    costYuan: 0,
-    model,
-    mode,
-    recentFiles: [],
-    todos: [],
-  };
 }

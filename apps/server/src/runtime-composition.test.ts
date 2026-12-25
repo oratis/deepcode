@@ -49,6 +49,29 @@ describe('composeRuntime', () => {
     await revert.close();
   });
 
+  it('gives commands the variables of the workspace they run in, and only there', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'dc-composition-workspace-'));
+    roots.push(cwd);
+    const run = async (workspaceVariables?: Record<string, string>) => {
+      const composed = await composeRuntime({
+        cwd,
+        settings: { plugins: { globalEnabled: false } },
+        workspaceVariables,
+      });
+      const result = await composed.tools
+        .get('Bash')!
+        .execute({ command: 'echo "port=$DEEPCODE_PORT."' }, { cwd });
+      await composed.close();
+      return `${composed.systemPrompt}\n${result.content}`;
+    };
+    const inside = await run({ DEEPCODE_PORT: '20030' });
+    expect(inside).toContain('port=20030.');
+    expect(inside).toContain('ports 20030-20039');
+    const outside = await run();
+    expect(outside).toContain('port=.');
+    expect(outside).not.toContain('You are in a workspace');
+  });
+
   it('assembles memory, AGENTS, skills, style, hooks, and model defaults', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'dc-composition-home-'));
     const cwd = await mkdtemp(join(tmpdir(), 'dc-composition-cwd-'));

@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import { runStatusLineCommand, StatusLineRunner, type StatusLinePayload } from './statusline.js';
 
 const samplePayload: StatusLinePayload = {
@@ -52,39 +55,56 @@ describe('runStatusLineCommand', () => {
 });
 
 describe('StatusLineRunner', () => {
-  it('calls onUpdate on tick + only when text changes', async () => {
-    let counter = 0;
+  it('calls onUpdate only when the text changes', async () => {
+    // A directory of its own: test runs in other checkouts share /tmp.
+    const dir = await mkdtemp(join(tmpdir(), 'dc-statusline-'));
+    const runs = join(dir, 'runs');
     const updates: string[] = [];
     const runner = new StatusLineRunner({
+      // "first" once, then "same" every time.
       config: {
         type: 'command',
-        // Output two distinct lines on first vs subsequent invocations
-        command:
-          'if [ "$(cat /tmp/dc-sl-counter 2>/dev/null)" = "ok" ]; then echo same; else echo first; echo ok > /tmp/dc-sl-counter; fi',
+        command: `if [ -e '${runs}' ]; then echo same; else echo first; fi; echo x >> '${runs}'`,
       },
       payload: () => samplePayload,
-      onUpdate: (text) => {
-        updates.push(text);
-        counter++;
-      },
-      debounceMs: 50,
+      onUpdate: (text) => updates.push(text),
+      debounceMs: 60_000,
+    });
+    try {
+      runner.start();
+      await vi.waitFor(() => expect(updates).toEqual(['first']), 4000);
+      for (const count of [2, 3]) {
+        runner.refresh();
+        await vi.waitFor(
+          async () => expect((await readFile(runs, 'utf8')).split('\n')).toHaveLength(count + 1),
+          4000,
+        );
+      }
+      await vi.waitFor(() => expect(updates).toEqual(['first', 'same']), 4000);
+      // Time for a wrong third update to arrive.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(updates).toEqual(['first', 'same']);
+    } finally {
+      runner.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it('runs the command again after each interval, until it is stopped', async () => {
+    const payload = vi.fn(() => samplePayload);
+    const runner = new StatusLineRunner({
+      config: { type: 'command', command: 'echo x' },
+      payload,
+      onUpdate: () => {},
+      debounceMs: 20,
     });
     runner.start();
-    await new Promise((r) => setTimeout(r, 250));
+    await vi.waitFor(() => expect(payload.mock.calls.length).toBeGreaterThan(2), 4000);
     runner.stop();
-    // First tick should produce a change; subsequent identical "same" lines should NOT trigger more updates
-    expect(updates).toContain('first');
-    // Cleanup
-    await new Promise((r) => setTimeout(r, 10));
-    expect(counter).toBeGreaterThan(0);
-    // Remove tmp marker for repeat runs
-    try {
-      const { unlink } = await import('node:fs/promises');
-      await unlink('/tmp/dc-sl-counter').catch(() => {});
-    } catch {
-      /* ignore */
-    }
-  }, 5000);
+    const { length } = payload.mock.calls;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(payload).toHaveBeenCalledTimes(length);
+  }, 15_000);
 
   it('honors DEEPCODE_STATUS_LINE_DEBOUNCE_MS env override', () => {
     process.env.DEEPCODE_STATUS_LINE_DEBOUNCE_MS = '1234';

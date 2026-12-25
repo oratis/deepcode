@@ -21,6 +21,11 @@ import {
   type WorkspaceDiffResult,
 } from '@deepcode/protocol';
 
+import type { AttentionQueue } from './attention.js';
+import type { WorkspaceRequests } from './workspace-requests.js';
+import { RequestValidationError, requiredId, requiredString } from './request-params.js';
+import { DEFAULT_PARALLEL_TURNS, TurnSlots } from './turn-slots.js';
+
 export interface TurnExecutionItem {
   type: CompletedItemType;
   payload: Record<string, unknown>;
@@ -70,6 +75,14 @@ export interface AppServerOptions {
   runtimeCapabilities?: (cwd: string) => Promise<RuntimeCapabilitiesResult>;
   diagnosticExport?: (cwd: string) => Promise<DiagnosticExportResult>;
   workspaceDiff?: (cwd: string) => Promise<WorkspaceDiffResult>;
+  /** Without it `workspaces/*` is neither served nor advertised. */
+  workspaces?: WorkspaceRequests;
+  /** Without it `attention/*` is neither served nor advertised, and sends no events. */
+  attention?: typeof AttentionQueue;
+  /** Keep the workspace containing `cwd`, if any, from being archived. */
+  enterWorkspace?: (cwd: string) => Promise<(() => Promise<void>) | undefined>;
+  /** Read before each turn, so a changed setting needs no restart. Default 4. */
+  maxParallelTurns?: () => Promise<unknown>;
 }
 
 /** Strictly metadata-only records; no prompt, tool payload, command, or error message. */
@@ -106,13 +119,13 @@ type PendingInteraction =
       resolve: (answer: string) => void;
     };
 
-class RequestValidationError extends Error {}
-
 export class AppServer {
   private readonly lifecycle: ProtocolRuntime;
   private readonly activeTurns = new Map<string, ActiveTurn>();
   private readonly terminalTransitions = new Map<string, Promise<TurnSnapshot>>();
   private readonly pendingInteractions = new Map<string, PendingInteraction>();
+  private readonly slots = new TurnSlots();
+  private readonly attention?: AttentionQueue;
   private interactionSequence = 0;
   private readonly newTraceId: () => string;
 
@@ -120,18 +133,28 @@ export class AppServer {
     this.newTraceId =
       options.newTraceId ??
       (() => `trace-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+    this.attention =
+      options.attention &&
+      new options.attention((revision) =>
+        options.onEvent?.({ type: 'attention.changed', revision }),
+      );
     this.lifecycle = new ProtocolRuntime({
       store: options.store ?? new MemoryThreadStore(),
       now: options.now,
       newId: options.newId,
       newTraceId: this.newTraceId,
-      onEvent: options.onEvent,
+      onEvent: (event) => {
+        options.onEvent?.(event);
+        this.attention?.observe(event, () => this.now());
+      },
       configDiagnostics: options.configDiagnostics !== undefined,
       runtimeCapabilities: options.runtimeCapabilities !== undefined,
       diagnosticExport: options.diagnosticExport !== undefined,
       workspaceDiff: options.workspaceDiff !== undefined,
       reviewActions: true,
       reasoningDeltas: true,
+      workspaces: options.workspaces !== undefined,
+      attention: options.attention !== undefined,
     });
   }
 
@@ -157,7 +180,7 @@ export class AppServer {
       return { id: request.id, result };
     } catch (error) {
       const code =
-        error instanceof ProtocolInvariantError
+        error instanceof ProtocolInvariantError || (error as Error).name === 'WorkspaceError'
           ? 'invalid_state'
           : error instanceof RequestValidationError
             ? 'invalid_request'
@@ -195,6 +218,7 @@ export class AppServer {
       }),
     );
     await Promise.allSettled(active.map(([, { task }]) => task));
+    await this.options.workspaces?.close();
   }
 
   private async dispatch(request: ProtocolRequest, traceId: string): Promise<unknown> {
@@ -205,7 +229,9 @@ export class AppServer {
         const title = request.params?.title;
         if (typeof title !== 'string' || title.length > 240)
           throw new RequestValidationError('Invalid session title');
-        await this.options.store.rename(requiredId(request.params, 'threadId'), title);
+        const threadId = requiredId(request.params, 'threadId');
+        await this.options.store.rename(threadId, title);
+        this.attention?.rename(threadId, title || undefined);
         return { renamed: true };
       }
       case 'session/snapshots': {
@@ -255,9 +281,14 @@ export class AppServer {
       case 'thread/fork':
         return this.lifecycle.forkThread(requiredId(request.params, 'threadId'), traceId);
       case 'thread/archive':
-        return this.lifecycle.archiveThread(requiredId(request.params, 'threadId'));
-      case 'thread/delete':
-        return this.lifecycle.deleteThread(requiredId(request.params, 'threadId'));
+      case 'thread/delete': {
+        const threadId = requiredId(request.params, 'threadId');
+        const result = await (request.method === 'thread/archive'
+          ? this.lifecycle.archiveThread(threadId)
+          : this.lifecycle.deleteThread(threadId));
+        this.attention?.forget(threadId);
+        return result;
+      }
       case 'turn/start':
         return this.startTurn(request.params, traceId);
       case 'turn/interrupt':
@@ -266,7 +297,19 @@ export class AppServer {
         return this.respondToApproval(request.params);
       case 'user-input/respond':
         return this.respondToUserInput(request.params);
+      case 'workspaces/list':
+      case 'workspaces/create':
+      case 'workspaces/status':
+      case 'workspaces/archive':
+        return handledBy(this.options.workspaces, 'Workspaces are').handle(request);
+      case 'attention/list':
+      case 'attention/ack':
+        return handledBy(this.attention, 'The attention queue is').handle(request);
     }
+  }
+
+  private now(): string {
+    return this.options.now?.() ?? new Date().toISOString();
   }
 
   private async resumeThread(threadId: string): Promise<ThreadSnapshot> {
@@ -375,20 +418,27 @@ export class AppServer {
       void done.promise.catch(() => undefined);
       const run = async () => {
         const thread = await this.lifecycle.resumeThread(threadId);
-        const turn = await this.lifecycle.startTurn(threadId, input, traceId);
-        if (reviewAction)
-          await this.lifecycle.appendCompletedItem(threadId, turn.id, 'review_action', {
-            actionId: turn.id,
-            ...reviewAction,
-          });
-        const controller = new AbortController();
-        const task = Promise.resolve().then(() =>
-          this.executeTurn(thread, turn, input, controller),
-        );
-        ownedTurnId = turn.id;
-        this.activeTurns.set(turn.id, { threadId, controller, task: done.promise });
-        resolve(turn);
-        await task;
+        const leave = await this.options.enterWorkspace?.(thread.cwd);
+        try {
+          const turn = await this.lifecycle.startTurn(threadId, input, traceId);
+          if (reviewAction)
+            await this.lifecycle.appendCompletedItem(threadId, turn.id, 'review_action', {
+              actionId: turn.id,
+              ...reviewAction,
+            });
+          const controller = new AbortController();
+          const task = Promise.resolve().then(() =>
+            this.executeTurn(thread, turn, input, controller),
+          );
+          ownedTurnId = turn.id;
+          this.activeTurns.set(turn.id, { threadId, controller, task: done.promise });
+          this.attention?.started(thread, turn);
+          resolve(turn);
+          await task;
+        } finally {
+          // A stale mark only delays archiving; it must not fail the turn.
+          await leave?.().catch(() => undefined);
+        }
       };
       void (this.options.store?.withWriter ? this.options.store.withWriter(threadId, run) : run())
         .then(
@@ -401,7 +451,10 @@ export class AppServer {
           },
         )
         .finally(() => {
-          if (ownedTurnId) this.activeTurns.delete(ownedTurnId);
+          if (!ownedTurnId) return;
+          this.activeTurns.delete(ownedTurnId);
+          // Only still listed when the terminal state could not be saved.
+          this.attention?.ended(ownedTurnId, 'failed', this.now());
         });
     });
   }
@@ -437,7 +490,14 @@ export class AppServer {
       turnId: turn.id,
       status: 'in_progress',
     });
+    let release: (() => void) | undefined;
     try {
+      const limit = await this.options.maxParallelTurns?.().catch(() => undefined);
+      this.slots.setLimit(
+        Number.isInteger(limit) && Number(limit) > 0 ? Number(limit) : DEFAULT_PARALLEL_TURNS,
+      );
+      // The turn is already on disk, so waiting here cannot lose it.
+      release = await this.slots.acquire(controller.signal);
       const result = await this.options.executor.execute({
         thread,
         turn,
@@ -551,6 +611,7 @@ export class AppServer {
         durationMs: Date.now() - startedAt,
       });
     } finally {
+      release?.();
       this.cancelInteractions(turn.id);
     }
   }
@@ -580,6 +641,7 @@ export class AppServer {
       toolName,
       reason,
     });
+    this.attention?.approval(requestId, turnId, this.now(), toolName, reason);
     return response;
   }
 
@@ -610,6 +672,7 @@ export class AppServer {
       requestId,
       ...request,
     });
+    this.attention?.question(requestId, turnId, this.now(), request);
     return response;
   }
 
@@ -619,7 +682,7 @@ export class AppServer {
     if (decision !== 'allow' && decision !== 'deny' && decision !== 'always') {
       throw new RequestValidationError('decision is invalid');
     }
-    this.pendingInteractions.delete(requiredId(params, 'requestId'));
+    this.settleInteraction(requiredId(params, 'requestId'));
     interaction.resolve(decision);
     return { accepted: true };
   }
@@ -627,7 +690,7 @@ export class AppServer {
   private respondToUserInput(params: Record<string, unknown>): { accepted: true } {
     const interaction = this.requireInteraction(params, 'user-input');
     const answer = requiredString(params, 'answer');
-    this.pendingInteractions.delete(requiredId(params, 'requestId'));
+    this.settleInteraction(requiredId(params, 'requestId'));
     interaction.resolve(answer);
     return { accepted: true };
   }
@@ -654,10 +717,15 @@ export class AppServer {
   private cancelInteractions(turnId: string): void {
     for (const [requestId, interaction] of this.pendingInteractions) {
       if (interaction.turnId !== turnId) continue;
-      this.pendingInteractions.delete(requestId);
+      this.settleInteraction(requestId);
       if (interaction.kind === 'approval') interaction.resolve('deny');
       else interaction.resolve('');
     }
+  }
+
+  private settleInteraction(requestId: string): void {
+    this.pendingInteractions.delete(requestId);
+    this.attention?.answered(requestId);
   }
 
   private nextInteractionId(): string {
@@ -690,27 +758,17 @@ export class AppServer {
   }
 }
 
+/** For methods that only some hosts serve. The others do not advertise them. */
+function handledBy<T>(handler: T | undefined, what: string): T {
+  if (!handler) throw new RequestValidationError(`${what} not available`);
+  return handler;
+}
+
 function errorCode(error: unknown): string {
   if (error instanceof ProtocolInvariantError) return 'invalid_state';
   if (error instanceof RequestValidationError) return 'invalid_request';
   if (error instanceof Error && error.name === 'AbortError') return 'aborted';
   return 'internal_error';
-}
-
-function requiredString(params: Record<string, unknown>, key: string): string {
-  const value = params[key];
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new RequestValidationError(`${key} is required`);
-  }
-  return value;
-}
-
-function requiredId(params: Record<string, unknown>, key: string): string {
-  const value = requiredString(params, key);
-  if (value.length > 200 || !/^[a-zA-Z0-9._-]+$/.test(value)) {
-    throw new RequestValidationError(`${key} is invalid`);
-  }
-  return value;
 }
 
 function requiredRecord(params: Record<string, unknown>, key: string): Record<string, unknown> {

@@ -48,7 +48,7 @@ const nextApproval = {
   type: 'approval.requested',
   requestId: 'next-approval',
   toolName: 'Bash',
-  reason: 'Next approval?',
+  reason: 'requires approval: pnpm test',
 };
 
 async function send(page: Page, text = 'Add a boss phase') {
@@ -201,7 +201,7 @@ test('keeps approval visible on error and waits for terminal interruption before
 }) => {
   await send(page);
   const approval = page.getByRole('region', { name: 'Tool approval' });
-  await expect(approval).toContainText('The fixture verifies an approval-gated write.');
+  await expect(approval).toContainText('requires approval: /Users/oratis/');
   await fixture(page, 'failNextRequest', 'approval/respond');
   await page.getByRole('button', { name: 'Allow once' }).click();
   await expect(approval.getByRole('alert')).toContainText('Could not send decision');
@@ -210,7 +210,8 @@ test('keeps approval visible on error and waits for terminal interruption before
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(page.locator('.chat-header')).toContainText('Cancelling');
   await expect(page.getByRole('button', { name: 'Allow once' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: /New session/ })).toBeDisabled();
+  // Only this conversation waits; others can be started and opened meanwhile.
+  await expect(page.getByRole('button', { name: /New session/ })).toBeEnabled();
   await expect(page.getByRole('textbox', { name: 'Message DeepCode' })).toBeDisabled();
   await fixture(page, 'finishInterrupt');
   await expect(page.locator('.chat-header')).toContainText('Interrupted');

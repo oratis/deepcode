@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import type { WorktreeConfig } from '../config/types.js';
 import { gitSpawnEnv } from '../util/git-env.js';
+import { registeredWorktrees, worktreeGitDirectory } from '../workspaces/git.js';
+import { refuseUnsaved } from '../workspaces/unsaved.js';
 
 export interface WorktreeHandle {
   /** Absolute path to the worktree dir. */
@@ -49,6 +51,7 @@ export async function createWorktree(opts: CreateWorktreeOpts): Promise<Worktree
   const path = join(parent, `dc-wt-${basename(source)}-${branch.replace(/[/]/g, '_')}`);
   const baseRef = opts.config?.baseRef ?? 'HEAD';
 
+  await registeredWorktrees(source); // Throws rather than let Git wait forever.
   // git worktree add -b <branch> <path> <baseRef>
   runGit(source, ['worktree', 'add', '-b', branch, path, baseRef]);
 
@@ -87,21 +90,50 @@ export async function createWorktree(opts: CreateWorktreeOpts): Promise<Worktree
  */
 export async function removeWorktree(handle: WorktreeHandle): Promise<void> {
   try {
-    await fs.access(handle.path);
-  } catch {
-    return;
+    // Git would follow a link, and delete the folder it leads to.
+    if ((await fs.lstat(handle.path)).isSymbolicLink())
+      throw new Error(`${handle.path} is a link now. Put the worktree's folder back there first.`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
   }
+  const path = await fs.realpath(handle.path);
+  const dir = await worktreeGitDirectory(handle.source, path);
+  if (!dir) throw new Error(`${path} is not a worktree of ${handle.source}, so it is left alone.`);
+  assertCommitIsKept(handle);
   // These are the only untracked paths DeepCode itself creates. Remove them
   // only if they are still symlinks; a user-replaced directory/file is data and
   // must make the subsequent clean-worktree check fail.
-  for (const path of handle.managedSymlinks ?? []) {
+  for (const link of handle.managedSymlinks ?? []) {
     try {
-      if ((await fs.lstat(path)).isSymbolicLink()) await fs.unlink(path);
+      if ((await fs.lstat(link)).isSymbolicLink()) await fs.unlink(link);
     } catch {
       // Missing or unreadable managed link: let Git perform the final check.
     }
   }
-  runGit(handle.source, ['worktree', 'remove', handle.path]);
+  // Git itself would not mention edits that `git status` hides, or changes put
+  // aside by an unfinished rebase.
+  await refuseUnsaved(dir, path);
+  // Git asks `git status` whether the worktree is clean, and that obeys the
+  // user's config: with `status.showUntrackedFiles=no` it would call a worktree
+  // full of new files clean, and delete them.
+  runGit(handle.source, ['-c', 'status.showUntrackedFiles=all', 'worktree', 'remove', handle.path]);
+}
+
+/** With a detached HEAD, only the worktree's own reflog may know its commit. */
+function assertCommitIsKept({ path }: WorktreeHandle): void {
+  if (gitAnswer(path, ['symbolic-ref', '-q', 'HEAD'])) return;
+  const commit = gitAnswer(path, ['rev-parse', '-q', '--verify', 'HEAD']);
+  const kept = ['refs/heads', 'refs/remotes', 'refs/tags'];
+  if (commit && !gitAnswer(path, ['for-each-ref', '--count=1', '--contains', commit, ...kept]))
+    throw new Error(
+      `Commit ${commit.slice(0, 12)} is not on any branch. Create a branch for it first.`,
+    );
+}
+
+function gitAnswer(cwd: string, args: string[]): string {
+  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: gitSpawnEnv() });
+  return r.status === 0 ? r.stdout.trim() : '';
 }
 
 function runGit(cwd: string, args: string[]): void {

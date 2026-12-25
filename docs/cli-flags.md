@@ -11,6 +11,7 @@ deepcode --resume [<id>]                # resume session             [M3]
 deepcode --continue                     # most-recent session        [M3]
 deepcode doctor                         # diagnostic checks
 deepcode upgrade                        # CLI self-update
+deepcode workspace <cmd>                # parallel workspaces, see workspaces.md
 ```
 
 ## Action triggers
@@ -21,6 +22,8 @@ deepcode upgrade                        # CLI self-update
 | `-v`, `--version`        | Print version                                                       | M2 ✅     |
 | `doctor`                 | Health check (runtime, credentials, config provenance/trust/issues) | M2 ✅     |
 | `upgrade`                | Print `npm i -g @oratis/deepcode@latest` hint                       | M2 ✅     |
+| `payments status`        | x402 payment settings, limits and use ([guide](web3-payments.md))   | ✅        |
+| `payments history [n]`   | The latest payments; both take `--json`                             | ✅        |
 | `-p`, `--print <prompt>` | Headless one-shot                                                   | M8        |
 
 ## Session shaping
@@ -70,6 +73,21 @@ deepcode upgrade                        # CLI self-update
 | `--json-schema <path>`                    | Enforce final-output JSON schema     | M8        |
 | `--include-partial-messages`              | Stream partial deltas as JSON events | M8        |
 | `--verbose`                               | Print LLM / tool call traces         | M3        |
+
+## `deepcode workspace`
+
+Everything after `workspace` belongs to the command, so global flags go before
+it. Full guide: [workspaces.md](workspaces.md).
+
+| Command                                            | Effect                                             |
+| -------------------------------------------------- | -------------------------------------------------- |
+| `create [<name>] [--from <ref>] [--branch <name>]` | New worktree on a new branch                       |
+| `list [--all]`                                     | Workspaces; `--all` includes archived ones         |
+| `status [<id\|name>]`                              | Uncommitted files and commits since the base       |
+| `archive <id\|name>`                               | Remove a clean worktree; the branch is kept        |
+| `setup [<id\|name>] [--trust <hash>]`              | Review, approve or run the configured setup script |
+
+`--json` works with all of them.
 
 ## Overrides
 
@@ -122,6 +140,7 @@ implementation and `docs/quickstart.md` were always the accurate pair.
 | ---------------------------------- | ------------------------------------------------------- |
 | `DEEPSEEK_API_KEY`                 | API key fallback (used if Keychain/file empty)          |
 | `DEEPSEEK_AUTH_TOKEN`              | Bearer token (takes precedence over API key)            |
+| `DEEPCODE_HOME`                    | Data directory for the app-server and workspaces        |
 | `DEEPCODE_SESSIONS_DIR`            | Override `~/.deepcode/sessions/`                        |
 | `DEEPCODE_EFFORT_LEVEL`            | Default effort (overrides settings, beneath `--effort`) |
 | `DEEPCODE_STATUS_LINE_DEBOUNCE_MS` | Statusline refresh frequency (default 5000)             |
