@@ -53,6 +53,16 @@ describe('CanonicalThreadStore', () => {
       }
     },
   );
+  it('keeps the title that tells a fork from its original', async () => {
+    const { store } = await fixture();
+    const runtime = new ProtocolRuntime({ store });
+    const source = await runtime.startThread('/workspace');
+    await runtime.startTurn(source.id, { text: 'Add a boss' });
+    const fork = await runtime.forkThread(source.id);
+    expect((await store.load(fork.id))?.title).toBe('Add a boss (fork)');
+    expect((await store.load(source.id))?.title).toBe('Add a boss');
+  });
+
   it('materializes protocol history into the canonical session index', async () => {
     const { store, sessions } = await fixture();
     const thread: ThreadSnapshot = {

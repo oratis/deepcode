@@ -84,6 +84,11 @@ export interface PendingQuestion extends InteractionBase {
 
 export type Interaction = PendingApproval | PendingQuestion;
 
+export interface QueuedMessage {
+  readonly id: string;
+  readonly text: string;
+}
+
 export interface Conversation {
   /** Identity in the renderer. A new conversation has one before it has a thread. */
   readonly key: string;
@@ -92,6 +97,10 @@ export interface Conversation {
   readonly messages: Msg[];
   /** Unsent composer text. */
   readonly draft: string;
+  /** Sent one at a time, each when the turn before it has completed. */
+  readonly queue: readonly QueuedMessage[];
+  /** A turn failed or was stopped, or a message could not be sent: the user decides. */
+  readonly queuePaused: boolean;
   readonly busy: boolean;
   readonly activeTurnId: string | null;
   readonly cancelling: boolean;
@@ -153,6 +162,8 @@ export function emptyConversation(key: string, cwd: string): Conversation {
     cwd,
     messages: [],
     draft: '',
+    queue: [],
+    queuePaused: false,
     busy: false,
     activeTurnId: null,
     cancelling: false,
@@ -260,6 +271,8 @@ function finishTurn(state: Conversation, event: AgentEvt): Conversation {
     activeTurnId: null,
     cancelling: false,
     interactions: [],
+    // What was queued counted on this turn doing its work.
+    queuePaused: state.queuePaused || (state.queue.length > 0 && event.stopReason !== 'end_turn'),
     outcome: interrupted ? 'Interrupted' : event.stopReason === 'error' ? 'Failed' : 'Completed',
     messages: finalizeStreaming(state.messages, interrupted),
     turnIds: withTurn(state.turnIds, event.turnId),

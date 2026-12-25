@@ -58,6 +58,8 @@ export interface RuntimeHostLease {
   }>;
   /** Store a permission rule for this project. Without it "always" is not offered. */
   saveAllowRule?: (rule: string) => Promise<void>;
+  /** Runs what the user hooked to the end of a turn. Not called for a stopped one. */
+  turnEnded?: (stopReason: string, signal: AbortSignal) => Promise<void>;
   close?: () => Promise<void> | void;
 }
 
@@ -195,6 +197,14 @@ export class RuntimeHostExecutor implements TurnExecutor {
           }
         },
       });
+
+      if (lease.turnEnded && !args.signal.aborted) {
+        try {
+          await lease.turnEnded(result.stopReason, args.signal);
+        } catch {
+          // A failing hook does not change how the turn went.
+        }
+      }
 
       const added =
         result.transcript ??

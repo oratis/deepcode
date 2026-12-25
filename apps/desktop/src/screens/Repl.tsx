@@ -36,6 +36,7 @@ import {
 } from '../lib/slash-commands.js';
 import { ApprovalPrompt, QuestionPrompt } from '../components/InteractionPrompt.js';
 import { MessageContent } from '../components/MessageContent.js';
+import { MessageQueue } from '../components/MessageQueue.js';
 import { ToolCard } from '../components/ToolCard.js';
 import { ToolBody } from '../components/ToolBody.js';
 import { presentToolCall } from '@deepcode/core/dist/tools/presentation.js';
@@ -462,7 +463,7 @@ export function ReplScreen({
   async function handleSubmit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     const text = input.trim();
-    if (!text || busy || interaction) return;
+    if (!text || unavailable) return;
     setSlashDismissed(false);
     setSlashIndex(0);
 
@@ -470,6 +471,10 @@ export function ReplScreen({
     // transcript shows what was asked for — except /clear, which leaves this
     // transcript for a new one.
     const command = parseSlash(text);
+    if (command && controlsLocked && command.kind.startsWith('set-')) {
+      say(`${text.split(' ')[0]} works once this turn has ended.`, 'error');
+      return;
+    }
     if (command) {
       setInput('');
       if (command.kind !== 'clear') store.echo(key, text);
@@ -478,7 +483,7 @@ export function ReplScreen({
     }
     followOutput.current = true;
     setAwayFromBottom(false);
-    await store.send(key, text);
+    await store.submit(key, text);
   }
 
   // A workspace whose folder is gone has nowhere to run a turn.
@@ -488,9 +493,10 @@ export function ReplScreen({
   // contradict the system prompt already sent.
   const controlsLocked = busy || interaction !== null || unavailable;
 
-  // Palette rows for what's typed. Declared after controlsLocked because it
-  // reads it — render order is source order inside a component body.
-  const slashMatches = slashDismissed || controlsLocked ? [] : filterCommands(input);
+  // Writing goes on meanwhile: what is sent then waits for the turn to end.
+  const waits = busy || interaction !== null;
+
+  const slashMatches = slashDismissed || unavailable ? [] : filterCommands(input);
   const slashActive = Math.min(slashIndex, Math.max(0, slashMatches.length - 1));
 
   // Only the last assistant turn is "active" — its cursor blinks while the rest
@@ -638,6 +644,18 @@ export function ReplScreen({
             onAnswer={(answer) => void store.answer(key, interaction.requestId, answer)}
           />
         )}
+        <MessageQueue
+          queue={conversation.queue}
+          paused={conversation.queuePaused}
+          busy={busy}
+          disabled={unavailable}
+          onResume={() => store.resumeQueue(key)}
+          onEdit={(id) => {
+            store.unqueue(key, id, { edit: true });
+            composerRef.current?.focus();
+          }}
+          onRemove={(id) => store.unqueue(key, id)}
+        />
         <form onSubmit={handleSubmit}>
           <div className="box">
             <SlashPalette
@@ -658,22 +676,22 @@ export function ReplScreen({
               }}
               onKeyDown={handleKeyDown}
               placeholder={
-                interaction?.kind === 'question'
-                  ? 'Pick an option above to continue…'
-                  : interaction
-                    ? 'Approve or reject the tool call above to continue…'
-                    : busy
-                      ? 'Agent is responding…'
-                      : unavailable
-                        ? 'This workspace is not available'
+                unavailable
+                  ? 'This workspace is not available'
+                  : interaction?.kind === 'question'
+                    ? 'Answer above. A message typed here is sent after this turn…'
+                    : interaction
+                      ? 'Decide above. A message typed here is sent after this turn…'
+                      : busy
+                        ? 'Write the next message. It is sent after this turn…'
                         : 'Ask about your code, or / for commands…'
               }
-              disabled={controlsLocked}
+              disabled={unavailable}
               rows={Math.min(6, Math.max(1, input.split('\n').length))}
             />
             <div className="toolbar">
               <PlusMenu
-                disabled={controlsLocked}
+                disabled={unavailable}
                 items={[
                   {
                     icon: '📎',
@@ -719,7 +737,7 @@ export function ReplScreen({
                       : '')
                 }
                 disabled={
-                  controlsLocked || voice.available === false || voice.state === 'transcribing'
+                  unavailable || voice.available === false || voice.state === 'transcribing'
                 }
                 title={
                   voice.available === false
@@ -802,7 +820,10 @@ export function ReplScreen({
                 )}
               />
 
-              {busy ? (
+              {/* An element of its own, left of where Send comes back: a click on
+                  Stop that ends the turn, or the second half of a double click,
+                  must not send what is in the composer. */}
+              {busy && (
                 <button
                   type="button"
                   onClick={() => void store.stop(key)}
@@ -813,6 +834,13 @@ export function ReplScreen({
                 >
                   ■
                 </button>
+              )}
+              {waits ? (
+                input.trim() !== '' && (
+                  <button type="submit" className="queue-btn" title="Send after this turn (Enter)">
+                    Queue
+                  </button>
+                )
               ) : (
                 <button
                   type="submit"

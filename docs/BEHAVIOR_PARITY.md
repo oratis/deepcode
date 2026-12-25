@@ -88,18 +88,18 @@ Specific deviations:
 
 ## Hook events
 
-| Event            | Claude Code | DeepCode | Status                                       |
-| ---------------- | ----------- | -------- | -------------------------------------------- |
-| PreToolUse       | ✓           | ✓        | ✅                                           |
-| PostToolUse      | ✓           | ✓        | ✅                                           |
-| Stop             | ✓           | ✓        | ✅ — fires when agent loop ends (any reason) |
-| SubagentStop     | ✓           | ✓        | ✅ — fires when a Task sub-agent finishes    |
-| PreCompact       | ✓           | ✓        | ✅ — fires through compaction event bus      |
-| PostCompact      | ✓           | ✓        | ✅                                           |
-| SessionStart     | ✓           | ✓        | ✅                                           |
-| SessionEnd       | ✓           | ✓        | ✅                                           |
-| UserPromptSubmit | ✓           | ✓        | ✅                                           |
-| Notification     | ✓           | ✓        | ✅ — REPL fires on turn-end (awaiting input) |
+| Event            | Claude Code | DeepCode | Status                                                                 |
+| ---------------- | ----------- | -------- | ---------------------------------------------------------------------- |
+| PreToolUse       | ✓           | ✓        | ✅                                                                     |
+| PostToolUse      | ✓           | ✓        | ✅                                                                     |
+| Stop             | ✓           | ✓        | ✅ — fires when agent loop ends (any reason)                           |
+| SubagentStop     | ✓           | ✓        | ✅ — fires when a Task sub-agent finishes                              |
+| PreCompact       | ✓           | ✓        | ✅ — fires through compaction event bus                                |
+| PostCompact      | ✓           | ✓        | ✅                                                                     |
+| SessionStart     | ✓           | ✓        | ✅                                                                     |
+| SessionEnd       | ✓           | ✓        | ✅                                                                     |
+| UserPromptSubmit | ✓           | ✓        | ✅                                                                     |
+| Notification     | ✓           | ✓        | ✅ — fires on turn-end (awaiting input) in the REPL and the app-server |
 
 ## Hook handler types
 

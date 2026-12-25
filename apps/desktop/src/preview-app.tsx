@@ -6,6 +6,7 @@
 //   /preview-app.html                     a server without the optional features
 //   /preview-app.html?scenario=parallel   three workspaces and a needs-me queue
 //   …&capabilities=attention              only some of them (`none` for neither)
+//   …&update=0.7.0                        a newer version is there to install
 
 import type {
   AttentionItem,
@@ -202,6 +203,10 @@ type PendingRequest = Extract<
 const threads = new Map<string, FixtureThread>();
 const pending = new Map<string, PendingRequest & { since: string }>();
 const acknowledged = new Set<string>();
+/** What the backend was asked to show. */
+const notices: string[] = [];
+let waitingCount = 0;
+let updateInstalled = false;
 /** Providers other than DeepSeek that have a key. */
 const storedKeys = new Set(['kimi']);
 /** What a running turn has said. Stored with the turn when it ends, not before. */
@@ -536,6 +541,18 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
           })
           .sort((x, y) => y.updatedAt.localeCompare(x.updatedAt)),
       });
+      break;
+    }
+    case 'thread/fork': {
+      const source = threadRecord(threadId);
+      const id = `${threadId}-fork`;
+      const fork = {
+        ...structuredClone(source),
+        title: `${source.title} (fork)`,
+        updatedAt: iso(),
+      };
+      threads.set(id, fork);
+      await respond({ ...fork, id, createdAt: fork.updatedAt });
       break;
     }
     case 'thread/archive':
@@ -935,12 +952,26 @@ mockIPC(
         return null;
       case 'voice_stop':
         return 'add a dark mode toggle to the settings screen';
+      case 'show_notice':
+        notices.push(String(payload.notice));
+        return null;
+      case 'set_waiting_count':
+        waitingCount = Number(payload.count);
+        return null;
       case 'save_settings_file':
       case 'save_credentials':
       case 'session_set_title':
       case 'session_archive':
       case 'session_delete':
+        return null;
       case 'plugin:updater|check':
+        return query.has('update')
+          ? { rid: 1, currentVersion: '0.6.1', version: query.get('update'), rawJson: {} }
+          : null;
+      case 'plugin:updater|download':
+        return 2;
+      case 'plugin:updater|install':
+        updateInstalled = true;
         return null;
       default:
         console.warn('[preview] unmocked invoke:', cmd);
@@ -986,6 +1017,15 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
         method: 'event',
         params: { type: 'attention.changed', revision: attentionRevision - 1 },
       });
+    },
+    get notices() {
+      return [...notices];
+    },
+    get updateInstalled() {
+      return updateInstalled;
+    },
+    get waitingCount() {
+      return waitingCount;
     },
     get protocolRequests() {
       return [...protocolRequests];

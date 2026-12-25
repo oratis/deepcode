@@ -14,6 +14,7 @@ import {
   createProtocolThread,
   createWorkspace,
   deleteProtocolThread,
+  forkProtocolThread,
   getConfigDiagnostics,
   getOptionalCapabilities,
   getWorkspaceStatus,
@@ -111,6 +112,9 @@ export function installTauriShim(): void {
       async archive({ id }) {
         if (await archiveProtocolThread(id)) return;
         await sessionArchive(id);
+      },
+      async fork({ id }) {
+        return { id: await forkProtocolThread(id) };
       },
       async delete({ id }) {
         if (await deleteProtocolThread(id)) return;
@@ -237,9 +241,6 @@ export function installTauriShim(): void {
           if (i >= 0) listeners.splice(i, 1);
         };
       },
-    },
-    onUpdateDownloaded() {
-      return () => {};
     },
     openUrl(url: string) {
       return openUrl(url);

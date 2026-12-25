@@ -30,6 +30,7 @@ interface SessionRowProps {
   onOpen: () => void;
   /** False when it did not happen; the form then stays open. */
   onRename: (title: string) => Promise<boolean>;
+  onFork: () => void;
   onRemove: (action: 'archive' | 'delete') => void;
 }
 
@@ -43,6 +44,7 @@ export function SessionRow({
   pending,
   onOpen,
   onRename,
+  onFork,
   onRemove,
 }: SessionRowProps): JSX.Element {
   const [title, setTitle] = useState<string | null>(null);
@@ -113,6 +115,16 @@ export function SessionRow({
               onClick={() => setTitle(session.title?.trim() || '')}
             >
               ✎
+            </button>
+            <button
+              type="button"
+              className="row-act"
+              disabled={frozen}
+              aria-label={`Fork session ${label}`}
+              title={`Fork: go on in a copy of this conversation, in the same folder${why}`}
+              onClick={onFork}
+            >
+              ⑂
             </button>
             <button
               type="button"

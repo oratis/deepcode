@@ -36,6 +36,16 @@ function sent(page: Page, method: string): Promise<Array<Record<string, unknown>
   }, method);
 }
 
+/** What the preview's backend was asked to show. */
+const seen = (page: Page, field: 'notices' | 'waitingCount'): Promise<unknown> =>
+  page.evaluate(
+    (name) =>
+      (window as unknown as { __DEEPCODE_FIXTURE__: Record<string, unknown> }).__DEEPCODE_FIXTURE__[
+        name
+      ],
+    field,
+  );
+
 const composer = (page: Page): Locator => page.getByRole('textbox', { name: 'Message DeepCode' });
 const transcript = (page: Page): Locator => page.locator('.conversation-view');
 const header = (page: Page): Locator => page.locator('.chat-header');
@@ -90,6 +100,73 @@ test.describe('on a server without the optional features', () => {
     await goTo(page, 'fixture:hold');
     await expect(header(page)).toContainText('Working');
     await expect(transcript(page)).not.toContainText('boss');
+  });
+
+  test('sends what was written during a turn after it, one at a time', async ({ page }) => {
+    const queue = page.getByRole('region', { name: 'Queued messages' });
+    const turns = async () =>
+      (await sent(page, 'turn/start')).map(({ input }) => (input as { text: string }).text);
+    await send(page, 'fixture:hold');
+    await expect(header(page)).toContainText('Working');
+    for (const text of ['fixture:hold second', 'third']) await send(page, text);
+    await composer(page).fill('/model glm-4.6');
+    await composer(page).press('Enter');
+    await expect(transcript(page)).toContainText('/model works once this turn has ended.');
+    await composer(page).fill('not sent yet');
+    await expect(queue.getByRole('listitem')).toHaveCount(2);
+    await queue.getByRole('button', { name: 'Remove queued message 2' }).click();
+    expect(await turns()).toEqual(['fixture:hold']);
+
+    await fixture(page, 'endTurn', { threadId: 'preview-thread-1' });
+    await expect(queue).toHaveCount(0);
+    await expect.poll(turns).toEqual(['fixture:hold', 'fixture:hold second']);
+    await expect(composer(page)).toHaveValue('not sent yet');
+    // Nobody left, so there was nothing to tell.
+    expect(await seen(page, 'notices')).toEqual([]);
+  });
+
+  test('does not send the draft when a click on Stop ends the turn', async ({ page }) => {
+    await send(page, 'fixture:hold');
+    await expect(header(page)).toContainText('Working');
+    await composer(page).fill('not sent yet');
+    await page.getByRole('button', { name: 'Stop', exact: true }).dblclick();
+    await expect(header(page)).toContainText('Interrupted');
+    await expect(composer(page)).toHaveValue('not sent yet');
+    await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled();
+    expect(await sent(page, 'turn/start')).toHaveLength(1);
+  });
+
+  test('tells about sessions that are not on screen, and waits with an update', async ({
+    page,
+  }) => {
+    await page.goto('/preview-app.html?update=0.7.0');
+    await expect(page.locator('.update-banner')).toContainText('Relaunch to use it.');
+    await page.reload();
+    await send(page, 'Add a boss phase');
+    await expect(page.getByRole('button', { name: 'Allow once' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Relaunch now' })).toBeDisabled();
+    await expect.poll(() => seen(page, 'waitingCount')).toBe(1);
+
+    await page.getByRole('button', { name: /New session/ }).click();
+    await send(page, 'fixture:hold');
+    await goTo(page, 'Add a boss phase');
+    await fixture(page, 'endTurn', { threadId: 'preview-thread-2' });
+    await expect.poll(() => seen(page, 'notices')).toEqual(['finished']);
+    await page.getByRole('button', { name: 'Reject' }).click();
+    await expect.poll(() => seen(page, 'waitingCount')).toBe(0);
+  });
+
+  test('goes on in a fork and leaves the original alone', async ({ page }) => {
+    const original = row(page, '制作一个打飞机的小游戏').first();
+    await original.hover();
+    await original.getByRole('button', { name: /^Fork session/ }).click();
+    const fork = row(page, '制作一个打飞机的小游戏 (fork)');
+    await expect(fork.locator('.sb-session-main')).toHaveAttribute('aria-current', 'page');
+    await send(page, 'fixture:hold');
+    await expect(fork).toContainText('Working');
+    expect((await sent(page, 'turn/start')).map(({ threadId }) => threadId)).toEqual([
+      '2026-06-02-aaa111-fork',
+    ]);
   });
 
   test('sorts interleaved output into its own transcript', async ({ page }) => {

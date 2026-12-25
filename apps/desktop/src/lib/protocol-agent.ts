@@ -191,6 +191,14 @@ export class DesktopProtocolAgent {
     return true;
   }
 
+  /** A new thread with this one's turns so far. */
+  async forkThread(threadId: string): Promise<string> {
+    const initialized = await this.connect();
+    if (!initialized.capabilities.threadManagement)
+      throw new Error('This version of the app-server cannot fork a session.');
+    return (await this.transport.request<ThreadSnapshot>('thread/fork', { threadId })).id;
+  }
+
   async deleteThread(threadId: string): Promise<boolean> {
     const initialized = await this.connect();
     if (!initialized.capabilities.threadManagement) return false;
@@ -543,6 +551,10 @@ export function listProtocolThreads() {
 
 export function archiveProtocolThread(threadId: string) {
   return defaultAgent.archiveThread(threadId);
+}
+
+export function forkProtocolThread(threadId: string) {
+  return defaultAgent.forkThread(threadId);
 }
 
 export function deleteProtocolThread(threadId: string) {

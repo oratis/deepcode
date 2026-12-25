@@ -15,6 +15,7 @@ import type { ScreenName } from '../types/screens.js';
 /** The screens that live inside the Settings shell, in nav order. */
 export const SETTINGS_FAMILY: ScreenName[] = [
   'settings',
+  'desktop',
   'models',
   'permissions',
   'mcp',
@@ -31,6 +32,7 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { screen: 'settings', icon: '⚙', label: 'General' },
+  { screen: 'desktop', icon: '◫', label: 'This app' },
   { screen: 'models', icon: '◇', label: 'Models' },
   { screen: 'permissions', icon: '⊟', label: 'Permissions' },
   { screen: 'mcp', icon: '⊞', label: 'MCP Servers' },

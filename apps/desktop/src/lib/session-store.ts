@@ -16,6 +16,7 @@ import {
   interactionFromAttention,
   interactionFromPending,
   PAYMENT_ACTION,
+  type QueuedMessage,
   reduceConversation,
   reopenedMode,
   withInteraction,
@@ -77,7 +78,7 @@ export type SessionStatuses = Record<string, ConversationStatus>;
 /**
  * Idle conversations kept in memory. Beyond this the least recently opened one
  * is dropped and read from the server when next opened; one with a running
- * turn, unsent text or an unread ending never is.
+ * turn, unsent or queued text or an unread ending never is.
  */
 const IDLE_KEPT = 20;
 const SETTLED_KEPT = 200;
@@ -122,8 +123,10 @@ export class SessionStore {
   receive(event: AgentEvt): void {
     const conversation = this.byThread(event.threadId);
     if (!conversation) return;
+    let changed = false;
     this.update(conversation.key, (current) => {
       const next = reduceConversation(current, event);
+      changed = next !== current;
       if (event.kind !== 'turn_done' || next === current || this.state.activeKey === next.key) {
         return next;
       }
@@ -134,6 +137,7 @@ export class SessionStore {
     // The opening of this turn was missed; now that it is over the server has
     // all of it.
     if (conversation.partial) void this.refresh(conversation.key);
+    if (changed) this.sendNext(conversation.key);
   }
 
   /** The server was replaced: ask the new one what became of the running turns. */
@@ -299,14 +303,57 @@ export class SessionStore {
     }));
   }
 
-  /** Start a turn. False when this conversation cannot take one now. */
-  async send(key: string, text: string): Promise<boolean> {
+  /** Send now or, while a turn runs, once it has completed. */
+  async submit(key: string, text: string): Promise<boolean> {
+    const conversation = this.state.conversations[key];
+    if (!conversation) return false;
+    if (!conversation.busy && conversation.interactions.length === 0) return this.send(key, text);
+    const message = { id: `q${++this.sequence}`, text };
+    this.update(key, (current) => ({ ...current, draft: '', queue: [...current.queue, message] }));
+    return true;
+  }
+
+  /** Go on with a paused queue: now, or once the running turn has completed. */
+  resumeQueue(key: string): void {
+    this.update(key, (current) => ({ ...current, queuePaused: false }));
+    this.sendNext(key);
+  }
+
+  /** Take a message out of the queue, back into the composer if `edit`. */
+  unqueue(key: string, id: string, { edit = false } = {}): void {
+    this.update(key, (current) => {
+      const message = current.queue.find((queued) => queued.id === id);
+      if (!message) return current; // Sent just now.
+      const queue = current.queue.filter((queued) => queued !== message);
+      return {
+        ...current,
+        queue,
+        queuePaused: current.queuePaused && queue.length > 0,
+        draft: edit ? [message.text, current.draft].filter(Boolean).join('\n') : current.draft,
+      };
+    });
+  }
+
+  private sendNext(key: string): void {
+    const conversation = this.state.conversations[key];
+    const next = conversation?.queue[0];
+    if (!next || conversation.queuePaused || conversation.busy) return;
+    this.update(key, (current) => ({ ...current, queue: current.queue.slice(1) }));
+    void this.send(key, next.text, next);
+  }
+
+  /**
+   * Start a turn. False when this conversation cannot take one now. A message
+   * from the queue leaves the composer alone, and returns to the queue if the
+   * turn does not start.
+   */
+  async send(key: string, text: string, queued?: QueuedMessage): Promise<boolean> {
     const conversation = this.state.conversations[key];
     if (!conversation || conversation.busy || conversation.interactions.length > 0) return false;
     this.update(key, (current) => ({
       ...current,
       messages: [...current.messages, { role: 'user', text }],
-      draft: '',
+      draft: queued ? current.draft : '',
       busy: true,
       activeTurnId: null,
       outcome: 'Starting',
@@ -343,7 +390,18 @@ export class SessionStore {
         current.activeTurnId !== null
           ? current
           : withNote(
-              { ...current, busy: false, outcome: 'Failed', draft: current.draft || text },
+              {
+                ...current,
+                busy: false,
+                outcome: 'Failed',
+                ...(queued
+                  ? {
+                      queue: [queued, ...current.queue],
+                      queuePaused: true,
+                      unseen: this.state.activeKey === key ? current.unseen : 'failed',
+                    }
+                  : { draft: current.draft || text }),
+              },
               `✕ Failed to start: ${reasonOf(error)}`,
               'error',
             ),
@@ -572,7 +630,9 @@ export class SessionStore {
       .map((key) => this.state.conversations[key]!);
     // Never sent and nothing typed: no list leads back to it.
     const abandoned = others.filter((c) => isUnsent(c) && !c.draft);
-    const idle = others.filter((c) => c.threadId && !c.busy && !c.draft && !c.unseen);
+    const idle = others.filter(
+      (c) => c.threadId && !c.busy && !c.draft && !c.unseen && c.queue.length === 0,
+    );
     return [...abandoned, ...idle.slice(0, Math.max(0, idle.length - IDLE_KEPT))].map((c) => c.key);
   }
 
