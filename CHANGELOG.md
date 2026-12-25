@@ -19,9 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **On Linux, `sandbox.network.allowedDomains` was ignored unless the legacy `sandbox.enabled` was set.** With `sandbox.mode`, or with no mode configured, commands had unrestricted network access. The allowlist now applies in every sandboxed mode. If it can't be enforced, the command has no network.
 - **On Linux, `sandbox.filesystem.denyRead` and `denyWrite` had no effect on Bash commands.** Both are now enforced, including against renaming the directories above a denied path. If a command takes away access to a folder that holds a denied path, later commands are refused until you restore it. [The security model](docs/security-model.md#filesystem-limits-on-linux) lists what remains open.
-- **On Linux, a command could get around the protection of Git hooks and config** by starting a sandbox of its own and renaming the files from there. Commands can no longer create user namespaces.
-- **A persistent shell could be opened in any directory, and that directory became writable**, `.git/hooks` or a folder outside the workspace included. The shell still starts where it was asked to, but only the workspace and `allowWrite` are writable.
-- **`sandbox.excludedCommands` let other commands out of the sandbox** when they came after a line break or `&`, or inside `$(…)` or backquotes. Such a command now runs in the sandbox.
+- **On Linux, a command could get around the protection of Git hooks and config** by starting a sandbox of its own and renaming the files from there. On x64 and arm64, commands can no longer create user namespaces.
+- **A persistent shell could be opened in any directory, and that directory became writable**, `.git/hooks` or a folder outside the workspace included. The shell still starts where it was asked to if the sandbox shows that directory, but only the workspace and `allowWrite` are writable.
+- **`sandbox.excludedCommands` let other commands out of the sandbox** when they came after a line break or `&`, or inside `$(…)`, backquotes or a heredoc. Such a command now runs in the sandbox, and so does anything too complex to be sure about.
 - On Linux, Git hooks and config were writable if `allowWrite` listed a symbolic link to a folder that contains the workspace.
 - **macOS: sandboxed commands could change programs in `~/.cargo`, `~/.bun` and `~/.yarn`**, along with `~/.cargo/env`, which your shell may load at startup, and `~/.cargo/config.toml`. Only the caches inside those directories are writable now. Code planted in a cache itself is still possible; see [the security model](docs/security-model.md#package-caches).
 
@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Linux, a command under a network allowlist could run a second time, without a network, when setting up the allowlist had failed.
 - On Linux, some failures while the allowlist was being set up left port 53 in use, so later commands had no network, or left the tool call hanging.
 - Aborting a command while its network allowlist is being set up now stops it.
+- Opening a persistent shell in a directory that doesn't exist, or starting a background command in one, ended DeepCode.
 
 ## [0.6.0] — 2026-12-23
 

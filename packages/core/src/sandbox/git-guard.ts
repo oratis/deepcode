@@ -220,8 +220,9 @@ export function gitGuardBinds(guard: GitGuard, writable: string[]): Binds {
       binds.set(path, '--ro-bind-try');
     }
   }
-  for (const path of guard.pointers) {
-    if (!isWritable(path) || isLink(path)) continue;
+  // A link can't be a mount point, and what it leads to is among the directories.
+  for (const path of everyName(guard.pointers.filter((pointer) => !isLink(pointer)))) {
+    if (!isWritable(path)) continue;
     pin(binds, dirname(path), writable);
     binds.set(path, '--ro-bind-try');
   }

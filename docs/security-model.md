@@ -295,8 +295,9 @@ default), `BashTool` runs the command via `spawnNetworkSandbox`:
 
 **Threat model + limits:** this is DNS-NAME allowlisting — a process that dials
 a raw IP bypasses it (adequate for the git/npm/pip-over-https workload). It
-requires binding `127.0.0.1:53` (CAP_NET_BIND_SERVICE or a relaxed
-`net.ipv4.ip_unprivileged_port_start`). When that's unavailable, `BashTool`
+requires binding `127.0.0.1:53` (set `net.ipv4.ip_unprivileged_port_start` to 53; giving
+Node `CAP_NET_BIND_SERVICE` instead makes sandboxed commands fail) and slirp4netns 1.1 or later, which Ubuntu
+22.04 doesn't ship. When either is unavailable, `BashTool`
 **fails closed** to deny-all-net (the command runs with no network, with a note)
 rather than running unrestricted.
 
@@ -318,8 +319,8 @@ with it the allowlist.
 **Excluded commands** — nothing is excluded by default. A command skips the sandbox
 only if every part of it starts with a name in `excludedCommands`. Parts are separated by
 `&&`, `||`, `;`, `|`, `&` and line breaks. A command also stays in the sandbox if it
-could hide another one: command or process substitution, a parenthesis outside quotes,
-`$'…'` or a comment.
+could hide another one: command or process substitution, `${…}`, a heredoc, a parenthesis
+outside quotes, `$'…'`, a line continuation or a comment.
 
 ### Layer 3 — Plugin subprocess (M5.1)
 

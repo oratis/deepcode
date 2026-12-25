@@ -106,6 +106,14 @@ describe('Git control files', () => {
         ]),
       );
   });
+
+  it('include the .git file of a linked worktree', () => {
+    writeFileSync(join(work, '.git'), 'gitdir: /elsewhere\n');
+    symlinkSync(base, join(base, 'alias'));
+    const args = mounts({ allowWrite: [join(base, 'alias')] });
+    for (const name of ['/work', '/alias/work'])
+      expect(args).toContain(`--ro-bind-try ${name}/.git`);
+  });
 });
 
 describe('denyRead', () => {

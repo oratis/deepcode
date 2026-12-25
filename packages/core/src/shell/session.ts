@@ -24,6 +24,7 @@
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
 import { wrapBashCommand } from '../sandbox/index.js';
 
@@ -58,6 +59,9 @@ export interface ShellSessionOptions {
 /** How long to wait for the shell to recover after interrupting a command. */
 const RECOVERY_GRACE_MS = 2_000;
 
+/** How long a new shell may take to answer. */
+const START_TIMEOUT_MS = 30_000;
+
 /** Bytes of output one command may accumulate before older output is dropped. */
 const MAX_OUTPUT_CHARS = 2_000_000;
 
@@ -91,8 +95,11 @@ export class PersistentShell {
    *
    * @param opts Where to start and under what confinement.
    * @returns A ready session.
+   * @throws When the shell can't start in that directory.
    */
   static async open(opts: ShellSessionOptions): Promise<PersistentShell> {
+    const wanted = await stat(opts.cwd).catch(() => undefined);
+    if (!wanted?.isDirectory()) throw new Error(`There is no directory ${opts.cwd}`);
     const session = new PersistentShell(opts.cwd);
     // `exec` replaces the wrapper shell so signals reach bash itself; `2>&1`
     // merges the streams at the shell, preserving their true order.
@@ -114,11 +121,26 @@ export class PersistentShell {
     session.#child = child;
     child.stdout?.on('data', (c: Buffer) => session.#ingest(c.toString('utf8')));
     child.stderr?.on('data', (c: Buffer) => session.#ingest(c.toString('utf8')));
-    child.on('exit', () => {
+    const ended = (): void => {
       session.#closed = true;
       // Unblock anyone waiting: the sentinel is never arriving.
       session.#waiter?.(['', ''] as unknown as RegExpMatchArray);
-    });
+    };
+    child.on('exit', ended);
+    child.on('error', ended);
+    child.stdin?.on('error', () => {});
+
+    // Where a directory isn't visible, bwrap starts the shell somewhere else.
+    const where = await session.run('pwd -P', START_TIMEOUT_MS);
+    const actual = await stat(where.output).catch(() => undefined);
+    if (where.discarded || actual?.ino !== wanted.ino || actual.dev !== wanted.dev) {
+      await session.close();
+      throw new Error(
+        where.discarded
+          ? `The shell did not start. ${where.output}`.trim()
+          : `The sandbox does not show ${opts.cwd}. Start in the workspace, or add the directory to sandbox.filesystem.allowRead.`,
+      );
+    }
     return session;
   }
 

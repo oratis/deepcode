@@ -238,6 +238,22 @@ describe.skipIf(!RUN)('bwrap sandbox (real-kernel integration)', () => {
       }
     });
 
+    it('opens no persistent shell in a directory it does not show', async () => {
+      const outside = await mkdtemp(join(homedir(), '.deepcode-outside-'));
+      try {
+        const open = (config: SandboxConfig) =>
+          PersistentShell.open({ cwd: outside, workspace: cwd, sandboxConfig: config });
+        await expect(open({ mode: 'workspace-write' })).rejects.toThrow(/does not show/);
+        const filesystem = { allowRead: [outside] };
+        const shell = await open({ mode: 'workspace-write', filesystem });
+        expect((await shell.run('pwd; echo x > new', 10_000)).output).toContain(outside);
+        await shell.close();
+        expect(readdirSync(outside)).toEqual([]);
+      } finally {
+        await rm(outside, { recursive: true });
+      }
+    });
+
     it('leaves no network in a background command', async () => {
       const r = await BashTool.execute({ command: INTERFACES, run_in_background: true }, {
         cwd,

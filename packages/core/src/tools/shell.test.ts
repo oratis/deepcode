@@ -86,6 +86,13 @@ describe('shell tools', () => {
     expect((out.data as { cwd: string }).cwd).toBe(tmpdir());
   });
 
+  it('reports a directory that does not exist', async () => {
+    const out = await ShellOpenTool.execute({ cwd: 'missing/directory' }, ctx);
+    expect(out.isError).toBe(true);
+    expect(out.content).toContain('There is no directory');
+    expect(shells.list()).toEqual([]);
+  });
+
   it('builds the sandbox for the workspace, not for the directory it was asked for', async () => {
     const opened: unknown[] = [];
     const recorder = { open: (opts: unknown) => Promise.resolve(String(opened.push(opts))) };

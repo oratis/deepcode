@@ -17,6 +17,7 @@
 // (deny-all network) rather than running the command unrestricted.
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -152,8 +153,7 @@ export async function spawnNetworkSandbox(
   } catch (err) {
     throw new NetworkSandboxUnavailable(
       `cannot bind DNS allowlist proxy on 127.0.0.1:${dnsPort} (${errMsg(err)}); selective ` +
-        `network allowlisting needs CAP_NET_BIND_SERVICE or a relaxed ` +
-        `net.ipv4.ip_unprivileged_port_start`,
+        `network allowlisting needs net.ipv4.ip_unprivileged_port_start to be 53 or lower`,
     );
   }
 
@@ -170,7 +170,7 @@ export async function spawnNetworkSandbox(
     if (childPid !== undefined && isRunning(child)) killPid(childPid);
     killQuietly(child);
     // An open pipe would keep the gate below waiting, and Node with it.
-    for (const pipe of child?.stdio.slice(3) ?? []) pipe?.destroy();
+    for (const pipe of child?.stdio?.slice(3) ?? []) pipe?.destroy();
     await dns.close().catch(() => {});
     if (work) await rm(work, { recursive: true, force: true }).catch(() => {});
   };
@@ -233,11 +233,13 @@ export async function spawnNetworkSandbox(
       cwd: opts.cwd,
     });
     child = started;
-    const [info, gate, filterPipe] = started.stdio.slice(3) as [Readable, Writable, Writable];
     // Swallow stream/process errors so a SIGTERM-induced ECONNRESET on the info /
     // gate / stdio pipes during teardown doesn't surface as an unhandled error.
     ignoreErrors(started);
+    // There are no pipes if the system is out of descriptors.
+    if (started.pid === undefined) await once(started, 'spawn');
     started.stdio.forEach((s) => ignoreErrors(s));
+    const [info, gate, filterPipe] = started.stdio.slice(3) as [Readable, Writable, Writable];
     // From the start: the event is not repeated for whoever asks later.
     const exited = new Promise<number | null>((resolve) => started.once('close', resolve));
     filterPipe.end(filter);
@@ -265,6 +267,7 @@ export async function spawnNetworkSandbox(
       { stdio: ['ignore', 'pipe', 'pipe', 'pipe'] },
     );
     ignoreErrors(slirp);
+    if (slirp.pid === undefined) await once(slirp, 'spawn');
     slirp.stdio.forEach((s) => ignoreErrors(s));
     pipeLog(slirp.stdio[1] as Readable | null, '[slirp]', log);
     pipeLog(slirp.stdio[2] as Readable | null, '[slirp!]', log);
@@ -409,7 +412,8 @@ function killPid(pid: number): void {
 }
 
 function killQuietly(proc: ChildProcess | undefined): void {
-  if (proc && !proc.killed) {
+  // Without a pid, kill() would signal this whole process group.
+  if (proc?.pid !== undefined && !proc.killed) {
     try {
       proc.kill('SIGTERM');
     } catch {

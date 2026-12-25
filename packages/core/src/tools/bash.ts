@@ -7,6 +7,7 @@
 //   deny-all-net rather than running unrestricted.
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -261,9 +262,11 @@ export const BashTool: ToolHandler = {
             stdio: ['ignore', fh.fd, fh.fd],
           });
           const pid = child.pid;
+          // Without this, an error such as a missing directory ends DeepCode.
+          if (pid === undefined) await once(child, 'spawn');
           child.unref();
           return {
-            content: `${bgNote}Started in background (pid ${pid ?? 'unknown'}). Output streams to:\n${logPath}\nRead that file to check progress or results.`,
+            content: `${bgNote}Started in background (pid ${pid}). Output streams to:\n${logPath}\nRead that file to check progress or results.`,
             data: { background: true, pid, logPath, id },
           };
         } finally {

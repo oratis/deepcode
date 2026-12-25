@@ -21,8 +21,8 @@ export function splitClauses(input: string): Clause[] {
 
 /**
  * `opaque` when there is something the clauses don't show: a command inside
- * another one, a function, or quoting and comments this scanner reads differently
- * from a shell.
+ * another one, a function, a heredoc, or quoting, expansions and comments this
+ * scanner reads differently from a shell.
  */
 function scan(input: string): { clauses: Clause[]; opaque: boolean } {
   let opaque = false;
@@ -38,13 +38,16 @@ function scan(input: string): { clauses: Clause[]; opaque: boolean } {
     const next = input[i + 1] ?? '';
 
     if (!inSingle && ch === '\\') {
+      // A shell drops both before it looks at what follows; `\>` is no redirection.
+      if (/[\n<>]/.test(next)) opaque = true;
       buf += ch + next;
       i += 2;
       continue;
     }
-    if (!inSingle && (ch === '`' || (ch === '$' && next === '('))) opaque = true;
+    if (!inSingle && (ch === '`' || (ch === '$' && /[({]/.test(next)))) opaque = true;
     if (!inSingle && !inDouble) {
       if (ch === '(' || (ch === '$' && next === "'")) opaque = true;
+      if (ch === '<' && next === '<') opaque = true;
       if (ch === '#' && /^$|\s/.test(input[i - 1] ?? '')) opaque = true;
     }
     if (!inDouble && ch === "'") {
@@ -104,13 +107,20 @@ function scan(input: string): { clauses: Clause[]; opaque: boolean } {
   return { clauses, opaque };
 
   function pushClause(): void {
-    const trimmed = buf.trim();
+    const trimmed = trimBlanks(buf);
     if (trimmed.length > 0) {
       clauses.push({ command: trimmed, start: clauseStart, precedingOp });
     }
     buf = '';
     clauseStart = i + 1;
   }
+}
+
+/** Not trim(): to a shell, a carriage return or a wide space is part of a name. */
+function trimBlanks(text: string): string {
+  let end = text.length;
+  while (end > 0 && ' \t\n'.includes(text[end - 1]!)) end--;
+  return text.slice(0, end).replace(/^[ \t\n]+/, '');
 }
 
 /**
@@ -126,7 +136,7 @@ export function allClausesExcluded(input: string, excluded: string[]): boolean {
   const { clauses, opaque } = scan(input);
   if (opaque || clauses.length === 0) return false;
   return clauses.every((c) => {
-    const leader = c.command.split(/\s+/)[0] ?? '';
+    const leader = c.command.split(/[ \t\n]/, 1)[0] ?? '';
     return excluded.includes(leader);
   });
 }

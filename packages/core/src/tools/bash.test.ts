@@ -160,6 +160,15 @@ describe('BashTool', () => {
     expect(r.content).toContain('not supported for background');
   }, 5000);
 
+  it('reports a background command that cannot start', async () => {
+    const r = await BashTool.execute({ command: 'true', run_in_background: true }, {
+      cwd: join(tmp, 'missing'),
+      sessionDir: tmp,
+    } as never);
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain('Error starting background command');
+  });
+
   const network = { allowedDomains: ['example.com'] };
   it.each([
     ['mode', 'workspace-write', { sandboxConfig: { mode: 'workspace-write', network } }],
