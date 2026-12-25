@@ -4,8 +4,8 @@
 > 调研对象：**Orca** 1.4.321（`orca.dev`，Stably AI）与 **Mira** 0.0.919（`mira.pro`，Mirasim, Inc.）
 > 一手证据：两款应用的 macOS arm64 安装包静态检查，以及从安装包直接启动后的界面走查（未安装，未运行 agent 任务）
 >
-> **本文只做事实描述与证据分级，不含 DeepCode 改造方案。** 方案见配套文档
-> [`docs/ORCA_MIRA_OPTIMIZATION_PLAN.md`](../ORCA_MIRA_OPTIMIZATION_PLAN.md)。
+> **本文只做事实描述与证据分级，不含 DeepCode 改造方案。** 方案见
+> [`docs/ORCA_MIRA_ADOPTION_PLAN.md`](../ORCA_MIRA_ADOPTION_PLAN.md)。文中关于 DeepCode 的描述已按 v0.6.1 更新。
 
 ---
 
@@ -14,7 +14,7 @@
 1. **两款产品都是"外壳"，不是 agent。** 它们启动用户已安装的第三方 CLI agent（Claude Code、Codex 等），自己不做
    agent loop，也不提供默认的权限沙箱。Orca 是开发者向的"agent IDE"，Mira 是团队向的"agent 工作区"。
 2. **两者的共同主轴是并行与注意力管理**：多会话同时运行、每个会话的状态指示、"等你处理"收件箱、消息排队与中途纠正、
-   每任务一个 git worktree。这正是 DeepCode 桌面端目前没有的部分。
+   每任务一个 git worktree。DeepCode 从 v0.6.0 起有了并行会话、“需要我”队列和工作区，排队和中途纠正还没有。
 3. **两者都已内置 DeepSeek Harness（`@deepseek-ai/dsh`）**，安装包中可直接查到相关字符串。DeepCode 不在任何一方的
    内置 agent 名单里。
 4. **两者的方向在分化**：Orca 在往 Bots、连接器、移动端、插件市场扩张；Mira 在往团队聊天、任务看板、额度转售、云主机
@@ -318,8 +318,7 @@ Rewind、内置浏览器、移动端、自动化、MCP 集中管理；都在 202
 ## 5. 与 DeepCode 直接相关的事实
 
 1. **DeepCode 是这两款产品的反面。** DeepCode 自己做 agent loop、统一权限策略、OS 级沙箱、会话日志和变更账本，
-   但桌面端一次只能运行一个回合（`apps/desktop/src/App.tsx:59` 的 `navigationLocked`）。两款竞品没有前者，
-   强在后者。
+   v0.6.0 起桌面端也能并行运行多个会话。两款竞品没有前者，强在并行之后的周边：通知、排队、审阅和提交。
 2. **DeepCode 的安装包是 38 MB**（`docs/research/harness-v053-validation.json`），约为 Mira 的三分之一、
    Orca 的九分之一。
 3. **两款竞品接入第三方 agent 的主要通道是原生 CLI 加 ACP。** DeepCode 目前没有 ACP 适配器；它排在 Harness 方案的
@@ -327,8 +326,7 @@ Rewind、内置浏览器、移动端、自动化、MCP 集中管理；都在 202
 4. **两款竞品都不提供的东西**：模型调用前的权限裁决、默认开启的文件和网络沙箱、可回滚的变更账本、应用关闭后仍由
    系统调度的定时任务。这些 DeepCode 已经有，但桌面端大多没有界面。
 5. **两款竞品验证过的交互**，DeepCode 的协议或核心已有基础但界面没有：`thread/fork`（协议已有，无客户端调用）、
-   worktree 模块（只有 agent 工具，无界面）、审批的"始终允许"选项（桌面的协议客户端已支持，界面只有一次性
-   允许）、cron 触发器（只有 CLI）。
+   审批的"始终允许"选项（协议有这个值，但 app-server 只放行一次，不保存规则）、cron 触发器（只有 CLI）。
 
 ## 6. 来源
 
