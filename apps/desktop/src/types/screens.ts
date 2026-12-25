@@ -11,4 +11,5 @@ export type ScreenName =
   | 'permissions'
   | 'mcp'
   | 'settings'
+  | 'desktop'
   | 'about';

@@ -414,3 +414,126 @@ textarea:focus-visible {
 .workspace-notice.error {
   color: var(--error);
 }
+
+/* ── Messages waiting for the running turn ── */
+.message-queue {
+  max-width: 760px;
+  margin: 0 auto 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-2);
+  font-size: 12px;
+  color: var(--text-2);
+}
+.message-queue header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 12px;
+}
+.message-queue ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 132px;
+  overflow-y: auto;
+}
+.message-queue li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-top: 1px solid var(--line-soft);
+}
+.message-queue li > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-0);
+}
+.message-queue button,
+.update-banner button,
+.composer .queue-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-1);
+  color: var(--text-1);
+  padding: 4px 9px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.message-queue li button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+.message-queue button:hover:not(:disabled),
+.update-banner button:hover:not(:disabled),
+.composer .queue-btn:hover {
+  border-color: var(--brand);
+  color: var(--text-0);
+}
+.message-queue button:disabled,
+.update-banner button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ── Update news, above the conversation ── */
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--brand-tint);
+  color: var(--text-1);
+  font-size: 12px;
+}
+.update-banner > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.update-banner button.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+
+/* ── Settings → This app ── */
+.choices {
+  border: 0;
+  margin: 0 0 14px;
+  padding: 0;
+}
+.choices legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.choices label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 13px;
+  color: var(--text-0);
+  cursor: pointer;
+}
+.choices small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.choices-result {
+  margin: 10px 0 0;
+  font-size: 12px;
+}

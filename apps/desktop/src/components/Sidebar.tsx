@@ -176,6 +176,17 @@ export function Sidebar({
           { mutates: session.id },
         )
       }
+      onFork={() =>
+        void runAction(
+          session.id,
+          async () => {
+            const { id } = await window.deepcode.sessions.fork({ id: session.id });
+            await reload();
+            await onPickSession(id);
+          },
+          { mutates: session.id },
+        )
+      }
       onRemove={(action) =>
         void runAction(session.id, () => removeSession(session.id, action), {
           mutates: session.id,

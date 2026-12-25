@@ -110,6 +110,8 @@ export function threadTitle(thread: ThreadSnapshot): string | undefined {
   return undefined;
 }
 
+const FORK_MARK = ' (fork)';
+
 export class ProtocolInvariantError extends Error {
   constructor(message: string) {
     super(message);
@@ -237,8 +239,11 @@ export class ProtocolRuntime {
     const source = await this.requireThread(threadId);
     await this.options.store.assertForkable?.(threadId);
     const now = this.now();
+    // Both start with the same message, so without a mark they look alike.
+    const title = source.title ?? threadTitle(source);
     const fork: ThreadSnapshot = {
       id: this.newId('thread'),
+      ...(title ? { title: title.endsWith(FORK_MARK) ? title : title + FORK_MARK } : {}),
       cwd: source.cwd,
       createdAt: now,
       updatedAt: now,

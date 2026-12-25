@@ -114,6 +114,20 @@ describe('the default runtime', () => {
     expect(evaluatePermission({ tool: 'Read', input: {} }, merged.permissions)).toBe('allow');
   });
 
+  it('runs the Notification hook of the user when the turn is over', async () => {
+    const out = join(root, 'notified.json');
+    const hook = { type: 'command', command: `cat > '${out}'` };
+    await writeFile(
+      join(home, 'settings.json'),
+      JSON.stringify({ hooks: { Notification: [{ hooks: [hook] }] } }),
+    );
+    await turn();
+    expect(JSON.parse(await readFile(out, 'utf8'))).toMatchObject({
+      event: 'Notification',
+      payload: { stopReason: 'end_turn' },
+    });
+  });
+
   it('neither offers nor stores a rule in a directory that is not trusted', async () => {
     expect(await turn('echo one', 'echo one')).toEqual([undefined, undefined]);
     await expect(readFile(join(cwd, '.deepcode', 'settings.local.json'))).rejects.toThrow('ENOENT');

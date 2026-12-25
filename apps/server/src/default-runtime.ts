@@ -128,6 +128,19 @@ export function createDefaultTurnExecutor(
         prepareUserMessage: composition.prepareUserMessage,
         // The rules of a directory that isn't trusted are not read, and a rule
         // for all projects would let that directory decide what a command does.
+        // As the CLI does: the turn is over and it is up to the user again.
+        turnEnded: async (stopReason, signal) => {
+          await composition.hooks.dispatch({
+            event: 'Notification',
+            cwd,
+            signal,
+            triggeredAt: new Date().toISOString(),
+            payload: {
+              message: 'DeepCode finished responding — awaiting your input.',
+              stopReason,
+            },
+          });
+        },
         saveAllowRule: trustStatus === 'trusted' ? (rule) => saveAllowRule(cwd, rule) : undefined,
         close: async () => {
           try {

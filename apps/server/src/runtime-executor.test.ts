@@ -355,6 +355,43 @@ describe('RuntimeHostExecutor', () => {
     );
   });
 
+  it('runs the end-of-turn hook before the lease goes, and never after a stop', async () => {
+    const order: string[] = [];
+    const run = async (stop: boolean, fail = false) => {
+      order.length = 0;
+      const controller = new AbortController();
+      const host = {
+        run: async () => {
+          if (stop) controller.abort();
+          return { history: [], stopReason: stop ? 'aborted' : 'end_turn', turnsUsed: 1 };
+        },
+      } as unknown as RuntimeHost;
+      return new RuntimeHostExecutor({
+        createHost: () => ({
+          host,
+          turnEnded: async (reason, signal) => {
+            order.push(`${reason} ${signal === controller.signal}`);
+            if (fail) throw new Error('hook failed');
+          },
+          close: () => void order.push('close'),
+        }),
+      }).execute({
+        thread: { ...thread, turns: [] },
+        turn: { id: 'end', threadId: thread.id, status: 'in_progress', startedAt: '', items: [] },
+        input: { text: 'go' },
+        signal: controller.signal,
+        publishDelta: () => undefined,
+        ...protocolCallbacks(),
+      });
+    };
+    await run(false);
+    expect(order).toEqual(['end_turn true', 'close']);
+    await run(true);
+    expect(order).toEqual(['close']);
+    expect((await run(false, true)).status).toBe('completed');
+    expect(order).toEqual(['end_turn true', 'close']);
+  });
+
   it('releases the host lease when message preparation fails', async () => {
     const close = vi.fn();
     const executor = new RuntimeHostExecutor({

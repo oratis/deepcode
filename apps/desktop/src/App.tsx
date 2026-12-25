@@ -2,7 +2,7 @@
 // Spec: docs/VISUAL_DESIGN.html
 // Milestone: 0.1.2 — adds project-folder flow + inspector wiring + session refresh.
 
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react';
 import { isBlocking, type WorkspaceCreateParams, type WorkspaceRecord } from '@deepcode/protocol';
 import { contextWindowFor } from '@deepcode/core/dist/providers/model-metadata.js';
 import { AttentionPanel } from './components/AttentionPanel.js';
@@ -12,15 +12,19 @@ import { InspectorPanel } from './components/InspectorPanel.js';
 import { InspectorRail } from './components/InspectorRail.js';
 import { ProjectPickerOverlay } from './components/ProjectPickerOverlay.js';
 import { SETTINGS_FAMILY, SettingsLayout } from './components/SettingsLayout.js';
+import { isRunning } from './components/SessionRow.js';
 import { Sidebar, type SidebarError } from './components/Sidebar.js';
 import { UpdateBanner } from './components/UpdateBanner.js';
 import { registerShortcut } from './lib/keyboard.js';
+import { noticeFor } from './lib/notices.js';
+import { loadPreferences } from './lib/preferences.js';
+import { setWaitingCount, showNotice } from './lib/tauri-api.js';
 import type { AgentEvt } from './lib/conversation.js';
 import { setActiveSessionId } from './lib/mac-session.js';
 import { loadProjectPath, saveProjectPath } from './lib/project.js';
 import type { DesktopAgentEvent } from './lib/protocol-agent.js';
 import { isUntouched, SessionStore } from './lib/session-store.js';
-import { onUpdateDownloaded, startUpdaterPolling } from './lib/updater.js';
+import { relaunchNow, updater } from './lib/updater.js';
 import { changesBadge } from './lib/changes-reducer.js';
 import { useChanges } from './lib/use-changes.js';
 import { useFilePanel } from './lib/use-file-panel.js';
@@ -29,6 +33,7 @@ import { useMedia } from './lib/use-media.js';
 import { useConversationSummary, useSessions, useSessionStatuses } from './lib/use-sessions.js';
 import { workspaceAt } from './lib/workspaces.js';
 import { AboutScreen } from './screens/About.js';
+import { DesktopScreen } from './screens/Desktop.js';
 import { MCPManagerScreen } from './screens/MCPManager.js';
 import { OnboardingScreen } from './screens/Onboarding.js';
 import { ModelsScreen } from './screens/Models.js';
@@ -39,14 +44,13 @@ import { SessionsScreen } from './screens/Sessions.js';
 import { SettingsScreen } from './screens/Settings.js';
 import { SkillsScreen } from './screens/Skills.js';
 import type { ScreenName } from './types/screens.js';
-import type { UpdateInfo } from './types/global.js';
 
 export function App(): JSX.Element {
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [projectPath, setProjectPath] = useState<string | null | undefined>(undefined);
   const projectPathRef = useRef(projectPath);
   projectPathRef.current = projectPath;
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const update = useSyncExternalStore(updater.subscribe, updater.getState);
   const [screen, setScreen] = useState<ScreenName>('repl');
   const screenRef = useRef(screen);
   screenRef.current = screen;
@@ -94,6 +98,17 @@ export function App(): JSX.Element {
   const statuses = useSessionStatuses(store, attention.items);
   const workspaces = useWorkspaces(capabilities.workspaces, revision);
 
+  const waiting = Object.values(statuses).filter(
+    (status) => status === 'approval' || status === 'question',
+  ).length;
+  useEffect(() => {
+    setWaitingCount(waiting).catch((error) => console.warn('[dock]', String(error)));
+  }, [waiting]);
+  const anyRunning = Object.values(statuses).some(isRunning);
+  // Before the first check, so an update cannot slip in between.
+  useEffect(() => updater.setBusy(anyRunning), [anyRunning]);
+  useEffect(() => void updater.start(loadPreferences().updates), []);
+
   // Right side is an activity bar (48 px rail) that's always present; exactly
   // one panel opens to its left at a time (VS Code model). `inspectorOpen`
   // tracks the Inspector panel; the file panel tracks its own tabs + a collapse
@@ -115,8 +130,19 @@ export function App(): JSX.Element {
     () =>
       window.deepcode.agent.onEvent((raw) => {
         const event = raw as DesktopAgentEvent;
-        if (event.kind === 'event' || event.kind === 'turn_done') store.receive(event as AgentEvt);
-        else if (event.kind === 'connected' && event.reconnected) store.reconnected();
+        if (event.kind === 'event' || event.kind === 'turn_done') {
+          store.receive(event as AgentEvt);
+          const conversation = store.byThread(event.threadId);
+          const notice = noticeFor(event as AgentEvt, loadPreferences(), {
+            watching:
+              document.hasFocus() &&
+              screenRef.current === 'repl' &&
+              conversation !== undefined &&
+              conversation === store.active(),
+            continues: conversation?.busy ?? false,
+          });
+          if (notice) showNotice(notice).catch((error) => console.warn('[notice]', String(error)));
+        } else if (event.kind === 'connected' && event.reconnected) store.reconnected();
       }),
     [store],
   );
@@ -301,16 +327,11 @@ export function App(): JSX.Element {
   }, [loadEpoch, store]);
 
   useEffect(() => {
-    const offShim = window.deepcode.onUpdateDownloaded((info) => setUpdate(info));
-    const offReal = onUpdateDownloaded((info) => setUpdate(info));
-    startUpdaterPolling();
     const offN = registerShortcut('meta+n', startNewSession);
     const offComma = registerShortcut('meta+,', () => setScreen('settings'));
     const offSlash = registerShortcut('meta+/', () => setScreen('about'));
 
     return () => {
-      offShim();
-      offReal();
       offN();
       offComma();
       offSlash();
@@ -418,7 +439,6 @@ export function App(): JSX.Element {
           {activePanelName}
         </div>
       )}
-      {update && <UpdateBanner info={update} />}
       <Sidebar
         projectPath={projectPath}
         activeSessionId={activeSessionId}
@@ -443,6 +463,12 @@ export function App(): JSX.Element {
         onSessionRemoved={handleSessionRemoved}
       />
       <main className="chat-main" aria-label="DeepCode workspace">
+        <UpdateBanner
+          state={update}
+          busy={anyRunning}
+          onInstall={() => void updater.install()}
+          onRelaunch={relaunchNow}
+        />
         {navigationError && (
           <div className="navigation-error" role="alert">
             {navigationError}
@@ -580,6 +606,8 @@ function renderSettingsPane(screen: ScreenName): JSX.Element {
       return <PluginsScreen />;
     case 'skills':
       return <SkillsScreen />;
+    case 'desktop':
+      return <DesktopScreen />;
     case 'models':
       return <ModelsScreen />;
     case 'permissions':

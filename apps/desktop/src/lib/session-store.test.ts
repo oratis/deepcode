@@ -371,6 +371,112 @@ describe('starting a turn', () => {
   });
 });
 
+describe('messages written while a turn runs', () => {
+  const texts = () => store.byThread('A')!.queue.map(({ text }) => text);
+  const inputs = () =>
+    server.sent('turn/start').map(({ input }) => (input as { text: string }).text);
+
+  it('are sent in order, each after the turn before it, without touching the draft', async () => {
+    const { key } = await run('A', 'one');
+    await store.submit(key, 'two');
+    await store.submit(key, 'three');
+    store.edit(key, { draft: 'half a thought' });
+    expect(inputs()).toEqual(['one']);
+    expect(texts()).toEqual(['two', 'three']);
+
+    server.end('A');
+    // At once, so nothing else can start in between and no notice is due.
+    expect(store.byThread('A')).toMatchObject({ busy: true, draft: 'half a thought' });
+    await settle();
+    expect(inputs()).toEqual(['one', 'two']);
+    server.end('A');
+    await settle();
+    expect(inputs()).toEqual(['one', 'two', 'three']);
+    server.end('A');
+    await settle();
+    expect(store.byThread('A')).toMatchObject({ busy: false, queue: [], draft: 'half a thought' });
+    expect(asked(store.byThread('A'))).toEqual(['one', 'two', 'three']);
+  });
+
+  it.each(['failed', 'interrupted'] as const)(
+    'wait for the user after a turn that %s',
+    async (status) => {
+      const { key } = await run('A', 'one');
+      await store.submit(key, 'two');
+      server.end('A', status);
+      await settle();
+      expect(inputs()).toEqual(['one']);
+      expect(store.byThread('A')).toMatchObject({ busy: false, queuePaused: true });
+
+      // Something else can go first; the queue still waits for a word.
+      await store.submit(key, 'fix that');
+      server.end('A');
+      await settle();
+      expect(inputs()).toEqual(['one', 'fix that']);
+      store.resumeQueue(key);
+      await settle();
+      expect(inputs()).toEqual(['one', 'fix that', 'two']);
+    },
+  );
+
+  it('wait for an approval as well, and are not taken for its answer', async () => {
+    const { key, turnId } = await run('A', 'one');
+    server.askApproval('A', turnId, 'request-1');
+    await store.submit(key, 'allow');
+    expect(server.sent('approval/respond')).toEqual([]);
+    expect(texts()).toEqual(['allow']);
+  });
+
+  it('stay in the queue when they cannot be sent', async () => {
+    const { key } = await run('A', 'one');
+    await store.submit(key, 'two');
+    await store.submit(key, 'three');
+    await store.open('B');
+    server.on['turn/start'] = () => {
+      throw new Error('writer is locked');
+    };
+    server.end('A');
+    await settle();
+    expect(texts()).toEqual(['two', 'three']);
+    expect(store.byThread('A')).toMatchObject({
+      busy: false,
+      queuePaused: true,
+      unseen: 'failed',
+      draft: '',
+    });
+    delete server.on['turn/start'];
+    store.resumeQueue(key);
+    await settle();
+    expect(inputs().at(-1)).toBe('two');
+    expect(texts()).toEqual(['three']);
+  });
+
+  it('can be taken back or dropped', async () => {
+    const { key } = await run('A', 'one');
+    for (const text of ['two', 'three']) await store.submit(key, text);
+    store.edit(key, { draft: 'and' });
+    const [two, three] = store.byThread('A')!.queue;
+    store.unqueue(key, two!.id, { edit: true });
+    expect(store.byThread('A')!.draft).toBe('two\nand');
+    server.end('A', 'interrupted');
+    store.unqueue(key, three!.id);
+    expect(store.byThread('A')).toMatchObject({ queue: [], queuePaused: false });
+    store.unqueue(key, three!.id, { edit: true });
+    expect(store.byThread('A')!.draft).toBe('two\nand');
+  });
+
+  it('are not forgotten with an idle conversation', async () => {
+    const { key } = await run('A', 'one');
+    await store.submit(key, 'two');
+    server.end('A', 'interrupted');
+    for (let i = 0; i < 25; i++) {
+      server.addThread(`other-${i}`);
+      await store.open(`other-${i}`);
+    }
+    expect(texts()).toEqual(['two']);
+  });
+});
+
 describe('replies', () => {
   it('sends one reply per request and shows why one failed', async () => {
     const a = await run('A', 'one');

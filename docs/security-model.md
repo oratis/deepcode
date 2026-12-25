@@ -366,6 +366,9 @@ Plugins run in their own `node` subprocess with:
   sent to that provider only.
 - The desktop renderer can save or remove a key but not read one: it is told only
   which providers have a key, and the DeepSeek address.
+- System notifications carry fixed sentences from the Rust backend. The renderer
+  names the kind and cannot supply text, so nothing from a session shows on a lock
+  screen.
 - `apiKeyHelper` field can point at an OS keychain wrapper; output is cached
   for 5 min (`ApiKeyHelperRefresher`, configurable via
   `DEEPCODE_API_KEY_HELPER_TTL_MS`).

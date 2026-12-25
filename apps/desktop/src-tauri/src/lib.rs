@@ -11,6 +11,7 @@ mod app_server;
 mod commands;
 mod credentials;
 mod file_preview;
+mod notices;
 mod settings;
 mod snapshots;
 mod voice;
@@ -25,6 +26,7 @@ use commands::{
     session_delete, session_read, session_set_title,
 };
 use file_preview::tool_read;
+use notices::{set_waiting_count, show_notice};
 use snapshots::session_snapshots;
 use tauri::Manager;
 use voice::{voice_cancel, voice_start, voice_status, voice_stop, VoiceState};
@@ -34,6 +36,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -62,6 +65,8 @@ pub fn run() {
             list_skills,
             cli_path,
             open_url,
+            show_notice,
+            set_waiting_count,
             tool_read,
             session_snapshots,
             voice_status,

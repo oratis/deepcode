@@ -132,6 +132,9 @@ files (GUI or raw JSON). Common knobs: `model`, `effortLevel`, `permissions`
   approval adds a rule for this project only, to `permissions.alwaysAllow` in
   `.deepcode/settings.local.json`.
 - **Models**: the desktop app stores a key per provider under Settings → Models.
+- **Notifications and updates**: Settings → This app. If no notification appears,
+  allow DeepCode in System Settings → Notifications. These choices belong to the app
+  on this computer and are not in `settings.json`.
 
 ---
 

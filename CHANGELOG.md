@@ -10,12 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrade notes
 
 - If you saved a key in the desktop app and also set one up with the CLI on macOS, the CLI has used the one in the Keychain. It still does, until you save a key in the desktop app again: from then on, the key saved last is the one used.
+- A `Notification` hook in your settings now also runs after a turn in the desktop app, VS Code and other app-server clients, not only in the CLI. As in the CLI, the turn is not over until the hook has ended.
 
 ### Added
 
 - Desktop: **Always allow** in an approval. It stores one narrow rule for this project and shows that rule before you agree: this exact command, this file, this host, or this MCP tool. It is not offered for payments, in a directory you have not trusted, or when an `ask` rule, the file contract or a hook is what asked.
 - Desktop: **Settings → Models** stores keys for Kimi and GLM, and replaces the DeepSeek key or address. Before, those two worked only with an environment variable, which an app opened from the Finder usually does not have. The model list says which models have no stored key.
 - Desktop: answers show tables, links, nested and task lists, quotes, emphasis and strikethrough, and code blocks have a copy button. Links open in your browser, only for `http` and `https`, and always name the host they lead to. Images are links; nothing is loaded.
+- Desktop: write the next messages while a turn runs. They are queued and sent one at a time, each after the turn before it has completed. When a turn fails or is stopped the queue waits for you. They do not steer the running turn, and they are gone when the app is closed.
+- Desktop: system notifications when a session needs you and when a turn is over, each with its own switch under **Settings → This app**. There is none for the conversation you are looking at, and none contains code, paths or messages. The Dock icon counts the sessions that wait for you.
+- Desktop: **Fork** in the sidebar goes on in a copy of a conversation and leaves the original as it is. Both work in the same folder.
+- Desktop: choose what updates do without being asked: install, only tell you, or nothing. **Check now** looks for one at any time.
 - Permission rules can name one exact input: `Bash(=npm test)` matches `npm test` and nothing else. `Bash(npm test)` is a prefix and also matches `npm test; rm -rf dist`.
 - App-server: `rule` in `approval.requested`, and `compaction` items in a thread. See [the protocol](docs/design/app-server-v1.md).
 
@@ -26,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Compaction could separate a tool result from its call, which providers refuse. It also shortened the summary of an earlier compaction to 500 characters.
 - A first message that is itself too long for the context left after earlier turns is now preceded by a compaction, in the CLI too.
 - **"Always" in the CLI switched off your other allow rules in that project**, because the `allow` list of a project replaces that of the user. The answers now go to a list of their own, `permissions.alwaysAllow`. Entries that earlier versions added to `.deepcode/settings.local.json` stay as they are; move them to `alwaysAllow` to get your user rules back.
+- Desktop: an update is no longer installed while a turn is running, and the relaunch waits for running turns too.
+- Desktop: the update bar pushed the sidebar and the conversation out of place.
+- A forked thread is titled `… (fork)`, so it can be told from its original.
 - Desktop: the app no longer asks Google for fonts, which its own content policy blocked.
 
 ## [0.6.1] — 2026-12-25

@@ -4,6 +4,7 @@
 // Each function maps to a #[tauri::command] in apps/desktop/src-tauri/src/commands.rs.
 
 import { invoke } from '@tauri-apps/api/core';
+import type { Notice } from './notices.js';
 
 export interface AppInfo {
   version: string;
@@ -81,6 +82,16 @@ export async function saveCredentials(creds: Credentials): Promise<void> {
       base_url: creds.baseURL,
     },
   });
+}
+
+/** The words are the backend's; see notices.rs. */
+export async function showNotice(notice: Notice | 'test'): Promise<void> {
+  await invoke('show_notice', { notice });
+}
+
+/** The number on the Dock icon; zero clears it. */
+export async function setWaitingCount(count: number): Promise<void> {
+  await invoke('set_waiting_count', { count });
 }
 
 export async function loadSettingsFile(): Promise<Record<string, unknown>> {
