@@ -53,13 +53,82 @@ describe('assistant message content', () => {
     expect(html).toContain('&lt;svg/onload=bad()&gt;');
   });
 
-  it('leaves all links and image markup as inert text', () => {
+  it.each([
+    'javascript:alert(1)',
+    'JaVaScRiPt:alert(1)',
+    'data:text/html,<b>x</b>',
+    'file:///etc/passwd',
+    'vscode://open?x=1',
+    'deepcode://run',
+    '/etc/passwd',
+    '//evil.test/x',
+    'https://google.com@evil.test/',
+    'https://user:pass@evil.test/',
+  ])('leaves %s as text', (target) => {
+    const html = render(`[click](${target}) and ${target}`);
+    expect(html).not.toMatch(/<a [^>]*href="(?!https:\/\/google\.com")/);
+    expect(html).toContain('[click](');
+  });
+
+  it('links to web addresses and always names the host behind a label', () => {
     const html = render(
-      '[click](javascript:alert(1)) ![image](https://example.com/x.png) [docs](https://example.com)',
+      '[docs](https://example.com/a_(b)) [https://bank.test](https://evil.test/x) https://example.com/y.',
     );
-    expect(html).not.toContain('<a ');
+    expect(html).toContain('href="https://example.com/a_(b)"');
+    expect(html).toContain('docs<span class="message-link-host"> (example.com)</span>');
+    expect(html).toContain('https://bank.test<span class="message-link-host"> (evil.test)</span>');
+    expect(html).toContain('>https://example.com/y</a>.');
+    // A look-alike host shows as what it is.
+    expect(render('[apple](https://\u0430pple.com)')).toContain('(xn--pple-43d.com)');
+    expect(render('见https://example.com/x。然后')).toContain('>https://example.com/x</a>。然后');
+  });
+
+  it('never loads an image', () => {
+    const html = render('![chart](https://example.com/x.png)');
     expect(html).not.toContain('<img');
-    expect(html).toContain('javascript:alert(1)');
+    expect(html).toContain('chart<span class="message-link-host"> (example.com)</span>');
+  });
+
+  it('renders tables with alignment, code and escaped bars', () => {
+    const html = render('| Name | Size |\n|:--|--:|\n| `a|b` | 1 \\| 2 |\n| only |\n\nAfter');
+    expect(html).toContain('<th style="text-align:left">Name</th>');
+    expect(html).toContain('<td style="text-align:right">1 | 2</td>');
+    expect(html).toContain('<code>a|b</code>');
+    expect(html).toContain('<td style="text-align:left">only</td><td style="text-align:right">');
+    expect(html).toContain('<p>After</p>');
+    expect(render('a | b\nnot a table')).toContain('<p>a | b\nnot a table</p>');
+  });
+
+  it('nests lists and keeps what belongs to an item inside it', () => {
+    expect(render('1. One\n   - a\n     - b\n2. Two')).toContain(
+      '<ol start="1"><li>One<ul><li>a<ul><li>b</li></ul></li></ul></li><li>Two</li></ol>',
+    );
+    expect(render('1. One\n  - two spaces\n\n2. Two')).toContain(
+      '<li>One<ul><li>two spaces</li></ul></li><li>Two</li></ol>',
+    );
+    const html = render('- Run\n\n  ```sh\n  npm test\n  ```\n- [x] Done\n- [ ] Open');
+    expect(html).toContain('<li>Run<div class="message-code-block">');
+    expect(html).toContain('<code>npm test</code></pre></div></li>');
+    expect(html).toContain('<li>☑ Done</li><li>☐ Open</li>');
+  });
+
+  it('renders quotes, rules, emphasis and strikethrough', () => {
+    expect(render('> a\n> - b\n\n---\n\n*soft* and ~~gone~~, 这是*重点*内容')).toContain(
+      '<blockquote><p>a</p><ul><li>b</li></ul></blockquote><hr/><p><em>soft</em> and <del>gone</del>, 这是<em>重点</em>内容</p>',
+    );
+  });
+
+  it('leaves names, globs and sums alone', () => {
+    for (const text of ['snake_case_name', '__init__.py', '2 * 3 * 4', 'src/*.ts and lib/*.ts'])
+      expect(render(text)).toBe(`<div class="message-content"><p>${text}</p></div>`);
+  });
+
+  it('stays fast on input made to be slow', () => {
+    const started = Date.now();
+    for (const piece of ['`', '*', '**a', '[', '[a](', '> ', '- ', '|', '_a ', 'http://', '~~x '])
+      render(piece.repeat(20_000));
+    render(Array.from({ length: 2_000 }, (_, i) => `${' '.repeat(i)}- x`).join('\n'));
+    expect(Date.now() - started).toBeLessThan(5_000);
   });
 
   it('normalizes line endings and accepts empty content', () => {

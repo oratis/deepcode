@@ -63,10 +63,17 @@ export async function resolveProviderConnection(
     apiKeyHelper: id === 'deepseek' ? settings.apiKeyHelper : undefined,
     signal,
   });
-  const apiKey = credentials.apiKey || credentials.authToken;
+  const apiKey =
+    credentials.apiKey ||
+    credentials.authToken ||
+    (id === 'deepseek' ? undefined : await store.loadProviderKey(id));
   if (!apiKey)
     throw new Error(
-      `No ${id} credentials. Set ${apiKeyEnv}${id === 'deepseek' ? ' or run deepcode to onboard' : ''}.`,
+      `No ${id} credentials. Set ${apiKeyEnv} or ${
+        id === 'deepseek'
+          ? 'run deepcode to onboard'
+          : 'save a key in the desktop app under Settings → Models'
+      }.`,
     );
   const baseURL = validateEndpoint(
     profile?.baseURL ??

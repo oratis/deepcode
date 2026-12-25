@@ -21,7 +21,7 @@ import { ApprovalPrompt, QuestionPrompt } from './InteractionPrompt.js';
 import './attention.css';
 
 type Request = Extract<AttentionItem, { requestId: string }>;
-export type AttentionReply = { decision: 'allow' | 'deny' } | { answer: string };
+export type AttentionReply = { decision: 'allow' | 'deny' | 'always' } | { answer: string };
 
 interface AttentionPanelProps {
   attention: Pick<Attention, 'items' | 'error' | 'refresh' | 'clear'>;
@@ -150,6 +150,7 @@ export function AttentionPanel({
                       label={`Approval for ${name}`}
                       toolName={item.toolName}
                       reason={item.reason}
+                      rule={item.rule}
                       disabled={busy}
                       error={problem}
                       status={busy ? 'Sending decision…' : ''}

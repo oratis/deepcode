@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -31,6 +31,25 @@ describe('multi-provider wire and credential isolation', () => {
     );
     expect(c.apiKey).toBe('moon');
     expect(c.baseURL).toBe('https://api.moonshot.cn/v1');
+  });
+  it('uses a stored key for its own provider only, after the environment', async () => {
+    await writeFile(
+      store.filePath(),
+      JSON.stringify({
+        apiKey: 'sk',
+        baseURL: 'https://deepseek.invalid/v1',
+        providers: { kimi: { apiKey: 'moon' } },
+      }),
+    );
+    const connect = (model: string, env = {}) =>
+      resolveProviderConnection({ settings: {}, store, env }, model);
+    expect(await connect('kimi-k2.5')).toMatchObject({
+      apiKey: 'moon',
+      baseURL: 'https://api.moonshot.cn/v1',
+    });
+    expect((await connect('kimi-k2.5', { MOONSHOT_API_KEY: 'env' })).apiKey).toBe('env');
+    expect((await connect('deepseek-chat')).apiKey).toBe('sk');
+    await expect(connect('glm-4.7')).rejects.toThrow(/GLM_API_KEY.*Settings → Models/);
   });
   it('resolves the legacy environment key without writing a credential file', async () => {
     const c = await resolveProviderConnection({

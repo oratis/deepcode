@@ -140,6 +140,7 @@
           "enum": ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"]
         },
         "allow": { "type": "array", "items": { "type": "string" } },
+        "alwaysAllow": { "type": "array", "items": { "type": "string" } },
         "ask": { "type": "array", "items": { "type": "string" } },
         "deny": { "type": "array", "items": { "type": "string" } },
         "additionalDirectories": { "type": "array", "items": { "type": "string" } }

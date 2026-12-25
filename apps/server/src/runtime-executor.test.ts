@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   RuntimeHostExecutor,
   historyFromThread,
+  messagesOfTurn,
   reviewFindingsFromEvents,
 } from './runtime-executor.js';
 
@@ -546,5 +547,233 @@ describe('RuntimeHostExecutor', () => {
       vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('"always allow" in the executor', () => {
+  /** Asks to run each command in turn, then ends. */
+  function bash(commands: string[]): RuntimeHost {
+    const left = [...commands];
+    const provider: Provider = {
+      name: 'bash-test',
+      runTurn: async () => {
+        const command = left.shift();
+        return {
+          content: command
+            ? [{ type: 'tool_use', id: `t${left.length}`, name: 'Bash', input: { command } }]
+            : [{ type: 'text', text: 'done' }],
+          stopReason: command ? 'tool_use' : 'end_turn',
+          usage: { inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0 },
+        };
+      },
+    };
+    const tools = new ToolRegistry([]);
+    tools.register({
+      name: 'Bash',
+      definition: { name: 'Bash', description: 'test', inputSchema: { type: 'object' } },
+      execute: async () => ({ content: 'ran' }),
+    });
+    return new RuntimeHost({ provider, tools, cwd: '/workspace', mode: 'default', ...policy });
+  }
+  let policy: Partial<ConstructorParameters<typeof RuntimeHost>[0]> = {};
+
+  async function run(
+    commands: string[],
+    options: { save?: (rule: string) => Promise<void>; policy?: typeof policy } = {},
+  ) {
+    policy = options.policy ?? {};
+    const asked: Array<string | undefined> = [];
+    const result = await new RuntimeHostExecutor({
+      createHost: () => ({ host: bash(commands), saveAllowRule: options.save }),
+    }).execute({
+      thread: { ...thread, turns: [] },
+      turn: { id: 'always', threadId: thread.id, status: 'in_progress', startedAt: '', items: [] },
+      input: { text: 'go' },
+      signal: new AbortController().signal,
+      publishDelta: () => undefined,
+      ...protocolCallbacks(),
+      requestApproval: async (_tool, _reason, rule) => {
+        asked.push(rule);
+        return 'always';
+      },
+    });
+    return { asked, items: result.items ?? [] };
+  }
+
+  it('saves the rule once and applies it to the rest of the turn, but to nothing else', async () => {
+    const saved: string[] = [];
+    const { asked } = await run(['npm test', 'npm test', 'npm test; rm -rf dist'], {
+      save: async (rule) => void saved.push(rule),
+    });
+    expect(asked).toEqual(['Bash(=npm test)', 'Bash(=npm test; rm -rf dist)']);
+    expect(saved).toEqual(asked);
+  });
+
+  it('offers no rule where there is nowhere to store it', async () => {
+    expect((await run(['ls', 'ls'])).asked).toEqual([undefined, undefined]);
+  });
+
+  it('offers no rule against a rule that asks', async () => {
+    const save = vi.fn(async () => undefined);
+    const policy = { permissions: { ask: ['Bash'] } };
+    expect((await run(['ls', 'ls'], { save, policy })).asked).toEqual([undefined, undefined]);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('says so when the rule could not be saved', async () => {
+    const { items } = await run(['ls'], {
+      save: async () => {
+        throw new Error('disk full');
+      },
+    });
+    expect(items).toContainEqual({
+      type: 'error',
+      payload: expect.objectContaining({
+        code: 'allow_rule_not_saved',
+        message: expect.stringContaining('disk full'),
+      }),
+    });
+  });
+});
+
+describe('long threads', () => {
+  const LIMIT = 3_000;
+  const size = (messages: ProviderRunOpts['messages']) => JSON.stringify(messages).length * 0.3;
+
+  /** Refuses what is too long, as the real ones do. Reads `steps` files a turn. */
+  function limited(steps: number) {
+    const seen = { summaries: 0, first: [] as ProviderRunOpts['messages'][] };
+    let step = 0;
+    const provider: Provider = {
+      name: 'limited',
+      runTurn: async (options) => {
+        const inputTokens = Math.ceil(size(options.messages));
+        const usage = { inputTokens, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0 };
+        if (options.systemPrompt.startsWith('You compress long agent conversations')) {
+          seen.summaries++;
+          return { content: [{ type: 'text', text: 'SUMMARY' }], stopReason: 'end_turn', usage };
+        }
+        if (inputTokens > LIMIT) throw new Error(`context length exceeded: ${inputTokens}`);
+        if (step === 0) seen.first.push(options.messages);
+        if (step++ < steps)
+          return {
+            content: [
+              {
+                type: 'tool_use',
+                id: `c${seen.first.length}-${step}`,
+                name: 'Read',
+                input: { file_path: `${step}` },
+              },
+            ],
+            stopReason: 'tool_use',
+            usage,
+          };
+        step = 0;
+        return { content: [{ type: 'text', text: 'done' }], stopReason: 'end_turn', usage };
+      },
+    };
+    const tools = new ToolRegistry([]);
+    tools.register({
+      name: 'Read',
+      definition: { name: 'Read', description: 'test', inputSchema: { type: 'object' } },
+      execute: async () => ({ content: 'x'.repeat(900) }),
+    });
+    const host = new RuntimeHost({
+      provider,
+      tools,
+      cwd: '/workspace',
+      permissions: { allow: ['Read'] },
+    });
+    return { host, seen };
+  }
+
+  /** Run turns one after another, storing their items as the server does. */
+  async function talk(turns: number, steps: number, contextWindow?: (model: string) => number) {
+    const { host, seen } = limited(steps);
+    const executor = new RuntimeHostExecutor({ createHost: () => ({ host, contextWindow }) });
+    const current: ThreadSnapshot = { ...thread, turns: [] };
+    const statuses: string[] = [];
+    for (let n = 1; n <= turns; n++) {
+      const turn: TurnSnapshot = {
+        id: `turn-${n}`,
+        threadId: thread.id,
+        status: 'in_progress',
+        startedAt: '',
+        items: [],
+      };
+      const text = `question ${n}`;
+      const result = await executor.execute({
+        thread: current,
+        turn,
+        input: { text },
+        signal: new AbortController().signal,
+        publishDelta: () => undefined,
+        ...protocolCallbacks(),
+      });
+      statuses.push(result.status ?? 'completed');
+      const items = [{ type: 'user_message' as const, payload: { text } }, ...(result.items ?? [])];
+      current.turns.push({
+        ...turn,
+        status: 'completed',
+        items: items.map((item, i) => ({ ...item, id: `${turn.id}-${i}`, completedAt: '' })),
+      });
+    }
+    return { thread: current, seen, statuses };
+  }
+
+  it('run out of room without compaction and carry on with it', async () => {
+    expect((await talk(1, 14)).statuses).toEqual(['failed']);
+    const { statuses, seen, thread: result } = await talk(1, 14, () => LIMIT);
+    expect(statuses).toEqual(['completed']);
+    expect(seen.summaries).toBeGreaterThan(0);
+    // The thread keeps every message, whatever the model was sent.
+    const items = result.turns[0]!.items;
+    expect(items.filter((item) => item.type === 'tool_result')).toHaveLength(14);
+    expect(items.filter((item) => item.type === 'assistant_message')).toHaveLength(15);
+  });
+
+  it('continue the next turn from the summary instead of making it again', async () => {
+    const { statuses, seen, thread: result } = await talk(6, 3, () => LIMIT);
+    expect(statuses).toEqual(Array(6).fill('completed'));
+    const compactions = result.turns.flatMap((turn) =>
+      turn.items.filter((item) => item.type === 'compaction'),
+    );
+    expect(compactions).toHaveLength(seen.summaries);
+    expect(seen.summaries).toBeLessThan(6);
+    expect(JSON.stringify(seen.first.at(-1))).toContain('SUMMARY');
+    expect(historyFromThread(result).length).toBeLessThan(
+      result.turns.flatMap(messagesOfTurn).length,
+    );
+    // What the next turn gets starts with the task and keeps results with their calls.
+    const next = historyFromThread(result);
+    expect(next[0]!.content[0]).toEqual({ type: 'text', text: 'question 1' });
+    const calls = new Set<string>();
+    for (const block of next.flatMap((message) => message.content)) {
+      if (block.type === 'tool_use') calls.add(block.id);
+      if (block.type === 'tool_result') expect(calls).toContain(block.tool_use_id);
+    }
+  });
+
+  it('ignore a stored compaction that makes no sense', () => {
+    const broken = (payload: Record<string, unknown>): ThreadSnapshot => ({
+      ...thread,
+      turns: [
+        {
+          ...thread.turns[0]!,
+          items: [
+            ...thread.turns[0]!.items,
+            { id: 'c', type: 'compaction', payload, completedAt: '' },
+          ],
+        },
+      ],
+    });
+    for (const payload of [
+      {},
+      { summary: priorAssistant, keepFirst: -1, keepLast: 0 },
+      { summary: priorAssistant, keepFirst: 0, keepLast: '1' },
+      { summary: 'text', keepFirst: 0, keepLast: 0 },
+      { summary: priorAssistant, keepFirst: 5, keepLast: 5 },
+    ])
+      expect(historyFromThread(broken(payload))).toHaveLength(2);
   });
 });

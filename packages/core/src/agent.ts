@@ -1,7 +1,7 @@
 // Agent loop — orchestrates provider <-> tools <-> session.
 // Spec: docs/DEVELOPMENT_PLAN.md §3.1 / §3.15
 
-import { compact, shouldCompact } from './compaction/index.js';
+import { compact, estimateTokens, shouldCompact, type Compaction } from './compaction/index.js';
 import type { PermissionRules } from './config/types.js';
 import type { FileContract } from './config/file-contract.js';
 import type { UnattendedApprovalPolicy } from './cron/index.js';
@@ -40,7 +40,7 @@ import type {
  *   - `true`     allow this one call
  *   - `false`    reject this one call
  *   - `'always'` allow this one call AND persist a matcher to
- *                `settings.local.json#permissions.allow` so future calls of
+ *                `settings.local.json#permissions.alwaysAllow` so future calls of
  *                the same tool skip the prompt. The host is responsible for
  *                the persist step (call `appendAllowMatcher` from
  *                `@deepcode/core/config`); the agent loop only treats
@@ -112,7 +112,7 @@ export interface RunAgentOptions {
   sandboxConfig?: import('./config/types.js').SandboxConfig;
   /** Sandbox mode applied when settings name none. Hosts pass workspace-write. */
   sandboxDefaultMode?: import('./config/types.js').SandboxMode;
-  /** M3c: auto-compact when cumulative tokens approach contextWindow * threshold.
+  /** M3c: auto-compact when the context approaches contextWindow * threshold.
    *  When triggered, runs the summarizer call and replaces history mid-loop. */
   autoCompact?: {
     contextWindow: number;
@@ -184,9 +184,16 @@ const SUBAGENT_TOOL_DENYLIST = new Set([
 /** Default turn cap for a sub-agent run when its frontmatter doesn't set one. */
 const DEFAULT_SUBAGENT_MAX_TURNS = 12;
 
+export type TranscriptEntry = { message: StoredMessage } | { compaction: Compaction };
+
 export interface RunAgentResult {
-  /** Final history (input history + everything appended this run). */
+  /** Final history: the input and everything appended this run, compacted if it had to be. */
   history: StoredMessage[];
+  /**
+   * What this run added, in order, including the messages a compaction then
+   * removed from `history`. Absent from an engine that does not compact.
+   */
+  transcript?: TranscriptEntry[];
   /** Total provider round-trips executed. */
   turnsUsed: number;
   /** Aggregate token usage. */
@@ -265,6 +272,11 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
   const runtimePolicy = resolveRuntimePolicy(opts);
   const allowedToolNames = opts.allowedTools ? new Set(opts.allowedTools) : undefined;
   let history: StoredMessage[] = [...(opts.history ?? [])];
+  const transcript: TranscriptEntry[] = [];
+  const append = (message: StoredMessage): void => {
+    history.push(message);
+    transcript.push({ message });
+  };
   const execution = opts.toolExecution!;
 
   // Append the user message first (if provided). When systemReminders is
@@ -318,7 +330,7 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
       content: [{ type: 'text', text: userText }],
       timestamp: new Date().toISOString(),
     };
-    history.push(userMsg);
+    append(userMsg);
     if (opts.session) {
       await opts.session.manager.record(opts.session.id, [
         {
@@ -535,7 +547,7 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
     if (opts.signal?.aborted) stopReason = 'aborted';
     const message = [...history].reverse().find((candidate) => candidate.role === 'assistant');
     opts.onEvent?.({ type: 'turn_complete', stopReason, message });
-    return { history, turnsUsed, usage: totalUsage, stopReason, modeSignal };
+    return { history, transcript, turnsUsed, usage: totalUsage, stopReason, modeSignal };
   };
 
   /** Where a failure is otherwise passed over: money that was spent is not. */
@@ -543,6 +555,65 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
     const { name, message } = err as Error;
     if (name === 'PaymentError') opts.onEvent?.({ type: 'error', error: message });
   };
+
+  /** M3c: fold the middle of the history once `used` comes near the model's limit. */
+  const compactNear = async (used: {
+    inputTokens: number;
+    outputTokens: number;
+  }): Promise<void> => {
+    const { autoCompact } = opts;
+    if (
+      !autoCompact ||
+      !shouldCompact({
+        inputTokens: used.inputTokens,
+        outputTokens: used.outputTokens,
+        contextWindow: autoCompact.contextWindow,
+        threshold: autoCompact.threshold,
+      })
+    )
+      return;
+    const fire = async (event: 'PreCompact' | 'PostCompact') => {
+      await opts.hooks?.dispatch({
+        signal: opts.signal,
+        event,
+        cwd: opts.cwd,
+        triggeredAt: new Date().toISOString(),
+        payload: { messages: history.length, trigger: 'auto' },
+      });
+    };
+    try {
+      await fire('PreCompact');
+      const compacted = await compact(history, {
+        provider: opts.provider,
+        summarizerModel: autoCompact.summarizerModel ?? opts.model,
+        signal: opts.signal,
+        payments: execution.modelPayments,
+        keepFirstPairs: autoCompact.keepFirstPairs,
+        keepLastMessages: autoCompact.keepLastMessages,
+      });
+      if (opts.signal?.aborted) return;
+      history = compacted.history;
+      if (compacted.compaction) transcript.push({ compaction: compacted.compaction });
+      totalUsage.inputTokens += compacted.usage.inputTokens;
+      totalUsage.outputTokens += compacted.usage.outputTokens;
+      opts.onEvent?.({
+        type: 'usage',
+        inputTokens: compacted.usage.inputTokens,
+        outputTokens: compacted.usage.outputTokens,
+        reasoningTokens: 0,
+        cacheReadTokens: 0,
+      });
+      await fire('PostCompact');
+    } catch (err) {
+      // compaction failure is non-fatal — continue with full history
+      reportSpent(err);
+    }
+  };
+
+  // A conversation can come in too long already: the step that ended the last
+  // turn is not followed by a check, and this message may be a large one.
+  if (opts.history?.length)
+    await compactNear({ inputTokens: estimateTokens(history), outputTokens: 0 });
 
   for (let turn = 0; turn < maxTurns; turn++) {
     if (opts.signal?.aborted) {
@@ -598,7 +669,7 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
       content: result.content,
       timestamp: new Date().toISOString(),
     };
-    history.push(assistantMsg);
+    append(assistantMsg);
     if (opts.session) {
       await opts.session.manager.record(opts.session.id, [
         {
@@ -666,7 +737,7 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
         content: toolResults as ContentBlock[],
         timestamp: new Date().toISOString(),
       };
-      history.push(resultMsg);
+      append(resultMsg);
       if (opts.session) {
         await opts.session.manager.record(opts.session.id, [
           {
@@ -699,7 +770,7 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
         ],
         timestamp: new Date().toISOString(),
       };
-      history.push(msg);
+      append(msg);
       if (opts.session) {
         await opts.session.manager.record(opts.session.id, [
           {
@@ -745,69 +816,11 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
     await flushToolResults();
     await flushGuardReminders();
 
-    // M3c: auto-compact if the *current* context crossed the threshold.
-    //
-    // Use this turn's usage (result.usage), NOT the cumulative totalUsage.
-    // `result.usage.inputTokens` is exactly the size of the history we just
-    // sent to the model, so it is the true current-context proxy. Cumulative
-    // usage is wrong on two counts: it sums every turn's input (each turn
-    // re-sends the whole history, so it inflates far past the real window and
-    // crosses the threshold too early), and it never shrinks after a compaction
-    // — meaning once over the line it would re-compact the already-compacted
-    // history on every subsequent turn. The next turn's inputTokens naturally
-    // reflects the freshly-compacted (smaller) context, so this self-corrects.
-    if (
-      opts.autoCompact &&
-      shouldCompact({
-        inputTokens: result.usage.inputTokens,
-        outputTokens: result.usage.outputTokens,
-        contextWindow: opts.autoCompact.contextWindow,
-        threshold: opts.autoCompact.threshold,
-      })
-    ) {
-      try {
-        if (opts.hooks) {
-          await opts.hooks.dispatch({
-            signal: opts.signal,
-            event: 'PreCompact',
-            cwd: opts.cwd,
-            triggeredAt: new Date().toISOString(),
-            payload: { messages: history.length, trigger: 'auto' },
-          });
-        }
-        const compactResult = await compact(history, {
-          provider: opts.provider,
-          summarizerModel: opts.autoCompact.summarizerModel ?? opts.model,
-          signal: opts.signal,
-          payments: execution.modelPayments,
-          keepFirstPairs: opts.autoCompact.keepFirstPairs,
-          keepLastMessages: opts.autoCompact.keepLastMessages,
-        });
-        if (opts.signal?.aborted) return finish('aborted');
-        history = compactResult.history;
-        totalUsage.inputTokens += compactResult.usage.inputTokens;
-        totalUsage.outputTokens += compactResult.usage.outputTokens;
-        opts.onEvent?.({
-          type: 'usage',
-          inputTokens: compactResult.usage.inputTokens,
-          outputTokens: compactResult.usage.outputTokens,
-          reasoningTokens: 0,
-          cacheReadTokens: 0,
-        });
-        if (opts.hooks) {
-          await opts.hooks.dispatch({
-            signal: opts.signal,
-            event: 'PostCompact',
-            cwd: opts.cwd,
-            triggeredAt: new Date().toISOString(),
-            payload: { messages: history.length, trigger: 'auto' },
-          });
-        }
-      } catch (err) {
-        // compaction failure is non-fatal — continue with full history
-        reportSpent(err);
-      }
-    }
+    // Use this step's usage, NOT the cumulative totalUsage. Its input is exactly
+    // the history just sent, so it is the size of the current context. The total
+    // counts that history once per step and never shrinks after a compaction, so
+    // it would cross the line too early and then compact after every step.
+    await compactNear(result.usage);
   }
 
   return finish('max_turns');

@@ -302,6 +302,9 @@ export function appendStoredLine(input: Msg[], m: StoredLine): Msg[] {
   return msgs;
 }
 
+export const COMPACTED_NOTE =
+  'The conversation got long, so the model now gets a summary of its older part. Nothing was removed here.';
+
 // ── Resuming from a protocol thread ──────────────────────────────────────
 
 /** The subset of a protocol CompletedItem this projection needs. */
@@ -356,6 +359,10 @@ export function threadToMsgs(thread: ThreadLike): Msg[] {
           msgs.push({ role: 'system', text: `❯ ${question}${answer ? ` → ${answer}` : ''}` });
           break;
         }
+
+        case 'compaction':
+          msgs.push({ role: 'system', text: COMPACTED_NOTE });
+          break;
 
         case 'review_finding':
           msgs.push({

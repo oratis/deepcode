@@ -44,7 +44,8 @@ export interface SessionHost {
     abort(args: { turnId: string }): Promise<boolean>;
     approve(args: {
       requestId: string;
-      decision: 'allow' | 'deny';
+      decision: 'allow' | 'deny' | 'always';
+      rule?: string;
       threadId: string;
       turnId: string;
     }): Promise<void>;
@@ -372,19 +373,33 @@ export class SessionStore {
     }
   }
 
-  async approve(key: string, requestId: string, decision: 'allow' | 'deny'): Promise<void> {
+  async approve(
+    key: string,
+    requestId: string,
+    decision: 'allow' | 'deny' | 'always',
+  ): Promise<void> {
     await this.respond(key, requestId, (pending, threadId) => {
       if (pending.kind !== 'approval') return null;
+      const { rule, toolName, turnId } = pending;
       return {
         send: () =>
-          this.host().agent.approve({ requestId, decision, threadId, turnId: pending.turnId }),
-        note: `${pending.toolName} · ${
-          decision === 'deny'
-            ? 'Rejected'
-            : pending.toolName === PAYMENT_ACTION
-              ? 'Allowed'
-              : 'Allowed once'
-        }`,
+          this.host().agent.approve({
+            requestId,
+            decision,
+            ...(decision === 'always' ? { rule } : {}),
+            threadId,
+            turnId,
+          }),
+        note:
+          decision === 'always'
+            ? `Always allowed in this project · ${rule}`
+            : `${toolName} · ${
+                decision === 'deny'
+                  ? 'Rejected'
+                  : toolName === PAYMENT_ACTION
+                    ? 'Allowed'
+                    : 'Allowed once'
+              }`,
         failure: 'Could not send decision',
       };
     });
@@ -406,7 +421,7 @@ export class SessionStore {
   /** Reply from the queue. Returns why it failed, or null. */
   async resolve(
     item: Extract<AttentionItem, { requestId: string }>,
-    reply: { decision: 'allow' | 'deny' } | { answer: string },
+    reply: { decision: 'allow' | 'deny' | 'always' } | { answer: string },
   ): Promise<string | null> {
     const { requestId, threadId, turnId } = item;
     const pending = () => {
@@ -425,7 +440,14 @@ export class SessionStore {
     }
     try {
       if ('decision' in reply) {
-        await this.host().agent.approve({ ...reply, requestId, threadId, turnId });
+        const rule = item.kind === 'approval' ? item.rule : undefined;
+        await this.host().agent.approve({
+          ...reply,
+          ...(reply.decision === 'always' ? { rule } : {}),
+          requestId,
+          threadId,
+          turnId,
+        });
       } else {
         await this.host().agent.answer({ ...reply, requestId, threadId, turnId });
       }

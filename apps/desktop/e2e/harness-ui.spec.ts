@@ -303,6 +303,26 @@ test('shows failure tails, full tool output, and safe formatted assistant text',
   await expect(page.locator('.message-content pre')).toContainText('const phase = 1;');
 });
 
+test('stores and removes a provider key, and names the models without one', async ({ page }) => {
+  const modelList = page.getByTitle('Model', { exact: true });
+  await modelList.click();
+  await expect(page.getByText(/^glm .*No stored key/)).toBeVisible();
+  await expect(page.getByText(/^kimi .*No stored key/)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Models' }).click();
+  const glm = page.getByRole('form', { name: 'Zhipu GLM API key' });
+  await expect(glm.getByRole('button', { name: 'Save key' })).toBeDisabled();
+  await glm.getByLabel('Zhipu GLM API key', { exact: true }).fill('glm-test');
+  await glm.getByRole('button', { name: 'Save key' }).click();
+  await expect(glm.getByRole('status')).toHaveText('Saved. The next turn uses it.');
+  // Not left on screen, and never sent back.
+  await expect(glm.getByLabel('New Zhipu GLM API key')).toHaveValue('');
+  await glm.getByRole('button', { name: 'Remove key' }).click();
+  await expect(glm.getByRole('button', { name: 'Save key' })).toBeVisible();
+});
+
 test('lets settings recover from load errors and rejects non-object JSON', async ({ page }) => {
   await fixture(page, 'failNextCommand', 'load_settings_file');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();

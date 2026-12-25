@@ -408,6 +408,7 @@ describe('threadToMsgs', () => {
           payload: { path: 'src/a.ts', startLine: 4, title: 'Null crash' },
         },
         { type: 'review_action', payload: { kind: 'apply', findingIds: ['f1'] } },
+        { type: 'compaction', payload: { keepFirst: 1, keepLast: 6 } },
         { type: 'error', payload: { message: 'provider timed out' } },
       ]),
     );
@@ -419,6 +420,7 @@ describe('threadToMsgs', () => {
     expect(text).toContain('src/a.ts:4');
     expect(text).toContain('Null crash');
     expect(text).toContain('review apply');
+    expect(text).toContain('a summary of its older part');
     expect(text).toContain('provider timed out');
     expect(msgs.at(-1)).toMatchObject({ level: 'error' });
   });

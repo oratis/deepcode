@@ -1,16 +1,18 @@
 import {
   type AgentEvent,
+  type Compaction,
   type Effort,
   type Mode,
   type ReviewFinding,
   type RuntimeHost,
   type SessionManager,
   type StoredMessage,
+  type TranscriptEntry,
 } from '@deepcode/core';
-import { modelParameters } from '@deepcode/core';
-import type { CompletedItem, ThreadSnapshot } from '@deepcode/protocol';
+import { applyCompaction, matchRule, modelParameters } from '@deepcode/core';
+import type { CompletedItem, ThreadSnapshot, TurnSnapshot } from '@deepcode/protocol';
 
-import { approvalReason } from './approval-reason.js';
+import { approvalReason, approvalRule } from './approval-reason.js';
 import type { TurnExecutionArgs, TurnExecutionItem, TurnExecutor } from './server.js';
 
 export interface RuntimeHostExecutorOptions {
@@ -37,6 +39,8 @@ export interface RuntimeHostLease {
   model?: string;
   effort?: Effort;
   parameters?: (model: string, effort: Effort) => ReturnType<typeof modelParameters>;
+  /** Tokens the model can take. Without it long threads are not compacted. */
+  contextWindow?: (model: string) => number;
   diagnostics?: Array<{
     source: string;
     code: string;
@@ -52,6 +56,8 @@ export interface RuntimeHostLease {
       message: string;
     }>;
   }>;
+  /** Store a permission rule for this project. Without it "always" is not offered. */
+  saveAllowRule?: (rule: string) => Promise<void>;
   close?: () => Promise<void> | void;
 }
 
@@ -66,8 +72,8 @@ export class RuntimeHostExecutor implements TurnExecutor {
     const mode: Mode = modeExplicit ? requestedMode : 'default';
     const reviewAction = readReviewAction(args.input.reviewAction);
     const interactionItems: TurnExecutionItem[] = [];
-    const requestApproval = async (toolName: string, reason: string) => {
-      const decision = await args.requestApproval(toolName, reason);
+    const requestApproval = async (toolName: string, reason: string, rule?: string) => {
+      const decision = await args.requestApproval(toolName, reason, rule);
       interactionItems.push({
         type: 'approval',
         payload: { toolName, decision, reason },
@@ -95,6 +101,8 @@ export class RuntimeHostExecutor implements TurnExecutor {
           interactionItems.push({ type: 'error', payload: diagnostic });
         }
       }
+      // The runtime read its rules when the turn began, so rules added since are kept here.
+      const granted: string[] = [];
       const streamingItemId = `${args.turn.id}-assistant`;
       const events: AgentEvent[] = [];
       const effort = parseEffort(args.input.effort ?? lease.effort);
@@ -111,6 +119,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
         model,
         maxTokens: effortParams.maxTokens,
         temperature: effortParams.temperature,
+        autoCompact: lease.contextWindow && { contextWindow: lease.contextWindow(model) },
         ...(reviewAction?.kind === 'revert' ? { allowedTools: ['RestoreReviewAction'] } : {}),
         signal: args.signal,
         session: this.options.sessionManager
@@ -119,10 +128,37 @@ export class RuntimeHostExecutor implements TurnExecutor {
         persistSessionMessages: false,
         systemReminders: false,
         approval: async (toolName, input, verdict) => {
+          // An allow rule only answers the question the mode asks. One from an
+          // ask rule, the file contract or a hook would come back every time.
+          const rule =
+            lease.saveAllowRule &&
+            verdict.source === 'mode' &&
+            verdict.permissionVerdict === 'no-match'
+              ? approvalRule(toolName, input)
+              : undefined;
+          if (rule && granted.some((known) => matchRule(known, { tool: toolName, input })))
+            return 'always';
           const decision = await requestApproval(
             toolName,
             approvalReason(toolName, input, verdict.reason),
+            rule,
           );
+          if (decision === 'always' && rule) {
+            granted.push(rule);
+            try {
+              await lease.saveAllowRule!(rule);
+            } catch (error) {
+              interactionItems.push({
+                type: 'error',
+                payload: {
+                  source: 'config',
+                  code: 'allow_rule_not_saved',
+                  severity: 'warning',
+                  message: `Allowed for this turn, but the rule ${rule} could not be saved: ${(error as Error).message}`,
+                },
+              });
+            }
+          }
           return decision === 'always' ? 'always' : decision === 'allow';
         },
         askUser: async (request) => {
@@ -160,11 +196,13 @@ export class RuntimeHostExecutor implements TurnExecutor {
         },
       });
 
-      const newMessages = result.history.slice(baselineLength);
+      const added =
+        result.transcript ??
+        result.history.slice(baselineLength).map((message) => ({ message }) as const);
       const items = [
         ...interactionItems,
         ...reviewFindingsFromEvents(events),
-        ...completedItemsFromMessages(newMessages, text),
+        ...completedItemsFrom(added, text),
       ];
       const successful = result.stopReason === 'end_turn' || result.stopReason === 'stop_sequence';
       if (!successful) {
@@ -247,15 +285,28 @@ function parseEffort(value: unknown): Effort {
   return typeof value === 'string' && EFFORTS.has(value as Effort) ? (value as Effort) : 'high';
 }
 
+/** What the model gets: the thread's messages, as its compactions left them. */
 export function historyFromThread(thread: ThreadSnapshot): StoredMessage[] {
-  const history: StoredMessage[] = [];
-  for (const turn of thread.turns) {
-    for (const item of turn.items) {
+  let history: StoredMessage[] = [];
+  for (const { items } of thread.turns) {
+    for (const item of items) {
       const message = messageFromItem(item);
       if (message) history.push(message);
+      else if (item.type === 'compaction' && isCompaction(item.payload))
+        history = applyCompaction(history, item.payload);
     }
   }
   return history;
+}
+
+/** Every message of one turn, whatever was compacted. */
+export function messagesOfTurn(turn: TurnSnapshot): StoredMessage[] {
+  return turn.items.flatMap((item) => messageFromItem(item) ?? []);
+}
+
+function isCompaction(value: Record<string, unknown>): value is Compaction & typeof value {
+  const count = (n: unknown): boolean => Number.isInteger(n) && (n as number) >= 0;
+  return isStoredMessage(value.summary) && count(value.keepFirst) && count(value.keepLast);
 }
 
 function messageFromItem(item: CompletedItem): StoredMessage | null {
@@ -267,12 +318,17 @@ function messageFromItem(item: CompletedItem): StoredMessage | null {
   return message;
 }
 
-function completedItemsFromMessages(
-  messages: StoredMessage[],
+function completedItemsFrom(
+  entries: readonly TranscriptEntry[],
   inputText: string,
 ): TurnExecutionItem[] {
   const items: TurnExecutionItem[] = [];
-  for (const [index, message] of messages.entries()) {
+  for (const [index, entry] of entries.entries()) {
+    if ('compaction' in entry) {
+      items.push({ type: 'compaction', payload: { ...entry.compaction } });
+      continue;
+    }
+    const { message } = entry;
     if (index === 0 && isMatchingInputMessage(message, inputText)) continue;
     items.push({
       type: message.role === 'assistant' ? 'assistant_message' : 'tool_result',

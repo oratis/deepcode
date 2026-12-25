@@ -186,7 +186,7 @@ export function PermissionsScreen(): JSX.Element {
           >
             Pattern syntax: bare tool name (<code>Bash</code>) · subcommand (
             <code>Bash(git:*)</code>) · prefix (<code>Read(/etc/*)</code>) · domain (
-            <code>WebFetch(domain:github.com)</code>).
+            <code>WebFetch(domain:github.com)</code>) · exactly this (<code>Bash(=npm test)</code>).
           </div>
         </Card>
 
@@ -284,8 +284,8 @@ export function PermissionsScreen(): JSX.Element {
 
         <SectionTitle>Notes</SectionTitle>
         <div style={{ fontSize: 11, color: 'var(--text-3)', lineHeight: 1.6 }}>
-          Inline "Always allow" buttons in the chat (over a pending tool card) also write to this
-          list. Removing a rule here disables it immediately for the next tool call.
+          “Always allow” in a conversation adds a rule for that project only, in its
+          .deepcode/settings.local.json. This list holds your rules for all projects.
         </div>
       </div>
     </Screen>

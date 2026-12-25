@@ -8,8 +8,61 @@
 .message-content > p,
 .message-content > ul,
 .message-content > ol,
+.message-content > blockquote,
+.message-content > .message-table,
 .message-content > .message-code-block {
   margin: 0 0 14px;
+}
+
+.message-content
+  :is(li, blockquote)
+  > :is(p, ul, ol, blockquote, .message-table, .message-code-block) {
+  margin: 6px 0;
+}
+
+.message-content blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--line);
+  color: var(--text-2);
+}
+
+.message-content hr {
+  margin: 20px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.message-content a {
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.message-content .message-link-host {
+  color: var(--text-2);
+}
+
+.message-content .message-table {
+  overflow-x: auto;
+}
+
+.message-content table {
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+
+.message-content :is(th, td) {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+.message-content th {
+  background: var(--bg-2);
+  color: var(--text-0);
+  font-weight: 650;
 }
 
 .message-content p {
@@ -66,13 +119,28 @@
   background: var(--bg-0);
 }
 
-.message-content .message-code-language {
+.message-content .message-code-head {
+  display: flex;
+  justify-content: space-between;
   padding: 6px 12px;
   border-bottom: 1px solid var(--line-soft);
   background: var(--bg-2);
   color: var(--text-2);
   font-size: 11px;
   font-family: 'JetBrains Mono', monospace;
+}
+
+.message-content .message-code-head button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.message-content .message-code-head button:hover {
+  color: var(--text-0);
 }
 
 .message-content pre {

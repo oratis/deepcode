@@ -248,31 +248,23 @@ export async function writeSettings(path: string, settings: DeepCodeSettings): P
 }
 
 /**
- * Append a single matcher to `permissions.allow[]` inside the settings file
- * at `path` (creating the file if it doesn't exist). Idempotent — does
- * nothing if the matcher is already present.
+ * Add a rule to `permissions.alwaysAllow` in the settings file at `path`,
+ * creating the file if there is none. Does nothing if the rule is there already.
  *
- * Used by the approval flow: when the user clicks "Always allow", the host
- * calls this against the project-local settings.local.json so the rule
- * survives across sessions.
+ * For "always allow": hosts call this with the project's settings.local.json,
+ * so the answer survives the session.
  */
 export async function appendAllowMatcher(path: string, matcher: string): Promise<void> {
-  const trimmed = matcher.trim();
-  if (!trimmed) return;
-  const existing = (await readJson(path)) ?? ({} as DeepCodeSettings);
-  const permissions = (existing.permissions ?? {}) as {
-    allow?: string[];
-    deny?: string[];
-    ask?: string[];
-  };
-  const allow = Array.isArray(permissions.allow) ? [...permissions.allow] : [];
-  if (allow.includes(trimmed)) return;
-  allow.push(trimmed);
-  const next: DeepCodeSettings = {
+  const rule = matcher.trim();
+  if (!rule) return;
+  const existing = (await readJson(path)) ?? {};
+  const { permissions } = existing;
+  const alwaysAllow = permissions?.alwaysAllow ?? [];
+  if (alwaysAllow.includes(rule) || permissions?.allow?.includes(rule)) return;
+  await writeSettings(path, {
     ...existing,
-    permissions: { ...permissions, allow },
-  };
-  await writeSettings(path, next);
+    permissions: { ...permissions, alwaysAllow: [...alwaysAllow, rule] },
+  });
 }
 
 function resolveDir(p: string): string {

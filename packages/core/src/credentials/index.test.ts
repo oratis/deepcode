@@ -60,6 +60,52 @@ describe('CredentialsStore (file backend)', () => {
   });
 });
 
+describe('credentials.json shared with the desktop app', () => {
+  let home: string;
+  let store: CredentialsStore;
+  const write = async (value: unknown) => {
+    await fs.mkdir(join(home, '.deepcode'), { recursive: true });
+    await fs.writeFile(store.filePath(), JSON.stringify(value));
+  };
+
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'dc-creds-shared-'));
+    store = new CredentialsStore({ home, forceFile: true });
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('reads what the desktop app writes, now and up to 0.6.1', async () => {
+    const expected = { apiKey: 'sk', authToken: 'tok', baseURL: 'https://h/v1' };
+    await write(expected);
+    expect(await store.load()).toEqual(expected);
+    await write({ api_key: 'sk', auth_token: 'tok', base_url: 'https://h/v1' });
+    expect(await store.load()).toEqual(expected);
+  });
+
+  it('keeps provider keys apart from the DeepSeek connection', async () => {
+    await write({ apiKey: 'sk', providers: { kimi: { apiKey: ' moon ' }, glm: {} } });
+    expect(await store.load()).toEqual({ apiKey: 'sk' });
+    expect(await store.loadProviderKey('kimi')).toBe('moon');
+    for (const id of ['glm', 'deepseek', '__proto__', 'constructor', 'toString'])
+      expect(await store.loadProviderKey(id)).toBeUndefined();
+  });
+
+  it('does not drop provider keys when the DeepSeek key is saved', async () => {
+    await write({
+      api_key: 'old',
+      baseURL: 'https://old',
+      providers: { kimi: { apiKey: 'moon' } },
+    });
+    await store.save({ apiKey: 'sk-new' });
+    expect(JSON.parse(await fs.readFile(store.filePath(), 'utf8'))).toEqual({
+      apiKey: 'sk-new',
+      providers: { kimi: { apiKey: 'moon' } },
+    });
+  });
+});
+
 describe('resolveCredentials', () => {
   let home: string;
 

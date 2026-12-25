@@ -202,6 +202,8 @@ type PendingRequest = Extract<
 const threads = new Map<string, FixtureThread>();
 const pending = new Map<string, PendingRequest & { since: string }>();
 const acknowledged = new Set<string>();
+/** Providers other than DeepSeek that have a key. */
+const storedKeys = new Set(['kimi']);
 /** What a running turn has said. Stored with the turn when it ends, not before. */
 const unsaved = new Map<string, { prompt: string; said: string }>();
 const workspaces = capabilities.workspaces ? structuredClone(PREVIEW_WORKSPACES) : [];
@@ -801,7 +803,12 @@ async function playTurn(turn: TurnSnapshot, prompt: string): Promise<void> {
     });
     await say(
       turn,
-      '## Check result\n\nThe test **failed**. Inspect `src/boss.ts`.\n\n```ts\nconst phase = 1;\n```',
+      [
+        '## Check result\n\nThe test **failed**. Inspect `src/boss.ts`.\n\n```ts\nconst phase = 1;\n```',
+        '| Suite | Passed | Failed |\n| :-- | --: | --: |\n| `boss` | 11 | 1 |\n| `player` | 24 | 0 |',
+        '1. Read the failure\n   - the phase never *changes*\n   - see [the docs](https://vitest.dev/guide/)\n2. Fix `nextPhase`',
+        '> The other suites are unaffected.',
+      ].join('\n\n'),
     );
     await endTurn(turn);
     return;
@@ -884,8 +891,14 @@ mockIPC(
         return null;
       case 'load_settings_file':
         return { projectPath: '/Users/oratis/Projects/DeepCode/test' };
+      case 'save_provider_key': {
+        const { provider, apiKey } = args as { provider: string; apiKey: string | null };
+        if (apiKey) storedKeys.add(provider);
+        else storedKeys.delete(provider);
+        return null;
+      }
       case 'credential_status':
-        return { hasKey: true, baseUrl: 'https://api.deepseek.com/v1' };
+        return { hasKey: true, baseUrl: 'https://api.deepseek.com/v1', providers: [...storedKeys] };
       case 'get_app_info':
         return { version: '0.1.6', platform: 'macos', home_dir: '/Users/oratis' };
       case 'get_settings_path':
@@ -924,7 +937,6 @@ mockIPC(
         return 'add a dark mode toggle to the settings screen';
       case 'save_settings_file':
       case 'save_credentials':
-      case 'append_allow_matcher':
       case 'session_set_title':
       case 'session_archive':
       case 'session_delete':

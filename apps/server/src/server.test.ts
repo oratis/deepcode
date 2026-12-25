@@ -432,6 +432,45 @@ describe('AppServer', () => {
     });
   });
 
+  it.each([
+    ['the rule it was offered', 'Bash(=ls)', 'Bash(=ls)', 'always'],
+    ['a wider rule', 'Bash(=ls)', 'Bash', 'allow'],
+    ['no rule, as older clients do', 'Bash(=ls)', undefined, 'allow'],
+    ['a rule nobody offered', undefined, 'Bash', 'allow'],
+    ['neither', undefined, undefined, 'allow'],
+  ])('takes "always" with %s as told', async (_, offered, returned, outcome) => {
+    const events: ProtocolEvent[] = [];
+    let decision: string | undefined;
+    const server = new AppServer({
+      executor: {
+        execute: async ({ requestApproval }) => {
+          decision = await requestApproval('Bash', 'requires approval: ls', offered);
+          return {};
+        },
+      },
+      onEvent: (event) => events.push(event),
+    });
+    const thread = await server.handle(request(1, 'thread/start', { cwd: '/workspace' }));
+    const threadId = (thread.result as { id: string }).id;
+    const started = await server.handle(
+      request(2, 'turn/start', { threadId, input: { text: 'list' } }),
+    );
+    const asked = events.find((event) => event.type === 'approval.requested');
+    if (asked?.type !== 'approval.requested') throw new Error('nothing was asked');
+    expect(asked.rule).toBe(offered);
+    await server.handle(
+      request(3, 'approval/respond', {
+        threadId,
+        turnId: (started.result as { id: string }).id,
+        requestId: asked.requestId,
+        decision: 'always',
+        rule: returned,
+      }),
+    );
+    await server.waitForIdle();
+    expect(decision).toBe(outcome);
+  });
+
   it('releases a pending interaction when its turn is interrupted', async () => {
     let decision: string | undefined;
     const executor: TurnExecutor = {

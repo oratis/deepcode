@@ -540,3 +540,23 @@
   justify-content: space-between;
   padding: 10px 8px 0;
 }
+
+/* Settings → Models */
+.provider-key {
+  display: grid;
+  gap: 10px;
+}
+.provider-key-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.provider-key p {
+  margin: 0;
+  font-size: 12px;
+}
+.provider-key p[role='alert'] {
+  color: var(--error);
+}

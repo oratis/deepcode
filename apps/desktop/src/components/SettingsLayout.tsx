@@ -7,7 +7,7 @@
 // hosts the active screen as its right-hand pane.
 //
 // Only screens that actually exist are listed — no dead links. (The spec's
-// Models / Hooks / Memory / Statusline items land with their screens later.)
+// Hooks / Memory / Statusline items land with their screens later.)
 
 import type { ReactNode, JSX } from 'react';
 import type { ScreenName } from '../types/screens.js';
@@ -15,6 +15,7 @@ import type { ScreenName } from '../types/screens.js';
 /** The screens that live inside the Settings shell, in nav order. */
 export const SETTINGS_FAMILY: ScreenName[] = [
   'settings',
+  'models',
   'permissions',
   'mcp',
   'plugins',
@@ -30,6 +31,7 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { screen: 'settings', icon: '⚙', label: 'General' },
+  { screen: 'models', icon: '◇', label: 'Models' },
   { screen: 'permissions', icon: '⊟', label: 'Permissions' },
   { screen: 'mcp', icon: '⊞', label: 'MCP Servers' },
   { screen: 'plugins', icon: '⊕', label: 'Plugins' },

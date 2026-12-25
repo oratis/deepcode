@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- If you saved a key in the desktop app and also set one up with the CLI on macOS, the CLI has used the one in the Keychain. It still does, until you save a key in the desktop app again: from then on, the key saved last is the one used.
+
+### Added
+
+- Desktop: **Always allow** in an approval. It stores one narrow rule for this project and shows that rule before you agree: this exact command, this file, this host, or this MCP tool. It is not offered for payments, in a directory you have not trusted, or when an `ask` rule, the file contract or a hook is what asked.
+- Desktop: **Settings → Models** stores keys for Kimi and GLM, and replaces the DeepSeek key or address. Before, those two worked only with an environment variable, which an app opened from the Finder usually does not have. The model list says which models have no stored key.
+- Desktop: answers show tables, links, nested and task lists, quotes, emphasis and strikethrough, and code blocks have a copy button. Links open in your browser, only for `http` and `https`, and always name the host they lead to. Images are links; nothing is loaded.
+- Permission rules can name one exact input: `Bash(=npm test)` matches `npm test` and nothing else. `Bash(npm test)` is a prefix and also matches `npm test; rm -rf dist`.
+- App-server: `rule` in `approval.requested`, and `compaction` items in a thread. See [the protocol](docs/design/app-server-v1.md).
+
+### Fixed
+
+- **Desktop: a key saved on the welcome screen was never used.** The app wrote it under a name that nothing else reads, so the first message failed with "No deepseek credentials". Files written by earlier versions work now too.
+- **Long sessions in the desktop app and editors stopped when they outgrew the model.** The app-server now summarizes the older part, as the CLI does, and continues from that summary in later turns. The conversation itself keeps every message.
+- Compaction could separate a tool result from its call, which providers refuse. It also shortened the summary of an earlier compaction to 500 characters.
+- A first message that is itself too long for the context left after earlier turns is now preceded by a compaction, in the CLI too.
+- **"Always" in the CLI switched off your other allow rules in that project**, because the `allow` list of a project replaces that of the user. The answers now go to a list of their own, `permissions.alwaysAllow`. Entries that earlier versions added to `.deepcode/settings.local.json` stay as they are; move them to `alwaysAllow` to get your user rules back.
+- Desktop: the app no longer asks Google for fonts, which its own content policy blocked.
+
 ## [0.6.1] — 2026-12-25
 
 ### Upgrade notes

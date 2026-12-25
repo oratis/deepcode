@@ -49,6 +49,15 @@ function useSteady(ref: RefObject<HTMLElement | null>): boolean {
   return steady;
 }
 
+/** What a rule covers, in words. The server only offers these kinds. */
+function ruleScope(rule: string): string {
+  if (rule.startsWith('WebFetch(')) return 'It covers every page on this host.';
+  if (rule.startsWith('mcp__')) return 'It covers every call of this tool, with any input.';
+  return rule.startsWith('Bash(')
+    ? 'It covers this exact command only.'
+    : 'It covers every change to this file.';
+}
+
 /** Give it the request's id as `key`, so the next request never inherits a ready button. */
 export function ApprovalPrompt({
   label,
@@ -56,13 +65,16 @@ export function ApprovalPrompt({
   error,
   toolName,
   reason,
+  rule,
   status,
   onDecide,
 }: PromptProps & {
   toolName: string;
   reason: string;
+  /** What "Always allow" stores. Without it that choice is not there. */
+  rule?: string;
   status: string;
-  onDecide: (decision: 'allow' | 'deny') => void;
+  onDecide: (decision: 'allow' | 'deny' | 'always') => void;
 }): JSX.Element {
   const allow = useRef<HTMLButtonElement>(null);
   const steady = useSteady(allow);
@@ -73,9 +85,14 @@ export function ApprovalPrompt({
     <section className="interaction-panel" aria-label={label}>
       <div className="interaction-heading">Permission needed · {toolName}</div>
       <p>{reason}</p>
-      {!payment && (
+      {!payment && !rule && (
         <p className="interaction-scope">
           Allow this request once. Manage persistent rules in Settings → Permissions.
+        </p>
+      )}
+      {rule && (
+        <p className="interaction-scope">
+          Always allow adds the rule <code>{rule}</code> for this project. {ruleScope(rule)}
         </p>
       )}
       {error && <p role="alert">{error}</p>}
@@ -93,6 +110,19 @@ export function ApprovalPrompt({
         >
           {payment ? 'Allow' : 'Allow once'}
         </button>
+        {rule && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={disabled}
+            aria-disabled={!steady}
+            onClick={() => {
+              if (steady) onDecide('always');
+            }}
+          >
+            Always allow
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-secondary"

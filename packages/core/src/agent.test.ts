@@ -635,12 +635,20 @@ describe('runAgent', () => {
 
   it('auto-compacts once when a single turn crosses the threshold', async () => {
     // Inverse of the above: when the *current* turn's input alone exceeds the
-    // threshold (90 > 80), compaction should fire. History after one tool turn
-    // is short, so compact() keeps it verbatim, but the summarizer is still
-    // invoked — proving the trigger path is live.
+    // threshold (90 > 80), compaction should fire.
     await fs.writeFile(join(cwd, 'x.txt'), 'data');
     let summarizerCalls = 0;
     const scripted: ProviderResult[] = [
+      {
+        content: withToolCall('working', {
+          type: 'tool_use',
+          id: 'small',
+          name: 'Read',
+          input: { file_path: 'x.txt' },
+        }),
+        stopReason: 'tool_use',
+        usage: { inputTokens: 10, outputTokens: 0, reasoningTokens: 0, cacheReadTokens: 0 },
+      },
       {
         content: withToolCall('working', {
           type: 'tool_use',
@@ -666,7 +674,7 @@ describe('runAgent', () => {
       },
     };
 
-    await runAgent({
+    const result = await runAgent({
       provider,
       tools: new ToolRegistry(),
       systemPrompt: 'agent',
@@ -678,6 +686,16 @@ describe('runAgent', () => {
     });
 
     expect(summarizerCalls).toBe(1);
+    // The last call stays with its result, and the transcript keeps the rest.
+    expect(result.history.map((m) => m.role)).toEqual([
+      'assistant',
+      'assistant',
+      'user',
+      'assistant',
+    ]);
+    expect(result.transcript!.map((e) => ('message' in e ? e.message.role : 'compaction'))).toEqual(
+      ['user', 'assistant', 'user', 'assistant', 'user', 'compaction', 'assistant'],
+    );
   });
 
   it('honors systemReminders: false to skip injection entirely', async () => {

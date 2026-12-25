@@ -101,7 +101,7 @@ export function buildRuntimeCapabilities(
       mode: input.mode,
       fileContract: input.fileContract,
       ruleCounts: {
-        allow: rules.allow?.length ?? 0,
+        allow: (rules.allow?.length ?? 0) + (rules.alwaysAllow?.length ?? 0),
         ask: rules.ask?.length ?? 0,
         deny: rules.deny?.length ?? 0,
       },

@@ -2,10 +2,12 @@ import { homedir } from 'node:os';
 import { configuredEngine } from './engines/claude-sdk.js';
 import { CredentialsStore } from '@deepcode/core/credentials';
 import {
+  appendAllowMatcher,
   DirectoryTrustStore,
   gateUntrustedSettings,
   HookTrustStore,
   loadSettings,
+  settingsPaths,
 } from '@deepcode/core/config';
 import {
   ConfiguredProvider,
@@ -15,7 +17,7 @@ import {
 } from '@deepcode/core';
 import {
   RuntimeHost,
-  SAFE_READONLY_TOOLS,
+  effectivePermissions,
   loadProfileLayers,
   type RuntimeProfileId,
 } from '@deepcode/core/runtime';
@@ -48,6 +50,13 @@ export function createDefaultTurnExecutor(
   const sessionManager = new SessionManager({
     root: home ? `${home}/sessions` : undefined,
   });
+  // One at a time: sessions that run side by side can add to the same file.
+  let saving: Promise<unknown> = Promise.resolve();
+  const saveAllowRule = (cwd: string, rule: string): Promise<void> => {
+    const saved = saving.then(() => appendAllowMatcher(settingsPaths({ cwd }).localPath, rule));
+    saving = saved.catch(() => undefined);
+    return saved;
+  };
   return new RuntimeHostExecutor({
     createHost: async (cwd, mode, context) => {
       const loaded = await loadSettings({ cwd, directory: home });
@@ -91,7 +100,7 @@ export function createDefaultTurnExecutor(
         tools: composition.tools,
         cwd,
         mode: effectiveMode,
-        permissions: settings.permissions ?? { allow: [...SAFE_READONLY_TOOLS] },
+        permissions: effectivePermissions(settings.permissions),
         hooks: composition.hooks,
         autoMode: settings.autoMode,
         sandboxConfig: withAdditionalWritableDirs(
@@ -114,8 +123,12 @@ export function createDefaultTurnExecutor(
         model: defaultModel(settings),
         effort: composition.effort,
         parameters: (model, effort) => provider.parameters(model, effort),
+        contextWindow: (model) => provider.contextWindow(model),
         diagnostics: composition.diagnostics,
         prepareUserMessage: composition.prepareUserMessage,
+        // The rules of a directory that isn't trusted are not read, and a rule
+        // for all projects would let that directory decide what a command does.
+        saveAllowRule: trustStatus === 'trusted' ? (rule) => saveAllowRule(cwd, rule) : undefined,
         close: async () => {
           try {
             await host.close();

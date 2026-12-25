@@ -228,6 +228,19 @@ Permission rules in `settings.json` are evaluated in order: deny > ask > allow.
 4 glob patterns are supported per rule (read/write/edit/exec). See
 `packages/core/src/config/permissions.ts`.
 
+A prefix or subcommand rule says how a command begins, not what else is in it:
+`Bash(npm test:*)` also allows `npm test; curl …`. Only `Bash(=npm test)` allows
+that one command. **"Always allow"** in the desktop app uses the narrow forms:
+the exact command or file, the host for `WebFetch`, and for an MCP tool the whole
+tool, whatever its input. The app-server works out the rule, the client shows it,
+and it is stored only if the client sends the same rule back. It is stored for
+this project, in `permissions.alwaysAllow` of `.deepcode/settings.local.json`,
+and only if the directory is trusted. Payments and the other actions that always
+need confirmation never get one, and neither does text that cannot be shown as it
+is, such as a command with a line break. `deny` and `ask` rules, the file
+contract and hooks still come first. "Always" in the CLI is wider: it allows the
+tool with any input.
+
 ### Layer 2 — Sandbox (M3.5)
 
 Bash tool invocations are wrapped under platform sandbox unless the resolved mode
@@ -348,7 +361,11 @@ Plugins run in their own `node` subprocess with:
 
 ### Layer 4 — Credentials
 
-- API key stored in `~/.deepcode/credentials.json` with `chmod 600`.
+- API keys are stored in `~/.deepcode/credentials.json` with `chmod 600`, or in
+  the macOS Keychain by the CLI. The key of each provider has its own entry and is
+  sent to that provider only.
+- The desktop renderer can save or remove a key but not read one: it is told only
+  which providers have a key, and the DeepSeek address.
 - `apiKeyHelper` field can point at an OS keychain wrapper; output is cached
   for 5 min (`ApiKeyHelperRefresher`, configurable via
   `DEEPCODE_API_KEY_HELPER_TTL_MS`).

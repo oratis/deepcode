@@ -31,6 +31,7 @@ import { workspaceAt } from './lib/workspaces.js';
 import { AboutScreen } from './screens/About.js';
 import { MCPManagerScreen } from './screens/MCPManager.js';
 import { OnboardingScreen } from './screens/Onboarding.js';
+import { ModelsScreen } from './screens/Models.js';
 import { PermissionsScreen } from './screens/Permissions.js';
 import { PluginsScreen } from './screens/Plugins.js';
 import { ReplScreen } from './screens/Repl.js';
@@ -579,6 +580,8 @@ function renderSettingsPane(screen: ScreenName): JSX.Element {
       return <PluginsScreen />;
     case 'skills':
       return <SkillsScreen />;
+    case 'models':
+      return <ModelsScreen />;
     case 'permissions':
       return <PermissionsScreen />;
     case 'mcp':

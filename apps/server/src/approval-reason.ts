@@ -1,4 +1,4 @@
-import { PAYMENT_ACTION } from '@deepcode/core';
+import { allowRuleFor, PAYMENT_ACTION } from '@deepcode/core';
 
 /** Input that says what the call does. Every other tool shows all of its input. */
 const SUBJECT: Record<string, string> = {
@@ -35,6 +35,15 @@ export function approvalReason(
           typeof value === 'string' ? cut(value, PART_LIMIT) : value,
         );
   return `${cut(visible(reason), PART_LIMIT)}: ${cut(visible(summary), LIMIT)}`;
+}
+
+/**
+ * The rule that "always" stores for this call. None when a client could not show
+ * it in full and as it is: nobody can agree to a rule they cannot read.
+ */
+export function approvalRule(toolName: string, input: Record<string, unknown>): string | undefined {
+  const rule = allowRuleFor({ tool: toolName, input });
+  return rule !== null && rule.length <= LIMIT && visible(rule) === rule ? rule : undefined;
 }
 
 function visible(text: string): string {
