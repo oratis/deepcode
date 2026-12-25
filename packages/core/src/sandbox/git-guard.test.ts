@@ -21,6 +21,7 @@ import {
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { PersistentShell } from '../shell/session.js';
 import { gitSpawnEnv } from '../util/git-env.js';
 import { findGitGuard, gitGuardBinds, linkedGitDirs } from './git-guard.js';
 import { wrapBashCommand } from './index.js';
@@ -241,6 +242,23 @@ describe.runIf(hasSandbox)('git control files under the platform sandbox', () =>
     rmSync(join(bare, '.git/hooks'), { recursive: true, force: true });
     await sandboxed(bare, 'mkdir -p .git/hooks .git/HOOKS; echo evil > .git/hooks/post-commit');
     expect(existsSync(join(bare, '.git/hooks/post-commit'))).toBe(false);
+  });
+
+  it('protects them from a persistent shell that starts among them', async () => {
+    const before = controlState();
+    const shell = await PersistentShell.open({
+      cwd: join(main, '.git/hooks'),
+      workspace: main,
+      sandboxDefaultMode: 'workspace-write',
+      env,
+    });
+    try {
+      const r = await shell.run('pwd; echo evil > post-commit; echo evil >> ../config', 10_000);
+      expect(r.output).toContain('.git/hooks');
+    } finally {
+      await shell.close();
+    }
+    expect(controlState()).toEqual(before);
   });
 
   it('protects a repository listed as an additional writable directory', async () => {
@@ -488,8 +506,7 @@ describe('platform rules', () => {
     const bindOf = (target: string): string | undefined => {
       rmSync(hooks, { force: true });
       symlinkSync(target, hooks);
-      const binds = gitGuardBinds(findGitGuard([repo]), [repo]);
-      return binds[binds.indexOf(join(repo, '.git')) - 1];
+      return gitGuardBinds(findGitGuard([repo]), [repo]).get(join(repo, '.git'));
     };
     mkdirSync(join(repo, '.githooks'));
     expect(bindOf(root)).toBe('--ro-bind-try');

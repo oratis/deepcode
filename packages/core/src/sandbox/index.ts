@@ -3,11 +3,14 @@
 // Spec: docs/DEVELOPMENT_PLAN.md §3.9a
 // Milestone: M3.5
 
+import { homedir } from 'node:os';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
 import { linkedGitDirs } from './git-guard.js';
 import { resolveSandboxMode, sandboxConfigForMode } from './policy.js';
 import { allClausesExcluded } from './pipeline.js';
 import { buildLinuxBwrapArgs, buildMacOsProfile, detectPlatform } from './profile.js';
+import { createToolDirs } from './tool-caches.js';
+import { bwrapCommand } from './userns.js';
 
 export {
   buildMacOsProfile,
@@ -80,6 +83,7 @@ export async function wrapBashCommand(args: {
 
   const platform = detectPlatform();
   if (platform === 'macos') {
+    createToolDirs(homedir());
     // Inline, not `-f`: a file in $TMPDIR is writable by commands that are
     // already running, and one of those could replace it before it is read.
     // Real profiles hit the size limit of sandbox-exec itself before ARG_MAX.
@@ -90,10 +94,7 @@ export async function wrapBashCommand(args: {
   }
   if (platform === 'linux') {
     const bwrapArgs = buildLinuxBwrapArgs(config, args.cwd);
-    return {
-      command: 'bwrap',
-      args: [...bwrapArgs, '/bin/sh', '-c', args.userCommand],
-    };
+    return bwrapCommand([...bwrapArgs, '/bin/sh', '-c', args.userCommand]);
   }
   // Windows / unsupported: explicit per §0.2 — sandbox disabled, run unwrapped
   return { command: '/bin/sh', args: ['-c', args.userCommand] };

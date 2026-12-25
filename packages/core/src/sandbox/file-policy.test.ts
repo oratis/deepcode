@@ -4,7 +4,7 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { SandboxConfig } from '../config/types.js';
 import { fileWriteDenial } from './file-policy.js';
 
@@ -85,6 +85,18 @@ describe('file tools and Git control files', () => {
       expect(await denial(main, path)).toBeUndefined();
     },
   );
+
+  it('expands ~ in the same settings the sandbox does', async () => {
+    vi.stubEnv('HOME', root);
+    try {
+      const filesystem = { allowWrite: ['~/other'], denyWrite: ['~/main/locked'] };
+      expect(await denial(main, 'locked/file', { filesystem })).toContain('denyWrite');
+      expect(await denial(main, 'free/file', { filesystem })).toBeUndefined();
+      expect(await denial(main, join(root, 'other/file'), { filesystem })).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('leaves danger-full-access alone', async () => {
     expect(await denial(main, '.git/config', { mode: 'danger-full-access' })).toBeUndefined();

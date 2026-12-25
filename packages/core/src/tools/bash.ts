@@ -7,10 +7,12 @@
 //   deny-all-net rather than running unrestricted.
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  allClausesExcluded,
   denyAllNetwork,
   needsNetworkSandbox,
   NetworkSandboxUnavailable,
@@ -129,7 +131,12 @@ async function runForegroundNet(
   timeoutMs: number,
   spawnFn: (opts: SpawnNetworkSandboxOpts) => Promise<NetworkSandboxHandle>,
 ): Promise<ToolResult> {
-  const handle = await spawnFn({ userCommand: command, cwd: ctx.cwd, config });
+  const handle = await spawnFn({
+    userCommand: command,
+    cwd: ctx.cwd,
+    config,
+    defaultMode: ctx.sandboxDefaultMode,
+  });
   return new Promise<ToolResult>((resolve) => {
     const stdout = newCapture();
     const stderr = newCapture();
@@ -150,6 +157,8 @@ async function runForegroundNet(
       void handle.close();
     };
     ctx.signal?.addEventListener('abort', onAbort, { once: true });
+    // Setting up the network takes a while, and an earlier abort fires no event.
+    if (ctx.signal?.aborted) onAbort();
     handle.child.stdout?.on('data', (c: Buffer) => {
       stdout.push(c.toString('utf8'));
     });
@@ -200,13 +209,12 @@ export const BashTool: ToolHandler = {
     if (!input?.command || typeof input.command !== 'string') {
       return { content: 'Error: command is required (string).', isError: true };
     }
-    if (ctx.signal?.aborted) {
-      return {
-        content: '[aborted by user]',
-        isError: true,
-        data: { terminationReason: 'aborted' },
-      };
-    }
+    const aborted: ToolResult = {
+      content: '[aborted by user]',
+      isError: true,
+      data: { terminationReason: 'aborted' },
+    };
+    if (ctx.signal?.aborted) return aborted;
     const timeoutMs = Math.max(1_000, input.timeout ?? DEFAULT_TIMEOUT_MS);
 
     // M3.5: wrap under platform sandbox if configured. ctx.sandboxConfig is
@@ -215,7 +223,10 @@ export const BashTool: ToolHandler = {
     const sandboxCfg = sctx.sandboxConfig;
     const platform = sctx.sandboxPlatform ?? process.platform;
     // M3.5-ext: does this command want the selective-allowlist network sandbox?
-    const useNet = needsNetworkSandbox(sandboxCfg, platform);
+    // Excluded commands skip the sandbox altogether, as in wrapBashCommand.
+    const useNet =
+      needsNetworkSandbox(sandboxCfg, platform, sctx.sandboxDefaultMode) &&
+      !allClausesExcluded(input.command, sandboxCfg?.excludedCommands ?? []);
 
     // Background: spawn detached, stream stdout+stderr into a log file, and
     // return immediately. The agent reads the log path later (via Read) to see
@@ -251,9 +262,11 @@ export const BashTool: ToolHandler = {
             stdio: ['ignore', fh.fd, fh.fd],
           });
           const pid = child.pid;
+          // Without this, an error such as a missing directory ends DeepCode.
+          if (pid === undefined) await once(child, 'spawn');
           child.unref();
           return {
-            content: `${bgNote}Started in background (pid ${pid ?? 'unknown'}). Output streams to:\n${logPath}\nRead that file to check progress or results.`,
+            content: `${bgNote}Started in background (pid ${pid}). Output streams to:\n${logPath}\nRead that file to check progress or results.`,
             data: { background: true, pid, logPath, id },
           };
         } finally {
@@ -291,6 +304,7 @@ export const BashTool: ToolHandler = {
       config: effectiveCfg,
       defaultMode: sctx.sandboxDefaultMode,
     });
+    if (ctx.signal?.aborted) return aborted;
 
     return new Promise((resolvePromise) => {
       const child = spawn(wrapped.command, wrapped.args, {

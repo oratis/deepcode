@@ -86,6 +86,7 @@ export interface SandboxConfig {
   mode?: SandboxMode;
   /** Legacy switch: true → workspace-write, false → danger-full-access. */
   enabled?: boolean;
+  /** Paths, not patterns. `~` is expanded, and a denial beats any allow. */
   filesystem?: {
     allowWrite?: string[];
     denyWrite?: string[];

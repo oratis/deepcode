@@ -171,13 +171,42 @@ describe('buildLinuxBwrapArgs', () => {
     void idx;
   });
 
-  it('does NOT bind resolv.conf when dnsProxyPort is omitted (even if allowedDomains non-empty)', () => {
+  it('has no network when there is an allowlist but no proxy to enforce it', () => {
+    // This used to leave the network open, so a caller that didn't know about
+    // the proxy ran the command unrestricted.
+    for (const mode of ['workspace-write', 'read-only', undefined] as const) {
+      const args = buildLinuxBwrapArgs(
+        { enabled: true, mode, network: { allowedDomains: ['github.com'] } },
+        '/proj',
+      );
+      expect(args).toContain('--unshare-net');
+      expect(args).not.toContain('/etc/resolv.conf');
+    }
+  });
+
+  it('expands ~ and resolves relative paths in allowRead and allowWrite', () => {
     const args = buildLinuxBwrapArgs(
-      { enabled: true, network: { allowedDomains: ['github.com'] } },
+      {
+        enabled: true,
+        filesystem: { allowRead: ['~/shared', '../lib'], allowWrite: ['~/out', 'build/'] },
+      },
+      '/work/proj',
+    );
+    const mounts = args.flatMap((arg, i) =>
+      arg.endsWith('bind-try') ? [[arg, args[i + 1], args[i + 2]]] : [],
+    );
+    for (const path of [`${homedir()}/shared`, '/work/lib'])
+      expect(mounts).toContainEqual(['--ro-bind-try', path, path]);
+    for (const path of [`${homedir()}/out`, '/work/proj/build'])
+      expect(mounts).toContainEqual(['--bind-try', path, path]);
+    expect(args.filter((arg) => arg.startsWith('~') || arg.startsWith('.'))).toEqual([]);
+  });
+
+  it('ignores allowWrite under read-only', () => {
+    const args = buildLinuxBwrapArgs(
+      { enabled: true, mode: 'read-only', filesystem: { allowWrite: ['/data'] } },
       '/proj',
     );
-    // Without a proxy we fall back to default-allow (no unshare-net) — the
-    // domain whitelist can't be enforced without the proxy.
-    expect(args).not.toContain('--unshare-net');
+    expect(args).not.toContain('/data');
   });
 });

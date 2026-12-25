@@ -24,17 +24,17 @@ H01–H04 统一执行、Cordis、bootstrap/profile 与 session journal 的实�
 
 ## 快速上手
 
-v0.6.0 的 [GitHub Release](https://github.com/oratis/deepcode/releases/tag/v0.6.0) 提供 VSIX 和独立 CLI 安装包。macOS 应用要单独签名和公证，目前可下载的是 [v0.5.3](https://github.com/oratis/deepcode/releases/tag/v0.5.3)。
+v0.6.1 的 [GitHub Release](https://github.com/oratis/deepcode/releases/tag/v0.6.1) 提供 VSIX 和独立 CLI 安装包。macOS 应用要单独签名和公证，目前可下载的是 [v0.5.3](https://github.com/oratis/deepcode/releases/tag/v0.5.3)。
 
 - macOS：下载 `DeepCode-0.5.3-arm64.dmg`，将 DeepCode 拖入 Applications。
-- VS Code：下载 `deepcode-0.6.0.vsix`，运行 **Extensions: Install from VSIX…**。
-- CLI：安装 Node 22，下载 `oratis-deepcode-0.6.0.tgz`，运行 `npm install -g --omit=optional ./oratis-deepcode-0.6.0.tgz`。
+- VS Code：下载 `deepcode-0.6.1.vsix`，运行 **Extensions: Install from VSIX…**。
+- CLI：安装 Node 22，下载 `oratis-deepcode-0.6.1.tgz`，运行 `npm install -g --omit=optional ./oratis-deepcode-0.6.1.tgz`。
 
 CLI 从源码运行：
 
 ```bash
 # Node 22 + pnpm 9
-git clone --branch v0.6.0 https://github.com/oratis/deepcode.git
+git clone --branch v0.6.1 https://github.com/oratis/deepcode.git
 cd deepcode
 pnpm install --frozen-lockfile
 pnpm build

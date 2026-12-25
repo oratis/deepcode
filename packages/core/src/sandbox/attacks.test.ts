@@ -149,7 +149,7 @@ describe('wrapBashCommand: excluded-command spoofing', () => {
       config: { enabled: true, excludedCommands: ['git'] },
     });
     if (process.platform === 'darwin') expect(r.command).toBe('sandbox-exec');
-    else if (process.platform === 'linux') expect(r.command).toBe('bwrap');
+    else if (process.platform === 'linux') expect(r.args[1]).toMatch(/^exec bwrap /);
     else expect(r.command).toBe('/bin/sh');
   });
 
@@ -181,7 +181,7 @@ describe('wrapBashCommand: excluded-command spoofing', () => {
     });
     // On macOS/Linux this MUST be a sandbox wrap, not /bin/sh
     if (process.platform === 'darwin') expect(r.command).toBe('sandbox-exec');
-    else if (process.platform === 'linux') expect(r.command).toBe('bwrap');
+    else if (process.platform === 'linux') expect(r.args[1]).toMatch(/^exec bwrap /);
     else expect(r.command).toBe('/bin/sh');
   });
 

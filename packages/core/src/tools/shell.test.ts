@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { ShellRegistry } from '../shell/registry.js';
 import { ShellCloseTool, ShellListTool, ShellOpenTool, ShellRunTool } from './shell.js';
 import type { ToolContext } from '../types.js';
@@ -85,11 +86,45 @@ describe('shell tools', () => {
     expect((out.data as { cwd: string }).cwd).toBe(tmpdir());
   });
 
+  it('reports a directory that does not exist', async () => {
+    const out = await ShellOpenTool.execute({ cwd: 'missing/directory' }, ctx);
+    expect(out.isError).toBe(true);
+    expect(out.content).toContain('There is no directory');
+    expect(shells.list()).toEqual([]);
+  });
+
+  it('builds the sandbox for the workspace, not for the directory it was asked for', async () => {
+    const opened: unknown[] = [];
+    const recorder = { open: (opts: unknown) => Promise.resolve(String(opened.push(opts))) };
+    for (const cwd of ['..', '/', '.git/hooks'])
+      await ShellOpenTool.execute({ cwd }, { ...ctx, shells: recorder } as never);
+    expect(opened).toMatchObject([
+      { cwd: resolve(tmpdir(), '..'), workspace: tmpdir() },
+      { cwd: '/', workspace: tmpdir() },
+      { cwd: join(tmpdir(), '.git/hooks'), workspace: tmpdir() },
+    ]);
+  });
+
   it('warns that the sandbox policy is fixed at open time', async () => {
     // The shell is wrapped once, when it starts. A model that assumes otherwise
     // would misread a later settings change as applying to an open shell.
     const out = await ShellOpenTool.execute({}, ctx);
     expect(out.content).toContain('sandbox policy is fixed');
+  });
+
+  it('says that a network allowlist leaves the shell without a network', async () => {
+    const sandboxed = (allowedDomains: string[] | undefined, platform: NodeJS.Platform) =>
+      ShellOpenTool.execute({}, {
+        ...ctx,
+        // Excluding `exec` starts the shell itself unsandboxed: only the message matters here.
+        sandboxConfig: { network: { allowedDomains }, excludedCommands: ['exec'] },
+        sandboxDefaultMode: 'workspace-write',
+        sandboxPlatform: platform,
+      } as ToolContext);
+    expect((await sandboxed(['example.com'], 'linux')).content).toContain('NO network');
+    expect((await sandboxed(undefined, 'linux')).content).not.toContain('NO network');
+    // macOS has no per-domain rules, and docs/security-model.md says so.
+    expect((await sandboxed(['example.com'], 'darwin')).content).not.toContain('NO network');
   });
 
   it('warns in its description that full-screen programs do not work', () => {

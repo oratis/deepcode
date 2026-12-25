@@ -43,7 +43,7 @@ describe('wrapBashCommand', () => {
     });
     // platform may vary — but the key invariant is "we did try to sandbox"
     if (process.platform === 'darwin') expect(r.command).toBe('sandbox-exec');
-    else if (process.platform === 'linux') expect(r.command).toBe('bwrap');
+    else if (process.platform === 'linux') expect(r.args[1]).toMatch(/^exec bwrap /);
     else expect(r.command).toBe('/bin/sh');
   });
 
@@ -68,7 +68,7 @@ describe('wrapBashCommand', () => {
       cwd: '/tmp',
       config: { enabled: true },
     });
-    expect(r.command).toBe('bwrap');
+    expect(r.args[1]).toMatch(/^exec bwrap /);
     expect(r.args).toContain('--ro-bind-try');
     expect(r.args[r.args.length - 3]).toBe('/bin/sh');
     expect(r.args[r.args.length - 1]).toBe('echo hi');
