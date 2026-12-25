@@ -41,7 +41,7 @@ by expecting partial deltas to replay.
 | `thread/resume`        | `threadId`                      | resumable snapshot                                                  |
 | `turn/start`           | `threadId`, object `input`      | in-progress turn snapshot                                           |
 | `turn/interrupt`       | `threadId`, `turnId`            | whether interruption won the state race                             |
-| `approval/respond`     | thread, turn, request, decision | whether the pending request accepted the response                   |
+| `approval/respond`     | thread, turn, request, decision | whether the pending request accepted the response; optional `rule`  |
 | `user-input/respond`   | thread, turn, request, answer   | whether the pending request accepted the response                   |
 | `runtime/capabilities` | workspace cwd                   | write scope, always-confirmed actions, sandbox and contract posture |
 | `config/diagnostics`   | workspace cwd                   | value-free layers, provenance, trust gates, issues                  |
@@ -88,6 +88,16 @@ a random number. It gives up on a request after 30 seconds, except on `workspace
 path or URL, or for any other tool its whole input as JSON. The text is one line. Control, invisible
 and text-direction characters appear as `\u{…}`, line breaks as `⏎`, and anything left out is marked
 `[CUT: n more characters]`. For `payment.send` it is the payment's own description, unchanged.
+
+`rule` in that event, and in the queue item, is the permission rule that `always` would store for the
+project. It is absent when the call cannot be allowed for good: see
+[the security model](../security-model.md). A client that offers "always" has to show the rule and
+send it back with the decision. `always` with another rule, or without one, allows this call only.
+
+When a thread comes close to what the model can take, the older part is replaced by a summary for the
+model and a `compaction` item records it: `summary`, `keepFirst` and `keepLast`, the number of
+messages kept before and after it as the thread was at that point. The other items stay, so a client
+can go on showing everything and may ignore this one.
 
 `workspaces/create` returns once the checkout is usable. An approved setup script may still be
 running then (`setup: "running"`); there is no event for its end, so read `workspaces/list` again.

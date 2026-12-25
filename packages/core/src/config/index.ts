@@ -61,6 +61,7 @@ export {
 export { validateSettingsShallow } from './validation.js';
 
 export {
+  allowRuleFor,
   evaluatePermission,
   matchRule,
   parseRule,

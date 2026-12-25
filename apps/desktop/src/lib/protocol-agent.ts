@@ -57,6 +57,7 @@ export type PendingInteraction =
       turnId: string;
       toolName: string;
       reason: string;
+      rule?: string;
     }
   | {
       kind: 'user-input';
@@ -308,9 +309,15 @@ export class DesktopProtocolAgent {
     requestId: string,
     decision: 'allow' | 'deny' | 'always',
     context?: InteractionContext,
+    rule?: string,
   ): Promise<void> {
     const target = this.interactionTarget(requestId, 'approval', context);
-    await this.transport.request('approval/respond', { ...target, requestId, decision });
+    await this.transport.request('approval/respond', {
+      ...target,
+      requestId,
+      decision,
+      ...(rule === undefined ? {} : { rule }),
+    });
     this.pendingInteractions.delete(requestId);
   }
 
@@ -415,6 +422,7 @@ export class DesktopProtocolAgent {
           turnId: event.turnId,
           toolName: event.toolName,
           reason: event.reason,
+          rule: event.rule,
         });
         this.emit({
           kind: 'event',
@@ -424,6 +432,7 @@ export class DesktopProtocolAgent {
           requestId: event.requestId,
           toolName: event.toolName,
           reason: event.reason,
+          rule: event.rule,
         });
         break;
       case 'user-input.requested':
@@ -452,7 +461,11 @@ export class DesktopProtocolAgent {
         // its own `kind` ('apply' | 'revert'), and spreading it over the
         // envelope overwrote `kind: 'event'` — so every consumer filtering on
         // the envelope discriminator silently dropped these events.
-        if (event.item.type === 'review_finding' || event.item.type === 'review_action') {
+        if (
+          event.item.type === 'review_finding' ||
+          event.item.type === 'review_action' ||
+          event.item.type === 'compaction'
+        ) {
           this.emit({
             kind: 'event',
             threadId,
@@ -595,8 +608,9 @@ export function approveProtocolRequest(
   requestId: string,
   decision: 'allow' | 'deny' | 'always',
   context?: InteractionContext,
+  rule?: string,
 ) {
-  return defaultAgent.approve(requestId, decision, context);
+  return defaultAgent.approve(requestId, decision, context, rule);
 }
 
 export function answerProtocolRequest(

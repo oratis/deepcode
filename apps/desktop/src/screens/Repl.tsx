@@ -48,7 +48,14 @@ import type { SessionStore } from '../lib/session-store.js';
 import { useConversation } from '../lib/use-sessions.js';
 import { isUsable, workspaceNotice } from '../lib/workspaces.js';
 import { lastAssistantIndex, type Msg } from '../lib/repl-stream.js';
-import { loadKeybindings, loadSettingsFile, pickFile, saveSettingsFile } from '../lib/tauri-api.js';
+import {
+  credentialStatus,
+  loadKeybindings,
+  loadSettingsFile,
+  pickFile,
+  saveSettingsFile,
+  type CredentialStatus,
+} from '../lib/tauri-api.js';
 import type { ScreenName } from '../types/screens.js';
 
 interface ReplScreenProps {
@@ -91,6 +98,20 @@ const MODEL_OPTIONS: DropdownOption<string>[] = MODEL_CATALOG.map((model) => ({
   meta: `${Math.round(model.contextWindow / 1000)}k`,
   description: `${model.provider} · ${model.reasoning ? 'Reasoning' : 'General'}`,
 }));
+
+/** Says which models have no stored key. One from the environment may still work. */
+export function modelOptions(status: CredentialStatus | null): DropdownOption<string>[] {
+  if (!status) return MODEL_OPTIONS;
+  const stored = new Set([...status.providers, ...(status.hasKey ? ['deepseek'] : [])]);
+  return MODEL_CATALOG.map(({ provider }, index) =>
+    stored.has(provider)
+      ? MODEL_OPTIONS[index]!
+      : {
+          ...MODEL_OPTIONS[index]!,
+          description: `${MODEL_OPTIONS[index]!.description} · No stored key (Settings → Models)`,
+        },
+  );
+}
 
 const MODE_OPTIONS: DropdownOption<AgentMode>[] = [
   {
@@ -165,6 +186,12 @@ export function ReplScreen({
   useEffect(() => {
     if (focusComposer) composerRef.current?.focus();
   }, [focusComposer]);
+
+  const [credentials, setCredentials] = useState<CredentialStatus | null>(null);
+  useEffect(() => {
+    // Only for the hint in the model list, so without it there is no hint.
+    credentialStatus().then(setCredentials, () => undefined);
+  }, []);
 
   // ── Voice input (🎙) — record + transcribe locally, splice into the composer ──
   const handleTranscript = useCallback(
@@ -583,6 +610,7 @@ export function ReplScreen({
             label="Tool approval"
             toolName={interaction.toolName}
             reason={interaction.reason}
+            rule={interaction.rule}
             disabled={interactionBusy || cancelling}
             error={interaction.error}
             status={
@@ -750,7 +778,7 @@ export function ReplScreen({
                 dot
                 title="Model"
                 panelWidth={280}
-                options={MODEL_OPTIONS}
+                options={modelOptions(credentials)}
                 renderTrigger={(opt) => (
                   <>
                     <span>{opt.label}</span>

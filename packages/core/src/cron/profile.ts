@@ -83,11 +83,13 @@ export function tightenPermissions(
   const ask = [...(base.ask ?? []), ...(profile.ask ?? [])];
   if (ask.length > 0) out.ask = [...new Set(ask)];
 
+  // Rules from "always allow" are allows like any other here.
+  const allow = [...new Set([...(base.allow ?? []), ...(base.alwaysAllow ?? [])])];
   if (profile.allow) {
     const allowed = new Set(profile.allow);
-    out.allow = (base.allow ?? []).filter((rule) => allowed.has(rule));
-  } else if (base.allow) {
-    out.allow = [...base.allow];
+    out.allow = allow.filter((rule) => allowed.has(rule));
+  } else if (base.allow || base.alwaysAllow) {
+    out.allow = allow;
   }
 
   return out;

@@ -224,8 +224,8 @@ export function installTauriShim(): void {
       async abort({ turnId }) {
         return abortProtocolTurn(turnId);
       },
-      async approve({ requestId, decision, threadId, turnId }) {
-        await approveProtocolRequest(requestId, decision, { threadId, turnId });
+      async approve({ requestId, decision, rule, threadId, turnId }) {
+        await approveProtocolRequest(requestId, decision, { threadId, turnId }, rule);
       },
       async answer({ requestId, answer, threadId, turnId }) {
         await answerProtocolRequest(requestId, answer, { threadId, turnId });

@@ -116,12 +116,13 @@ export interface DeepCodeAPI {
       effort?: string;
     }) => Promise<{ turnId: string }>;
     abort: (args: { turnId: string }) => Promise<boolean>;
-    /** Resolve an in-flight permission_request event. `decision === 'always'`
-     *  also persists a matcher to ~/.deepcode/settings.json. The thread and
-     *  turn must be the ones that asked. */
+    /** Resolve an in-flight permission_request event. `always` stores `rule` for
+     *  this project; it must be the one the request offered, or the call is only
+     *  allowed once. The thread and turn must be the ones that asked. */
     approve: (args: {
       requestId: string;
       decision: 'allow' | 'deny' | 'always';
+      rule?: string;
       threadId: string;
       turnId: string;
     }) => Promise<void>;

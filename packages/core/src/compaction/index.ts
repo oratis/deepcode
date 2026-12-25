@@ -30,11 +30,29 @@ export interface CompactionResult {
   usage: { inputTokens: number; outputTokens: number };
   /** Synthetic summary text (also embedded in the new history). */
   summaryText: string;
+  /** What to apply to the same messages elsewhere. Absent when nothing was removed. */
+  compaction?: Compaction;
+}
+
+/** The middle of a conversation, replaced by a summary of it. */
+export interface Compaction {
+  summary: StoredMessage;
+  /** Messages kept before and after it, as the conversation was at that point. */
+  keepFirst: number;
+  keepLast: number;
+}
+
+/** Repeat a compaction on a conversation that still has all its messages. */
+export function applyCompaction(history: StoredMessage[], compaction: Compaction): StoredMessage[] {
+  const { summary, keepFirst, keepLast } = compaction;
+  if (keepFirst + keepLast >= history.length) return history;
+  return [...history.slice(0, keepFirst), summary, ...history.slice(history.length - keepLast)];
 }
 
 const DEFAULT_KEEP_FIRST = 1; // first user message
 const DEFAULT_KEEP_LAST = 6; // last 3 turns
 const DEFAULT_SUMMARY_TOKENS = 1500;
+const SUMMARY_MARK = '[Conversation compacted — ';
 
 /**
  * Compact a long history. Strategy:
@@ -51,7 +69,13 @@ export async function compact(
 ): Promise<CompactionResult> {
   opts.signal?.throwIfAborted();
   const keepFirst = opts.keepFirstPairs ?? DEFAULT_KEEP_FIRST;
-  const keepLast = opts.keepLastMessages ?? DEFAULT_KEEP_LAST;
+  let keepLast = opts.keepLastMessages ?? DEFAULT_KEEP_LAST;
+  // A tool result without the call it answers is refused by the provider.
+  while (
+    keepFirst + keepLast < history.length &&
+    history[history.length - keepLast]?.content.some((block) => block.type === 'tool_result')
+  )
+    keepLast++;
   if (history.length <= keepFirst + keepLast + 1) {
     return {
       history: [...history],
@@ -61,8 +85,6 @@ export async function compact(
     };
   }
 
-  const head = history.slice(0, keepFirst);
-  const tail = history.slice(-keepLast);
   const middle = history.slice(keepFirst, history.length - keepLast);
 
   const summaryPrompt = buildSummaryPrompt(middle);
@@ -104,14 +126,16 @@ export async function compact(
     content: [
       {
         type: 'text',
-        text: `[Conversation compacted — ${middle.length} messages summarized below]\n\n${summaryText}`,
+        text: `${SUMMARY_MARK}${middle.length} messages summarized below]\n\n${summaryText}`,
       },
     ],
     timestamp: new Date().toISOString(),
   };
 
+  const compaction = { summary: summaryMsg, keepFirst, keepLast };
   return {
-    history: [...head, summaryMsg, ...tail],
+    history: applyCompaction(history, compaction),
+    compaction,
     messagesRemoved: middle.length,
     usage: {
       inputTokens: result.usage.inputTokens,
@@ -135,7 +159,9 @@ function buildSummaryPrompt(middle: StoredMessage[]): string {
 }
 
 function renderBlockBrief(block: ContentBlock): string {
-  if (block.type === 'text') return block.text.slice(0, 500);
+  // An earlier summary is all that is left of what it covers, so it stays whole.
+  if (block.type === 'text')
+    return block.text.startsWith(SUMMARY_MARK) ? block.text : block.text.slice(0, 500);
   if (block.type === 'thinking') return ''; // skip thinking — internal
   if (block.type === 'tool_use')
     return `[tool: ${block.name} ${truncate(JSON.stringify(block.input), 200)}]`;
@@ -146,6 +172,20 @@ function renderBlockBrief(block: ContentBlock): string {
 
 function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n) + '…' : s;
+}
+
+/**
+ * Roughly how many tokens these messages take, for when no request has been made
+ * with them yet. DeepSeek counts about 0.3 per English and 0.6 per Chinese character.
+ */
+export function estimateTokens(messages: StoredMessage[]): number {
+  let tokens = 0;
+  for (const { content } of messages) {
+    const text = JSON.stringify(content);
+    const wide = text.match(/[\u2e80-\uffff]/g)?.length ?? 0;
+    tokens += wide * 0.6 + (text.length - wide) * 0.3;
+  }
+  return Math.ceil(tokens);
 }
 
 /**

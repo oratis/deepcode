@@ -12,6 +12,7 @@ import { estimateCost } from '@deepcode/core/dist/providers/pricing.js';
 import type { AttentionItem } from '@deepcode/protocol';
 import type { PendingInteraction } from './protocol-agent.js';
 import {
+  COMPACTED_NOTE,
   appendReasoningDelta,
   appendTextDelta,
   appendToolUse,
@@ -44,6 +45,7 @@ export interface AgentEvt {
   requestId?: string;
   toolName?: string;
   reason?: string;
+  rule?: string;
   // ask_user fields (AskUserQuestion tool)
   question?: string;
   options?: Array<{ label: string; description: string }>;
@@ -66,6 +68,8 @@ export interface PendingApproval extends InteractionBase {
   kind: 'approval';
   toolName: string;
   reason: string;
+  /** What "always" would store; absent when it is not on offer. */
+  rule?: string;
 }
 
 export interface PendingQuestion extends InteractionBase {
@@ -219,6 +223,7 @@ export function reduceConversation(state: Conversation, event: AgentEvt): Conver
         kind: 'approval',
         toolName: event.toolName,
         reason: event.reason ?? `Approve ${event.toolName}?`,
+        rule: event.rule,
       });
     case 'ask_user':
       if (!event.requestId || !event.question) return state;
@@ -231,6 +236,8 @@ export function reduceConversation(state: Conversation, event: AgentEvt): Conver
         choices: [],
         answer: '',
       });
+    case 'compaction':
+      return withNote(state, COMPACTED_NOTE);
     case 'review_finding':
       return { ...state, findings: withPayload(state.findings, event.payload, 'findingId') };
     case 'review_action':
@@ -339,7 +346,13 @@ export function withInteraction(state: Conversation, interaction: Interaction): 
 export function interactionFromPending(pending: PendingInteraction): Interaction {
   const base = interactionBase(pending.requestId, pending.turnId);
   return pending.kind === 'approval'
-    ? { ...base, kind: 'approval', toolName: pending.toolName, reason: pending.reason }
+    ? {
+        ...base,
+        kind: 'approval',
+        toolName: pending.toolName,
+        reason: pending.reason,
+        rule: pending.rule,
+      }
     : {
         ...base,
         kind: 'question',

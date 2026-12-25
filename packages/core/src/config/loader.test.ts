@@ -10,6 +10,7 @@ import {
   settingsPaths,
   writeSettings,
 } from './loader.js';
+import { evaluatePermission } from './permissions.js';
 
 describe('settings loader', () => {
   let home: string;
@@ -159,7 +160,7 @@ describe('settings loader', () => {
       const path = join(home, '.deepcode', 'settings.local.json');
       await appendAllowMatcher(path, 'Bash');
       const raw = JSON.parse(await fs.readFile(path, 'utf8'));
-      expect(raw.permissions.allow).toEqual(['Bash']);
+      expect(raw.permissions.alwaysAllow).toEqual(['Bash']);
     });
 
     it('preserves existing allow entries', async () => {
@@ -170,7 +171,7 @@ describe('settings loader', () => {
       });
       await appendAllowMatcher(path, 'Bash');
       const raw = JSON.parse(await fs.readFile(path, 'utf8'));
-      expect(raw.permissions.allow).toEqual(['Read', 'Bash']);
+      expect(raw.permissions).toEqual({ allow: ['Read'], alwaysAllow: ['Bash'] });
       expect(raw.model).toBe('deepseek-chat'); // unrelated fields untouched
     });
 
@@ -179,7 +180,24 @@ describe('settings loader', () => {
       await appendAllowMatcher(path, 'Bash');
       await appendAllowMatcher(path, 'Bash');
       const raw = JSON.parse(await fs.readFile(path, 'utf8'));
-      expect(raw.permissions.allow).toEqual(['Bash']);
+      expect(raw.permissions.alwaysAllow).toEqual(['Bash']);
+    });
+
+    it('takes nothing away from the rules of the user', async () => {
+      const cwd = join(home, 'project');
+      await writeSettings(settingsPaths({ cwd, home }).userPath, {
+        permissions: { allow: ['Read', 'Bash(git diff:*)'], deny: ['Bash(rm:*)'] },
+      });
+      await appendAllowMatcher(settingsPaths({ cwd, home }).localPath, 'Bash(=npm test)');
+      await appendAllowMatcher(settingsPaths({ cwd, home }).localPath, 'Bash(=rm x)');
+      const rules = (await loadSettings({ cwd, home })).merged.permissions;
+      const verdict = (tool: string, command = '') =>
+        evaluatePermission({ tool, input: { command } }, rules);
+      expect(verdict('Bash', 'npm test')).toBe('allow');
+      expect(verdict('Read')).toBe('allow');
+      expect(verdict('Bash', 'git diff')).toBe('allow');
+      expect(verdict('Bash', 'npm test x')).toBe('no-match');
+      expect(verdict('Bash', 'rm x')).toBe('deny');
     });
 
     it('ignores empty / whitespace matchers', async () => {
@@ -194,7 +212,7 @@ describe('settings loader', () => {
       await writeSettings(path, { permissions: { deny: ['Read'] } });
       await appendAllowMatcher(path, 'Bash');
       const raw = JSON.parse(await fs.readFile(path, 'utf8'));
-      expect(raw.permissions.allow).toEqual(['Bash']);
+      expect(raw.permissions.alwaysAllow).toEqual(['Bash']);
       expect(raw.permissions.deny).toEqual(['Read']);
     });
   });

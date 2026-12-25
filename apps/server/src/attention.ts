@@ -80,7 +80,14 @@ export class AttentionQueue {
     else this.bump();
   }
 
-  approval(requestId: string, turnId: string, since: string, toolName: string, reason: string) {
+  approval(
+    requestId: string,
+    turnId: string,
+    since: string,
+    toolName: string,
+    reason: string,
+    rule?: string,
+  ) {
     this.wait(turnId, (turn) => ({
       ...turn,
       since,
@@ -89,6 +96,7 @@ export class AttentionQueue {
       requestId,
       toolName,
       reason,
+      rule,
     }));
   }
 

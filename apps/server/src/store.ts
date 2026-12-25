@@ -12,7 +12,7 @@ import {
 } from '@deepcode/core/sessions';
 import type { ThreadSnapshot, ThreadStore } from '@deepcode/protocol';
 
-import { historyFromThread } from './runtime-executor.js';
+import { historyFromThread, messagesOfTurn } from './runtime-executor.js';
 
 function validThreadId(threadId: string): boolean {
   // `.` and `..` are spelled entirely in characters an id may legitimately
@@ -256,7 +256,7 @@ function reconcileTerminalMessages(thread: ThreadSnapshot, events: readonly Jour
         completedAt: event.timestamp,
       });
     }
-    const result = recoverToolResults(historyFromThread({ ...thread, turns: [turn] }), turnEvents);
+    const result = recoverToolResults(messagesOfTurn(turn), turnEvents);
     if (result)
       turn.items.push({
         id: `recovery-result-${turn.id}`,

@@ -882,7 +882,7 @@ export const PermissionsCommand: SlashCommand = {
     const lines = ['Permissions:'];
     if (p.defaultMode) lines.push(`  default mode: ${p.defaultMode}`);
     for (const kind of ['allow', 'ask', 'deny'] as const) {
-      const rules = p[kind] ?? [];
+      const rules = [...(p[kind] ?? []), ...(kind === 'allow' ? (p.alwaysAllow ?? []) : [])];
       if (rules.length > 0) {
         lines.push(`  ${kind}:`);
         for (const r of rules) lines.push(`     ${r}`);

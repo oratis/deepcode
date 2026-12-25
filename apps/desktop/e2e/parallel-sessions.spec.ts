@@ -172,6 +172,18 @@ test.describe('with workspaces and the needs-me queue', () => {
     await expect(composer(page)).toHaveValue('a draft I am in the middle of');
   });
 
+  test('stores the rule on screen when asked to allow always', async ({ page }) => {
+    await showPanel(page);
+    const approval = panel(page).getByRole('region', {
+      name: 'Approval for Add a second phase to the boss',
+    });
+    const rule = 'Bash(=pnpm test --filter game)';
+    await expect(approval).toContainText(`adds the rule ${rule} for this project`);
+    await approval.getByRole('button', { name: 'Always allow' }).click();
+    await expect(page.getByRole('button', { name: 'Needs me, 1 waiting' })).toBeVisible();
+    expect(await sent(page, 'approval/respond')).toMatchObject([{ decision: 'always', rule }]);
+  });
+
   test('clears what is over, and keeps an item whose reply failed', async ({ page }) => {
     await showPanel(page);
     await panel(page).getByRole('button', { name: 'Clear Loop the background music' }).click();

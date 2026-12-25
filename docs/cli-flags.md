@@ -107,16 +107,20 @@ it. Full guide: [workspaces.md](workspaces.md).
 2. `<project>/.deepcode/settings.json` — project-level (commits to git)
 3. `<project>/.deepcode/settings.local.json` — local override (gitignore'd)
 
-Later layers override earlier ones (deep-merge for objects, arrays replace).
+Later layers override earlier ones (deep-merge for objects, arrays replace). So a project's
+`permissions.allow` replaces yours. `permissions.alwaysAllow`, which "always" answers are added to,
+comes on top of whichever `allow` applies.
 
 ## Credentials discovery order
 
 1. `apiKeyHelper` from settings.json (executed each call, refresh on 401)
-2. macOS Keychain (service=`deepcode`, account=`deepseek-api-key`)
-3. `~/.deepcode/credentials.json` (chmod 600)
-4. `DEEPSEEK_API_KEY` / `DEEPSEEK_AUTH_TOKEN` environment variables
+2. `DEEPSEEK_API_KEY`, then `DEEPSEEK_AUTH_TOKEN` environment variables
+3. A key in `~/.deepcode/credentials.json` (chmod 600)
+4. macOS Keychain (service=`deepcode`, account=`deepseek-api-key`)
 
-`DEEPSEEK_AUTH_TOKEN` (Bearer) takes precedence over `DEEPSEEK_API_KEY` (X-Api-Key) when both are set.
+On macOS the CLI stores the key in the Keychain and removes the one in the file; the desktop app
+writes the file. So the key saved last is the one used. Kimi and GLM use their environment variable,
+then their own entry under `providers` in the file. See [multi-model.md](multi-model.md).
 
 ## Exit codes
 

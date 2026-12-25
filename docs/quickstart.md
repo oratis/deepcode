@@ -126,8 +126,12 @@ files (GUI or raw JSON). Common knobs: `model`, `effortLevel`, `permissions`
 
 - **Project memory**: write a `DEEPCODE.md` in your repo — DeepCode reads it as
   durable context (supports `@import` of other files; interops with `AGENTS.md`).
-- **Permissions**: `Bash(git diff:*)` matches a subcommand; `Bash(git diff *)`
-  matches a prefix. Manage them in Settings → Permissions or in `settings.json`.
+- **Permissions**: `Bash(git diff:*)` matches a subcommand, `Bash(git diff *)`
+  a prefix, and `Bash(=git diff)` that exact command and nothing else. Manage
+  them in Settings → Permissions or in `settings.json`. Answering "always" to an
+  approval adds a rule for this project only, to `permissions.alwaysAllow` in
+  `.deepcode/settings.local.json`.
+- **Models**: the desktop app stores a key per provider under Settings → Models.
 
 ---
 

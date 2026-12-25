@@ -10,6 +10,11 @@ export type CompletedItemType =
   | 'ask_user'
   | 'review_finding'
   | 'review_action'
+  /**
+   * From here on the model gets a summary in place of older messages. Those
+   * messages stay in the thread, so a client that ignores this loses nothing.
+   */
+  | 'compaction'
   | 'error';
 
 export interface CompletedItem {
@@ -100,6 +105,12 @@ export interface ApprovalRequestedEvent {
   requestId: string;
   toolName: string;
   reason: string;
+  /**
+   * The permission rule that "always" would store for this project. Absent when
+   * the call cannot be allowed for good. Show it, and send it back with the
+   * decision: `always` without the same rule allows this one call only.
+   */
+  rule?: string;
 }
 
 export interface UserInputRequestedEvent {

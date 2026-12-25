@@ -85,7 +85,13 @@ class Server implements ProtocolTransport {
   say(threadId: string, turnId: string, delta: string): void {
     this.emit({ type: 'item.delta', threadId, turnId, itemId: 'assistant', delta });
   }
-  askApproval(threadId: string, turnId: string, requestId: string, toolName = 'Bash'): void {
+  askApproval(
+    threadId: string,
+    turnId: string,
+    requestId: string,
+    toolName = 'Bash',
+    rule?: string,
+  ): void {
     this.emit({
       type: 'approval.requested',
       threadId,
@@ -93,6 +99,7 @@ class Server implements ProtocolTransport {
       requestId,
       toolName,
       reason: 'requires approval: pnpm test',
+      rule,
     });
   }
   /** Ends a turn as the server does: stored first, announced after. */
@@ -138,7 +145,8 @@ function connect(server: Server): SessionStore {
       createSession: async ({ cwd }) => ({ sessionId: await agent.createThread(cwd) }),
       start: ({ sessionId, ...args }) => agent.start({ threadId: sessionId, ...args }),
       abort: ({ turnId }) => agent.abort(turnId),
-      approve: ({ requestId, decision, ...target }) => agent.approve(requestId, decision, target),
+      approve: ({ requestId, decision, rule, ...target }) =>
+        agent.approve(requestId, decision, target, rule),
       answer: ({ requestId, answer, ...target }) => agent.answer(requestId, answer, target),
     },
     sessions: {
@@ -562,6 +570,35 @@ describe('a payment', () => {
     }
     const notes = store.active()!.messages.flatMap((m) => (m.role === 'system' ? [m.text] : []));
     expect(notes).toEqual(['payment.send · Allowed', 'Bash · Allowed once']);
+  });
+});
+
+describe('"always allow"', () => {
+  const rule = 'Bash(=pnpm test)';
+
+  it('sends back the rule that was shown, from the conversation and from the queue', async () => {
+    const a = await run('A', 'one');
+    server.askApproval('A', a.turnId, 'here', 'Bash', rule);
+    expect(store.active()!.interactions).toMatchObject([{ rule }]);
+    await store.approve(a.key, 'here', 'always');
+    expect(store.active()!.messages.at(-1)).toMatchObject({
+      text: `Always allowed in this project · ${rule}`,
+    });
+
+    await store.open('B');
+    const item = { ...approvalItem('C', 'turn-x', 'there'), rule };
+    await expect(store.resolve(item, { decision: 'always' })).resolves.toBeNull();
+    expect(server.sent('approval/respond')).toMatchObject([
+      { requestId: 'here', decision: 'always', rule },
+      { requestId: 'there', decision: 'always', rule },
+    ]);
+  });
+
+  it('does not send a rule with a single approval', async () => {
+    const a = await run('A', 'one');
+    server.askApproval('A', a.turnId, 'here', 'Bash', rule);
+    await store.approve(a.key, 'here', 'allow');
+    expect(server.sent('approval/respond')[0]).not.toHaveProperty('rule');
   });
 });
 

@@ -51,7 +51,12 @@ export interface TurnExecutionArgs {
     reasoningTokens?: number;
     cacheReadTokens?: number;
   }) => void;
-  requestApproval: (toolName: string, reason: string) => Promise<'allow' | 'deny' | 'always'>;
+  /** Resolves to `always` only when `rule` was offered and the client confirmed it. */
+  requestApproval: (
+    toolName: string,
+    reason: string,
+    rule?: string,
+  ) => Promise<'allow' | 'deny' | 'always'>;
   requestUserInput: (request: {
     question: string;
     options: Array<{ label: string; description: string }>;
@@ -110,6 +115,8 @@ type PendingInteraction =
       kind: 'approval';
       threadId: string;
       turnId: string;
+      /** The rule offered with it, if any. */
+      rule: string | undefined;
       resolve: (decision: 'allow' | 'deny' | 'always') => void;
     }
   | {
@@ -551,8 +558,8 @@ export class AppServer {
             usage,
           });
         },
-        requestApproval: (toolName, reason) =>
-          this.requestApproval(traceId, thread.id, turn.id, toolName, reason),
+        requestApproval: (toolName, reason, rule) =>
+          this.requestApproval(traceId, thread.id, turn.id, toolName, reason, rule),
         requestUserInput: (request) => this.requestUserInput(traceId, thread.id, turn.id, request),
       });
       if (controller.signal.aborted) {
@@ -622,6 +629,7 @@ export class AppServer {
     turnId: string,
     toolName: string,
     reason: string,
+    rule?: string,
   ): Promise<'allow' | 'deny' | 'always'> {
     const requestId = this.nextInteractionId();
     const response = new Promise<'allow' | 'deny' | 'always'>((resolve) => {
@@ -629,6 +637,7 @@ export class AppServer {
         kind: 'approval',
         threadId,
         turnId,
+        rule,
         resolve,
       });
     });
@@ -640,8 +649,9 @@ export class AppServer {
       requestId,
       toolName,
       reason,
+      rule,
     });
-    this.attention?.approval(requestId, turnId, this.now(), toolName, reason);
+    this.attention?.approval(requestId, turnId, this.now(), toolName, reason, rule);
     return response;
   }
 
@@ -683,7 +693,9 @@ export class AppServer {
       throw new RequestValidationError('decision is invalid');
     }
     this.settleInteraction(requiredId(params, 'requestId'));
-    interaction.resolve(decision);
+    // Only a client that showed the rule can send it back.
+    const confirmed = interaction.rule !== undefined && params.rule === interaction.rule;
+    interaction.resolve(decision === 'always' && !confirmed ? 'allow' : decision);
     return { accepted: true };
   }
 

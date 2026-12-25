@@ -19,10 +19,10 @@ use app_server::{
     app_server_send, app_server_start, app_server_status, app_server_stop, AppServerState,
 };
 use commands::{
-    append_allow_matcher, cli_path, credential_status, get_app_info, get_settings_path,
+    cli_path, credential_status, get_app_info, get_settings_path,
     list_plugins, list_sessions, list_skills, load_keybindings, load_settings_file, open_url,
-    save_credentials, save_keybindings, save_settings_file, session_archive, session_delete,
-    session_read, session_set_title,
+    save_credentials, save_keybindings, save_provider_key, save_settings_file, session_archive,
+    session_delete, session_read, session_set_title,
 };
 use file_preview::tool_read;
 use snapshots::session_snapshots;
@@ -47,10 +47,10 @@ pub fn run() {
             app_server_status,
             credential_status,
             save_credentials,
+            save_provider_key,
             load_settings_file,
             save_settings_file,
             get_settings_path,
-            append_allow_matcher,
             load_keybindings,
             save_keybindings,
             session_read,

@@ -34,6 +34,12 @@ pub fn save_credentials(creds: Credentials) -> Result<(), String> {
     credentials::write(&creds)
 }
 
+/// Store the key of a provider other than DeepSeek; no key removes it.
+#[tauri::command]
+pub fn save_provider_key(provider: String, api_key: Option<String>) -> Result<(), String> {
+    credentials::write_provider_key(&provider, api_key.as_deref())
+}
+
 #[tauri::command]
 pub fn load_settings_file() -> Result<serde_json::Value, String> {
     settings::read_user()
@@ -74,46 +80,6 @@ pub fn save_keybindings(value: serde_json::Value) -> Result<(), String> {
     let path = dir.join("keybindings.json");
     let raw = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
     std::fs::write(&path, raw).map_err(|e| format!("write {}: {}", path.display(), e))
-}
-
-/// Append a matcher string to permissions.allow[] in ~/.deepcode/settings.json,
-/// creating the file (and the permissions object) if needed. Idempotent.
-///
-/// Called from the renderer when the user clicks "Always allow" on an
-/// inline permission prompt. We deliberately target USER-level settings
-/// (not project-local) because the renderer doesn't have a stable cwd
-/// concept — the user can later tighten the rule by editing the file.
-#[tauri::command]
-pub fn append_allow_matcher(matcher: String) -> Result<(), String> {
-    let trimmed = matcher.trim();
-    if trimmed.is_empty() {
-        return Ok(());
-    }
-    let mut value = settings::read_user()?;
-    // Ensure `permissions.allow` is an array.
-    if !value.is_object() {
-        value = serde_json::json!({});
-    }
-    let obj = value.as_object_mut().unwrap();
-    let perms = obj
-        .entry("permissions".to_string())
-        .or_insert_with(|| serde_json::json!({}));
-    if !perms.is_object() {
-        *perms = serde_json::json!({});
-    }
-    let perms_obj = perms.as_object_mut().unwrap();
-    let allow = perms_obj
-        .entry("allow".to_string())
-        .or_insert_with(|| serde_json::json!([]));
-    if !allow.is_array() {
-        *allow = serde_json::json!([]);
-    }
-    let arr = allow.as_array_mut().unwrap();
-    let exists = arr.iter().any(|v| v.as_str() == Some(trimmed));
-    if !exists {
-        arr.push(serde_json::Value::String(trimmed.to_string()));
-    }
-    settings::write_user(&value)
 }
 
 /// Read a session's JSONL and return its message lines (skipping the
@@ -214,8 +180,7 @@ fn ensure_canonical_session(dir: &std::path::Path, id: &str) -> Result<PathBuf, 
     let temp = dir.join(format!("{id}.v1.{}.tmp", std::process::id()));
     std::fs::write(&temp, lines.join("\n") + "\n")
         .map_err(|e| format!("write {}: {}", temp.display(), e))?;
-    std::fs::rename(&temp, &canonical)
-        .map_err(|e| format!("rename {}: {}", temp.display(), e))?;
+    std::fs::rename(&temp, &canonical).map_err(|e| format!("rename {}: {}", temp.display(), e))?;
     Ok(canonical)
 }
 
@@ -298,10 +263,7 @@ fn derive_session_title(path: &std::path::Path) -> Option<String> {
         // First user message → title. Desktop tags type:"message"; CLI/headless
         // sessions write bare {role,content} with no type — accept both.
         let is_msg = line_type == Some("message") || line_type.is_none();
-        if is_msg
-            && v.get("role").and_then(|r| r.as_str()) == Some("user")
-            && from_user.is_none()
-        {
+        if is_msg && v.get("role").and_then(|r| r.as_str()) == Some("user") && from_user.is_none() {
             if let Some(content) = v.get("content").and_then(|c| c.as_array()) {
                 for block in content {
                     if block.get("type").and_then(|t| t.as_str()) == Some("text") {
@@ -330,7 +292,8 @@ pub fn session_set_title(id: String, title: String) -> Result<(), String> {
     let dir = home.join(".deepcode").join("sessions");
     let _lock = SessionWriterLock::acquire(&dir, &id)?;
     let path = ensure_canonical_session(&dir, &id)?;
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("read {}: {}", path.display(), e))?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|e| format!("read {}: {}", path.display(), e))?;
     let trimmed = title.trim();
     let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
     let mut updated = false;
@@ -366,7 +329,11 @@ fn clean_title(raw: &str) -> String {
             s = s[end + "</system-reminder>".len()..].trim_start();
         }
     }
-    let first_line = s.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    let first_line = s
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
     const MAX: usize = 48;
     let chars: Vec<char> = first_line.chars().collect();
     if chars.len() > MAX {
@@ -447,7 +414,11 @@ pub fn session_delete(id: String) -> Result<(), String> {
     };
     let dir = home.join(".deepcode").join("sessions");
     let mut removed = false;
-    for name in [format!("{id}.v1.jsonl"), format!("{id}.jsonl"), format!("{id}.meta.json")] {
+    for name in [
+        format!("{id}.v1.jsonl"),
+        format!("{id}.jsonl"),
+        format!("{id}.meta.json"),
+    ] {
         let path = dir.join(name);
         match std::fs::remove_file(&path) {
             Ok(()) => removed = true,
@@ -455,7 +426,11 @@ pub fn session_delete(id: String) -> Result<(), String> {
             Err(error) => return Err(format!("delete {}: {}", path.display(), error)),
         }
     }
-    if removed { Ok(()) } else { Err(format!("session not found: {id}")) }
+    if removed {
+        Ok(())
+    } else {
+        Err(format!("session not found: {id}"))
+    }
 }
 
 /// Archive a session by moving its JSONL into sessions/archived/ — excluded from
@@ -471,7 +446,11 @@ pub fn session_archive(id: String) -> Result<(), String> {
     std::fs::create_dir_all(&archived)
         .map_err(|e| format!("mkdir {}: {}", archived.display(), e))?;
     let mut moved = false;
-    for name in [format!("{id}.v1.jsonl"), format!("{id}.jsonl"), format!("{id}.meta.json")] {
+    for name in [
+        format!("{id}.v1.jsonl"),
+        format!("{id}.jsonl"),
+        format!("{id}.meta.json"),
+    ] {
         let from = dir.join(&name);
         let to = archived.join(&name);
         match std::fs::rename(&from, &to) {
@@ -480,7 +459,11 @@ pub fn session_archive(id: String) -> Result<(), String> {
             Err(error) => return Err(format!("archive {}: {}", from.display(), error)),
         }
     }
-    if moved { Ok(()) } else { Err(format!("session not found: {id}")) }
+    if moved {
+        Ok(())
+    } else {
+        Err(format!("session not found: {id}"))
+    }
 }
 
 /// Path to the `deepcode` CLI so the GUI can drop users into it for advanced
@@ -654,7 +637,11 @@ pub fn collect_plugins(home: &std::path::Path) -> Vec<PluginInfo> {
         .and_then(|p| p.as_object())
         .map(|o| o.keys().cloned().collect())
         .unwrap_or_default();
-    let disabled = string_set(read_json(&dc.join("settings.json")).get("disabledPlugins").unwrap_or(&serde_json::Value::Null));
+    let disabled = string_set(
+        read_json(&dc.join("settings.json"))
+            .get("disabledPlugins")
+            .unwrap_or(&serde_json::Value::Null),
+    );
 
     let mut out: Vec<PluginInfo> = Vec::new();
     let Ok(entries) = std::fs::read_dir(dc.join("plugins")) else {
@@ -741,7 +728,10 @@ mod contract_tests {
         .unwrap();
         let k = keys(&v);
         assert!(k.contains(&"home_dir".to_string()), "got {k:?}");
-        assert!(!k.contains(&"homeDir".to_string()), "camelCase leaked: {k:?}");
+        assert!(
+            !k.contains(&"homeDir".to_string()),
+            "camelCase leaked: {k:?}"
+        );
     }
 
     #[test]
@@ -758,10 +748,16 @@ mod contract_tests {
         })
         .unwrap();
         let k = keys(&v);
-        assert!(k.contains(&"contributedHookEvents".to_string()), "got {k:?}");
+        assert!(
+            k.contains(&"contributedHookEvents".to_string()),
+            "got {k:?}"
+        );
         assert!(k.contains(&"sourceHash".to_string()), "got {k:?}");
         assert!(k.contains(&"trustedBy".to_string()), "got {k:?}");
-        assert!(!k.contains(&"source_hash".to_string()), "snake leaked: {k:?}");
+        assert!(
+            !k.contains(&"source_hash".to_string()),
+            "snake leaked: {k:?}"
+        );
     }
 
     #[test]
@@ -898,7 +894,10 @@ mod contract_tests {
         })
         .unwrap();
         let k = keys(&v);
-        assert!(k.contains(&"name".to_string()) && k.contains(&"source".to_string()), "got {k:?}");
+        assert!(
+            k.contains(&"name".to_string()) && k.contains(&"source".to_string()),
+            "got {k:?}"
+        );
     }
 
     #[test]
@@ -924,7 +923,10 @@ mod contract_tests {
         std::fs::remove_dir_all(&root).ok();
 
         // sorted by name → alpha(user), mid(project), zeta(builtin)
-        assert_eq!(rows.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["alpha", "mid", "zeta"]);
+        assert_eq!(
+            rows.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            vec!["alpha", "mid", "zeta"]
+        );
         assert_eq!(rows[0].source, "user");
         assert_eq!(rows[2].source, "builtin");
         assert!(rows[2].body.contains("body-zeta"));
@@ -944,7 +946,10 @@ mod contract_tests {
         assert!(k.contains(&"size_bytes".to_string()), "got {k:?}");
         assert!(k.contains(&"updated_at_secs".to_string()), "got {k:?}");
         assert!(k.contains(&"title".to_string()), "got {k:?}");
-        assert!(!k.contains(&"sizeBytes".to_string()), "camelCase leaked: {k:?}");
+        assert!(
+            !k.contains(&"sizeBytes".to_string()),
+            "camelCase leaked: {k:?}"
+        );
     }
 
     #[test]
@@ -971,7 +976,11 @@ mod contract_tests {
         // A manual title on the meta header wins over the first user message.
         let p1 = dir.join(format!("dc-title-{pid}-a.jsonl"));
         let mut f = std::fs::File::create(&p1).unwrap();
-        writeln!(f, r#"{{"type":"session_meta","id":"x","title":"My Custom Name"}}"#).unwrap();
+        writeln!(
+            f,
+            r#"{{"type":"session_meta","id":"x","title":"My Custom Name"}}"#
+        )
+        .unwrap();
         writeln!(
             f,
             r#"{{"type":"message","role":"user","content":[{{"type":"text","text":"the prompt"}}]}}"#

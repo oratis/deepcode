@@ -4,7 +4,13 @@ DeepCode 默认使用原生引擎。此分支新增 Kimi、GLM 的 OpenAI Chat C
 
 ## 原生引擎配置
 
-密钥放在后端进程的环境中，不写进项目配置或 renderer：
+密钥可以存在本机，也可以放在后端进程的环境变量里，不写进项目配置。桌面端在 Settings → Models 按 provider 保存，写入 `~/.deepcode/credentials.json`（仅当前用户可读）：
+
+```json
+{ "providers": { "kimi": { "apiKey": "<your-kimi-api-key>" } } }
+```
+
+环境变量优先于已存的密钥，适合 CLI：
 
 ```bash
 export MOONSHOT_API_KEY="<your-kimi-api-key>"
@@ -13,7 +19,7 @@ deepcode --model kimi-k2.5
 deepcode --model glm-4.7 -p "概括这个项目" --mode plan
 ```
 
-`/model kimi-k2.5`、`/model glm-4.7` 支持在原生会话内切换。DeepSeek 继续支持 `DEEPSEEK_API_KEY`、`DEEPSEEK_AUTH_TOKEN` 和既有 Keychain/凭证文件。DeepSeek 的解析优先级为成功的 `apiKeyHelper` → 环境变量 → 已存凭证；Kimi/GLM 不会读取 legacy helper/store。缺少对应密钥时明确失败。
+`/model kimi-k2.5`、`/model glm-4.7` 支持在原生会话内切换。DeepSeek 继续支持 `DEEPSEEK_API_KEY`、`DEEPSEEK_AUTH_TOKEN` 和既有 Keychain/凭证文件。DeepSeek 的解析优先级为成功的 `apiKeyHelper` → 环境变量 → 已存凭证；Kimi/GLM 只读各自的环境变量和 `providers` 下各自的密钥，不会读取 DeepSeek 的 helper、密钥或地址。缺少对应密钥时明确失败。
 
 在用户 `~/.deepcode/settings.json` 中设置默认项，或使用 `deepcode --settings /absolute/path/settings.json`：
 
@@ -41,7 +47,7 @@ deepcode --model glm-4.7 -p "概括这个项目" --mode plan
 
 不同区域、国际端点或 Coding Plan 必须显式配置该产品对应的 URL 和密钥环境变量名，不能混用套餐凭证。OpenAI 与 Anthropic 端点分别配置，不自动改写 URL。端点须 HTTPS；仅本机 loopback 测试可 HTTP。不可信项目的 `engine/provider/providers/model/baseURL` 会被 trust gate 移除，保留用户级配置。
 
-桌面、VS Code/LSP 的 app-server 使用同一后端 resolver。桌面模型菜单读取共享预设，也允许 `/model` 输入自定义 ID；自定义 profile 的 UI 上下文标签暂不反映后端覆盖值。桌面进程必须实际继承密钥环境变量；本次没有新增前端密钥存储表单。
+桌面、VS Code/LSP 的 app-server 使用同一后端 resolver。桌面模型菜单读取共享预设，也允许 `/model` 输入自定义 ID；自定义 profile 的 UI 上下文标签暂不反映后端覆盖值。从访达启动的桌面应用通常没有 shell 的环境变量，请用 Settings → Models。密钥交给 Rust 后端写入，renderer 之后只能知道“有没有”，读不回内容。
 
 ## Claude Agent SDK 实验引擎
 

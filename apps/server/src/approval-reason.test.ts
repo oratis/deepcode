@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { approvalReason } from './approval-reason.js';
+import { approvalReason, approvalRule } from './approval-reason.js';
 
 describe('approvalReason', () => {
   it.each([
@@ -52,5 +52,14 @@ describe('approvalReason', () => {
   it('leaves a payment’s own text alone', () => {
     const reason = 'Pay 0.01 USDC\nto 0xabc';
     expect(approvalReason('payment.send', { url: 'https://a.test' }, reason)).toBe(reason);
+  });
+});
+
+describe('approvalRule', () => {
+  it('offers only a rule that a client can show in full and as it is', () => {
+    expect(approvalRule('Bash', { command: 'npm test' })).toBe('Bash(=npm test)');
+    for (const command of ['ls\nrm -rf ~', 'ls \u202egnp.txt', 'ls\u200b', 'a'.repeat(5_000)])
+      expect(approvalRule('Bash', { command })).toBeUndefined();
+    expect(approvalRule('payment.send', { url: 'https://a.test' })).toBeUndefined();
   });
 });

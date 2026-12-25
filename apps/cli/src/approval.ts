@@ -47,7 +47,7 @@ export function approvalPrompt(deps: ApprovalPromptDeps): ApprovalCallback {
       try {
         const { localPath } = settingsPaths({ cwd });
         await appendAllowMatcher(localPath, toolName);
-        output.write(`     ✓ Added "${toolName}" to ${localPath} permissions.allow\n`);
+        output.write(`     ✓ Added "${toolName}" to ${localPath} permissions.alwaysAllow\n`);
       } catch (err) {
         output.write(`     ⚠ Could not persist always-allow: ${(err as Error).message}\n`);
       }
