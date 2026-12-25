@@ -8,6 +8,7 @@
 //   │ <body — output or diff>                       │  ← tc-body
 //   └──────────────────────────────────────────────┘
 
+import { t } from '../lib/i18n.js';
 import { useId, useState, type ReactNode, type JSX } from 'react';
 import { Badge, type BadgeKind } from './Badge.js';
 
@@ -55,7 +56,7 @@ export function ToolCard({
           className="name tc-disclose"
           aria-expanded={open}
           aria-controls={detailId}
-          aria-label={`${open ? 'Hide' : 'Show'} ${name} details`}
+          aria-label={t(open ? 'Hide {name} details' : 'Show {name} details', { name })}
           onClick={() => setExpanded(!open)}
         >
           <span aria-hidden="true">{open ? '▾' : '▸'}</span> {name}
@@ -65,7 +66,7 @@ export function ToolCard({
             <button
               type="button"
               className="target tc-open"
-              title="Open preview in the file panel"
+              title={t('Open preview in the file panel')}
               onClick={onOpen}
             >
               {target} <span className="tc-open-caret">›</span>

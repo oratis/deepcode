@@ -3,6 +3,7 @@
 // Sits absolute-positioned above the composer toolbar (opens upward so
 // it doesn't get clipped by the chat-stream above the composer).
 
+import { t } from '../lib/i18n.js';
 import { useEffect, useRef, useState, type JSX } from 'react';
 
 export interface PlusMenuItem {
@@ -45,7 +46,7 @@ export function PlusMenu({ items, disabled }: PlusMenuProps): JSX.Element {
         className="icon-btn"
         onClick={() => !disabled && setOpen((o) => !o)}
         disabled={disabled}
-        title="Attach / commands / memory"
+        title={t('Attach / commands / memory')}
       >
         +
       </button>

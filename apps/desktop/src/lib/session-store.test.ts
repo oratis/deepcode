@@ -240,18 +240,27 @@ describe('conversations side by side', () => {
       type: 'usage.updated',
       threadId: 'A',
       turnId: a.turnId,
-      usage: { inputTokens: 900, outputTokens: 30 },
+      usage: {
+        model: 'deepseek-chat',
+        inputTokens: 900,
+        outputTokens: 30,
+        cacheReadTokens: 600,
+      },
     });
     server.end('A');
     server.say('B', b.turnId, 'b-last');
 
     expect(spoken(store.byThread('A'))).toBe('a-alpha a-beta a-gamma ');
     expect(spoken(store.byThread('B'))).toBe('b-alpha b-beta b-gamma b-last');
-    expect(store.byThread('A')).toMatchObject({ busy: false, usage: { inputTokens: 900 } });
+    expect(store.byThread('A')).toMatchObject({
+      busy: false,
+      contextTokens: 930,
+      spent: { inputTokens: 900, cacheReadTokens: 600, outputTokens: 30 },
+    });
     expect(store.byThread('B')).toMatchObject({
       busy: true,
-      usage: { inputTokens: 0 },
-      costYuan: 0,
+      contextTokens: 0,
+      spent: { inputTokens: 0, costYuan: 0 },
     });
   });
 

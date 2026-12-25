@@ -419,7 +419,7 @@ describe('threadToMsgs', () => {
     expect(text).toContain('the first');
     expect(text).toContain('src/a.ts:4');
     expect(text).toContain('Null crash');
-    expect(text).toContain('review apply');
+    expect(text).toContain('Review changes applied · findings: 1');
     expect(text).toContain('a summary of its older part');
     expect(text).toContain('provider timed out');
     expect(msgs.at(-1)).toMatchObject({ level: 'error' });

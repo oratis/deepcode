@@ -7,11 +7,16 @@
  * Color naming follows the spec:
  *   --brand        DeepSeek blue
  *   --brand-deep   hover / pressed
- *   --brand-soft   tinted backgrounds (chips, active rows)
+ *   --brand-tint   tinted backgrounds (chips, active rows)
  *   --accent       success / running mint
- *   --bg-0..3      dark surfaces (default: dark mode)
+ *   --bg-0..3      surfaces, from the page to what lies on it
  *   --line/-soft   borders
  *   --text-0..3    text foreground tiers
+ *   --*-ink        text in that color, on a tint of it
+ *   --*-rgb        its channels, for tints: rgb(var(--error-rgb) / 12%)
+ *
+ * Every color with a meaning is a variable, set twice: for the dark theme and,
+ * further down, for the light one. lib/appearance.ts chooses.
  */
 
 :root {
@@ -19,12 +24,26 @@
   /* Brand */
   --brand: #4d6bfe;
   --brand-deep: #2f49d1;
-  --brand-soft: #e8edff;
-  --brand-tint: rgba(77, 107, 254, 0.12);
-  --brand-line: rgba(77, 107, 254, 0.25);
+  --brand-rgb: 77 107 254;
+  --brand-tint: rgb(var(--brand-rgb) / 12%);
+  --brand-line: rgb(var(--brand-rgb) / 25%);
+  --brand-ink: #b4c2ff;
+  --focus: #8fa2ff;
   --accent: #14e4a2;
+  --accent-rgb: 20 228 162;
   --warn: #ffb020;
+  --warn-rgb: 255 176 32;
+  --warn-ink: #ffd18a;
+  --warn-bg: #201e19;
+  --warn-line: #6a5430;
   --error: #ff5470;
+  --error-rgb: 255 84 112;
+  --error-ink: #ff9aaa;
+  --error-bg: #291923;
+  --ok: #3fb950;
+  --ok-rgb: 63 185 80;
+  --violet: #c7a8ff;
+  --stop: #ad3e56;
 
   /* Dark neutrals (the default) */
   --bg-0: #0b0d12;
@@ -33,15 +52,55 @@
   --bg-3: #1f2532;
   --line: #262c3a;
   --line-soft: #1b2030;
+  --line-strong: #394258;
   --text-0: #f2f4f8;
   --text-1: #c7ccd8;
   --text-2: #8a92a4;
-  --text-3: #5b6376;
+  --text-3: #8992a5;
 
   --radius-sm: 6px;
   --radius: 10px;
   --radius-lg: 16px;
   --shadow: 0 10px 40px -10px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.03) inset;
+  --side-shadow: -16px 0 40px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --brand: #3f5bea;
+  --brand-rgb: 63 91 234;
+  --brand-ink: #2f45c4;
+  --focus: #3f5bea;
+  --accent: #0a7a56;
+  --accent-rgb: 10 160 112;
+  --warn: #945700;
+  --warn-rgb: 214 138 0;
+  --warn-ink: #7a4800;
+  --warn-bg: #fff8ea;
+  --warn-line: #dfb96c;
+  --error: #c71f45;
+  --error-rgb: 214 40 80;
+  --error-ink: #a81638;
+  --error-bg: #fdeef1;
+  --ok: #1a7f37;
+  --ok-rgb: 26 150 60;
+  --violet: #6a3bbf;
+  --stop: #b92f4c;
+
+  --bg-0: #f2f4f8;
+  --bg-1: #ffffff;
+  --bg-2: #f7f8fb;
+  --bg-3: #e8ebf2;
+  --line: #d5dae5;
+  --line-soft: #e5e8ef;
+  --line-strong: #b3bbcb;
+  --text-0: #161a24;
+  --text-1: #333a4a;
+  --text-2: #535b6f;
+  --text-3: #5f677a;
+
+  --shadow: 0 10px 32px -12px rgba(20, 28, 60, 0.28);
+  --side-shadow: -12px 0 32px rgba(20, 28, 60, 0.14);
 }
 
 * {
@@ -202,19 +261,19 @@ select {
   font-family: 'Inter', sans-serif;
 }
 .badge-ok {
-  background: rgba(20, 228, 162, 0.15);
-  color: #0aa876;
+  background: rgb(var(--accent-rgb) / 15%);
+  color: var(--accent);
 }
 .badge-warn {
-  background: rgba(255, 176, 32, 0.15);
-  color: #b8770d;
+  background: rgb(var(--warn-rgb) / 15%);
+  color: var(--warn);
 }
 .badge-info {
   background: var(--brand-tint);
-  color: #b4c2ff;
+  color: var(--brand-ink);
 }
 .badge-err {
-  background: rgba(255, 84, 112, 0.15);
+  background: rgb(var(--error-rgb) / 15%);
   color: var(--error);
 }
 
@@ -316,7 +375,7 @@ select {
   margin: 4px 0 8px;
   padding: 9px;
   background: var(--brand-tint);
-  color: #b4c2ff;
+  color: var(--brand-ink);
   border: 1px dashed var(--brand-line);
   border-radius: var(--radius-sm);
   font-size: 12px;
@@ -329,7 +388,7 @@ select {
   padding-inline: 12px;
 }
 .sidebar .new-btn:hover {
-  background: rgba(77, 107, 254, 0.18);
+  background: rgb(var(--brand-rgb) / 18%);
 }
 /* Session search (Claude-Code-style filter) */
 .sidebar .sb-search {
@@ -450,7 +509,7 @@ select {
 }
 .sidebar .item.active {
   background: var(--brand-tint);
-  color: #b4c2ff;
+  color: var(--brand-ink);
   border-color: var(--brand-line);
 }
 .sidebar .item .dot {
@@ -506,7 +565,7 @@ select {
   filter: none;
 }
 .sidebar .item .row-act.danger:hover {
-  background: rgba(255, 84, 112, 0.18);
+  background: rgb(var(--error-rgb) / 18%);
 }
 
 /* ──────────────────────────────────────────────────────────────────── */
@@ -677,7 +736,7 @@ select {
 }
 .inspector .todo-item.active .check {
   border-color: var(--brand);
-  background: rgba(77, 107, 254, 0.2);
+  background: rgb(var(--brand-rgb) / 20%);
 }
 .inspector .todo-item.active .label {
   color: var(--text-0);
@@ -776,8 +835,8 @@ select {
   background: var(--bg-1);
 }
 .set-nav .nav-item.active {
-  background: rgba(77, 107, 254, 0.12);
-  color: #b4c2ff;
+  background: rgb(var(--brand-rgb) / 12%);
+  color: var(--brand-ink);
 }
 .set-nav .nav-item .ico {
   width: 16px;
@@ -903,7 +962,7 @@ select {
 }
 .msg .content code {
   background: var(--bg-3);
-  color: #b4c2ff;
+  color: var(--brand-ink);
   padding: 1px 5px;
   border-radius: 4px;
   font-size: 12.5px;
@@ -928,7 +987,7 @@ select {
   border-bottom: 1px solid var(--line);
 }
 .tool-card .tc-head .name {
-  color: #c7a8ff;
+  color: var(--violet);
   font-weight: 600;
 }
 .tool-card .tc-head .target {
@@ -953,7 +1012,7 @@ select {
 }
 .tool-card .tc-head .tc-open:hover {
   background: var(--brand-tint);
-  color: #b4c2ff;
+  color: var(--brand-ink);
 }
 .tool-card .tc-head .tc-open .tc-open-caret {
   color: var(--text-3);
@@ -1128,21 +1187,21 @@ select {
 }
 .composer .mic-btn.recording {
   color: var(--error);
-  background: rgba(255, 84, 112, 0.12);
-  border-color: rgba(255, 84, 112, 0.4);
+  background: rgb(var(--error-rgb) / 12%);
+  border-color: rgb(var(--error-rgb) / 40%);
   animation: mic-pulse 1.2s ease-in-out infinite;
 }
 .composer .mic-btn.transcribing {
-  color: #b4c2ff;
+  color: var(--brand-ink);
   border-color: var(--brand-line);
 }
 @keyframes mic-pulse {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(255, 84, 112, 0.4);
+    box-shadow: 0 0 0 0 rgb(var(--error-rgb) / 40%);
   }
   50% {
-    box-shadow: 0 0 0 4px rgba(255, 84, 112, 0);
+    box-shadow: 0 0 0 4px rgb(var(--error-rgb) / 0%);
   }
 }
 .composer .voice-error {
@@ -1158,19 +1217,19 @@ select {
   font-family: 'Inter', sans-serif;
 }
 .composer .mode-badge.bypass {
-  background: rgba(255, 84, 112, 0.12);
+  background: rgb(var(--error-rgb) / 12%);
   color: var(--error);
-  border: 1px solid rgba(255, 84, 112, 0.3);
+  border: 1px solid rgb(var(--error-rgb) / 30%);
 }
 .composer .mode-badge.default {
   background: var(--brand-tint);
-  color: #b4c2ff;
+  color: var(--brand-ink);
   border: 1px solid var(--brand-line);
 }
 .composer .mode-badge.plan {
-  background: rgba(255, 176, 32, 0.12);
+  background: rgb(var(--warn-rgb) / 12%);
   color: var(--warn);
-  border: 1px solid rgba(255, 176, 32, 0.3);
+  border: 1px solid rgb(var(--warn-rgb) / 30%);
 }
 .composer .spacer {
   flex: 1;
@@ -1251,10 +1310,10 @@ select {
 }
 .composer .vim-chip.normal {
   background: var(--brand-tint);
-  color: #b4c2ff;
+  color: var(--brand-ink);
 }
 .composer .vim-chip.visual {
-  background: rgba(255, 84, 112, 0.12);
+  background: rgb(var(--error-rgb) / 12%);
   color: var(--error);
 }
 
@@ -1265,7 +1324,7 @@ select {
 .onboarding {
   min-height: 100vh;
   background:
-    radial-gradient(ellipse at top, rgba(77, 107, 254, 0.15) 0%, transparent 50%), var(--bg-0);
+    radial-gradient(ellipse at top, rgb(var(--brand-rgb) / 15%) 0%, transparent 50%), var(--bg-0);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1285,9 +1344,9 @@ select {
   border: 1px solid var(--line);
   border-radius: 999px;
   font-weight: 600;
-  color: #b4c2ff;
+  color: var(--brand-ink);
   margin-bottom: 32px;
-  box-shadow: 0 4px 20px -8px rgba(77, 107, 254, 0.4);
+  box-shadow: 0 4px 20px -8px rgb(var(--brand-rgb) / 40%);
 }
 .onboarding h1 {
   font-size: 44px;
@@ -1327,7 +1386,7 @@ select {
   color: var(--text-3);
 }
 .onboarding form .hint a {
-  color: #b4c2ff;
+  color: var(--brand-ink);
 }
 .onboarding form .actions {
   margin-top: 18px;
@@ -1338,8 +1397,8 @@ select {
 .onboarding form .error {
   margin-top: 12px;
   padding: 8px 12px;
-  background: rgba(255, 84, 112, 0.12);
-  border: 1px solid rgba(255, 84, 112, 0.3);
+  background: rgb(var(--error-rgb) / 12%);
+  border: 1px solid rgb(var(--error-rgb) / 30%);
   color: var(--error);
   border-radius: var(--radius-sm);
   font-size: 12px;
@@ -1636,14 +1695,14 @@ select {
   flex-shrink: 0;
 }
 .fp-dline.add {
-  background: rgba(20, 228, 162, 0.1);
+  background: rgb(var(--accent-rgb) / 10%);
 }
 .fp-dline.add .fp-sign,
 .fp-dline.add .fp-code {
   color: var(--accent);
 }
 .fp-dline.del {
-  background: rgba(255, 84, 112, 0.1);
+  background: rgb(var(--error-rgb) / 10%);
 }
 .fp-dline.del .fp-sign,
 .fp-dline.del .fp-code {
@@ -1669,13 +1728,13 @@ select {
   font-size: 11px;
 }
 .fp-dcell.del {
-  background: rgba(255, 84, 112, 0.1);
+  background: rgb(var(--error-rgb) / 10%);
 }
 .fp-dcell.del .fp-code {
   color: var(--error);
 }
 .fp-dcell.add {
-  background: rgba(20, 228, 162, 0.1);
+  background: rgb(var(--accent-rgb) / 10%);
 }
 .fp-dcell.add .fp-code {
   color: var(--accent);
@@ -1846,7 +1905,7 @@ select {
   border-radius: 8px;
   font-size: 11.5px;
   color: var(--error);
-  background: rgb(255 84 112 / 6%);
+  background: rgb(var(--error-rgb) / 6%);
 }
 .ch-section {
   padding: 10px 12px 14px;
@@ -1895,11 +1954,11 @@ select {
   letter-spacing: 0.04em;
 }
 .ch-prio.p0 {
-  background: rgb(255 84 112 / 16%);
+  background: rgb(var(--error-rgb) / 16%);
   color: var(--error);
 }
 .ch-prio.p1 {
-  background: rgb(255 176 32 / 16%);
+  background: rgb(var(--warn-rgb) / 16%);
   color: var(--warn);
 }
 .ch-finding-title {
@@ -1970,7 +2029,7 @@ select {
   font-family: var(--mono, ui-monospace, monospace);
 }
 .ch-stat.add {
-  color: var(--ok, #3fb950);
+  color: var(--ok);
 }
 .ch-stat.del {
   color: var(--error);
@@ -1994,10 +2053,10 @@ select {
   white-space: pre;
 }
 .ch-line.addition {
-  background: rgb(63 185 80 / 10%);
+  background: rgb(var(--ok-rgb) / 10%);
 }
 .ch-line.deletion {
-  background: rgb(255 84 112 / 10%);
+  background: rgb(var(--error-rgb) / 10%);
 }
 .ch-no {
   width: 34px;

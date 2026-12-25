@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n.js';
 import { useEffect, useRef, useState, type JSX } from 'react';
 import type { WorkspaceCreateParams } from '@deepcode/protocol';
 import { reasonOf } from '../lib/errors.js';
@@ -65,7 +66,7 @@ export function NewWorkspaceForm({
   return (
     <form
       className="ws-form"
-      aria-label="New workspace"
+      aria-label={t('New workspace')}
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
@@ -75,25 +76,29 @@ export function NewWorkspaceForm({
       }}
     >
       <p>
-        A separate folder and branch of {projectName(source)}. Your current files are not touched.
+        {t('A separate folder and branch of {project}. Your current files are not touched.', {
+          project: projectName(source),
+        })}
       </p>
-      {field('name', 'Task name', 'Optional')}
+      {field('name', t('Task name'), t('Optional'))}
       <details>
-        <summary>Branch and starting point</summary>
-        {field('branch', 'Branch', 'Optional')}
-        {field('baseRef', 'Start from', 'Optional, e.g. origin/main')}
+        <summary>{t('Branch and starting point')}</summary>
+        {field('branch', t('Branch'), t('Optional'))}
+        {field('baseRef', t('Start from'), t('Optional, e.g. origin/main'))}
       </details>
       {error && <p role="alert">{error}</p>}
       <div className="ws-form-actions">
         <button type="submit" disabled={creating}>
-          {creating ? 'Creating…' : 'Create and start'}
+          {creating ? t('Creating…') : t('Create and start')}
         </button>
         <button
           type="button"
-          title={creating ? 'It goes on; the workspace appears in the list when ready' : undefined}
+          title={
+            creating ? t('It goes on; the workspace appears in the list when ready') : undefined
+          }
           onClick={onClose}
         >
-          {creating ? 'Hide' : 'Cancel'}
+          {creating ? t('Hide') : t('Cancel')}
         </button>
       </div>
     </form>

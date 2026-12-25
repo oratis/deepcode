@@ -1,3 +1,4 @@
+import { t, type Phrase } from './i18n.js';
 import { MODEL_CATALOG, validModelId } from '@deepcode/core/dist/providers/catalog.js';
 // Slash commands the desktop can actually serve.
 //
@@ -22,7 +23,7 @@ export interface SlashCommand {
   name: string;
   /** Argument hint shown in the palette, e.g. `<tier>`. */
   args?: string;
-  summary: string;
+  summary: Phrase;
 }
 
 export const MODELS = MODEL_CATALOG.map((model) => model.id);
@@ -119,11 +120,14 @@ export function parseSlash(input: string): SlashAction | null {
     case '/model':
       return validModelId(arg)
         ? { kind: 'set-model', value: arg }
-        : { kind: 'error', message: `Usage: /model ${MODELS.join(' | ')}` };
+        : {
+            kind: 'error',
+            message: t('Usage: {usage}', { usage: `/model ${MODELS.join(' | ')}` }),
+          };
     case '/mode':
       return (MODES as string[]).includes(arg)
         ? { kind: 'set-mode', value: arg as AgentMode }
-        : { kind: 'error', message: `Usage: /mode ${MODES.join(' | ')}` };
+        : { kind: 'error', message: t('Usage: {usage}', { usage: `/mode ${MODES.join(' | ')}` }) };
     case '/plan':
       // Same switch /mode plan throws, one word shorter. A trailing prompt is
       // refused rather than silently dropped — type it as a normal message.
@@ -137,11 +141,14 @@ export function parseSlash(input: string): SlashAction | null {
     case '/effort':
       return (EFFORTS as string[]).includes(arg)
         ? { kind: 'set-effort', value: arg as Effort }
-        : { kind: 'error', message: `Usage: /effort ${EFFORTS.join(' | ')}` };
+        : {
+            kind: 'error',
+            message: t('Usage: {usage}', { usage: `/effort ${EFFORTS.join(' | ')}` }),
+          };
     default:
       return {
         kind: 'error',
-        message: `Unknown command ${command}. Type /help for the list.`,
+        message: t('Unknown command {command}. Type /help for the list.', { command }),
       };
   }
 }
@@ -151,15 +158,16 @@ export function helpText(): string {
   const width = Math.max(...DESKTOP_COMMANDS.map((c) => `${c.name} ${c.args ?? ''}`.trim().length));
   const rows = DESKTOP_COMMANDS.map((c) => {
     const left = `${c.name} ${c.args ?? ''}`.trim();
-    return `${left.padEnd(width)}  ${c.summary}`;
+    return `${left.padEnd(width)}  ${t(c.summary)}`;
   });
   return [
-    'Commands available in the desktop app:',
+    t('Commands available in the desktop app:'),
     '',
     ...rows,
     '',
-    'Commands that run on the host (/init, /compact, /rewind, /export, /todos …)',
-    'are CLI-only for now — run `deepcode` in this folder to use them.',
+    t(
+      'Commands that run on the host (/init, /compact, /rewind, /export, /todos …)\nare CLI-only for now — run `deepcode` in this folder to use them.',
+    ),
   ].join('\n');
 }
 
@@ -170,8 +178,8 @@ export function formatWorkspaceDiff(result: {
   files: Array<{ path: string; status: string; additions: number; deletions: number }>;
   truncated: boolean;
 }): string {
-  if (!result.repository) return 'Not a Git repository — nothing to diff.';
-  if (result.files.length === 0) return 'Working tree clean.';
+  if (!result.repository) return t('Not a Git repository — nothing to diff.');
+  if (result.files.length === 0) return t('Working tree clean.');
 
   const width = Math.max(...result.files.map((f) => f.path.length));
   const rows = result.files.map(
@@ -182,10 +190,12 @@ export function formatWorkspaceDiff(result: {
     { add: 0, del: 0 },
   );
   return [
-    `${result.files.length} changed file${result.files.length === 1 ? '' : 's'} ` +
-      `(+${totals.add} -${totals.del})`,
+    (result.files.length === 1
+      ? t('1 changed file')
+      : t('{count} changed files', { count: result.files.length })) +
+      ` (+${totals.add} -${totals.del})`,
     '',
     ...rows,
-    ...(result.truncated ? ['', 'Output truncated — the diff is larger than the cap.'] : []),
+    ...(result.truncated ? ['', t('Output truncated — the diff is larger than the cap.')] : []),
   ].join('\n');
 }

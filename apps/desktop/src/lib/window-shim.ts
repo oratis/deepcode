@@ -17,6 +17,7 @@ import {
   forkProtocolThread,
   getConfigDiagnostics,
   getOptionalCapabilities,
+  getUsageSummary,
   getWorkspaceStatus,
   installProtocolAgentEmitter,
   listAttention,
@@ -160,6 +161,7 @@ export function installTauriShim(): void {
         await acknowledgeAttention(id);
       },
     },
+    usage: getUsageSummary,
     plugins: {
       async list() {
         // Reads ~/.deepcode/plugins via the list_plugins Rust command (the

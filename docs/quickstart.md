@@ -121,8 +121,8 @@ For Apple Silicon Macs, download `DeepCode-0.5.3-arm64.dmg` from the [v0.5.3 rel
 ## Configure it
 
 Settings live in `~/.deepcode/settings.json` (user) and `<project>/.deepcode/
-settings.json` (project). The desktop app's **Settings** screen edits the same
-files (GUI or raw JSON). Common knobs: `model`, `effortLevel`, `permissions`
+settings.json` (project). The desktop app's **Settings** screen edits the
+user file (form or raw JSON). Common knobs: `model`, `effortLevel`, `permissions`
 (allow/ask/deny matchers), `mcpServers`, `hooks`.
 
 - **Project memory**: write a `DEEPCODE.md` in your repo — DeepCode reads it as
@@ -133,9 +133,15 @@ files (GUI or raw JSON). Common knobs: `model`, `effortLevel`, `permissions`
   approval adds a rule for this project only, to `permissions.alwaysAllow` in
   `.deepcode/settings.local.json`.
 - **Models**: the desktop app stores a key per provider under Settings → Models.
-- **Notifications and updates**: Settings → This app. If no notification appears,
-  allow DeepCode in System Settings → Notifications. These choices belong to the app
-  on this computer and are not in `settings.json`.
+- **Theme, language, notifications and updates**: Settings → This app. The interface
+  is in English or Simplified Chinese, and follows macOS unless you choose. If no
+  notification appears, allow DeepCode in System Settings → Notifications. These
+  choices belong to the app on this computer and are not in `settings.json`.
+- **Usage**: Settings → Usage adds up tokens and estimated cost by model, project and
+  day, for the sessions of the desktop app and the editors on this computer. It is an
+  estimate from list prices; your provider's bill is what counts.
+- **⌘K** in the desktop app finds sessions, commands and settings. Sessions that wait
+  for you come first.
 
 ---
 

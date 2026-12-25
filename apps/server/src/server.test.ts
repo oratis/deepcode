@@ -2,7 +2,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { ProtocolEvent, ProtocolRequest, ThreadSnapshot } from '@deepcode/protocol';
+import type {
+  InitializeResult,
+  ProtocolEvent,
+  ProtocolRequest,
+  ThreadSnapshot,
+} from '@deepcode/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AppServer, type TurnExecutor } from './server.js';
@@ -269,7 +274,7 @@ describe('AppServer', () => {
         publishDelta('assistant-stream', 'hel');
         publishToolStarted('tool-1', 'Read', { file_path: 'README.md' });
         publishToolCompleted('tool-1', { content: 'contents' });
-        publishUsage({ inputTokens: 1, outputTokens: 2 });
+        publishUsage({ model: 'main', inputTokens: 1, outputTokens: 2 });
         return {
           items: [{ type: 'assistant_message', payload: { text: 'hello' } }],
         };
@@ -321,6 +326,65 @@ describe('AppServer', () => {
         .every((event) => event.traceId === traceId),
     ).toBe(true);
     expect((read.result as { turns: Array<{ items: unknown[] }> }).turns[0]?.items).toHaveLength(2);
+  });
+
+  it('records what a turn used, per model, however it ends', async () => {
+    for (const end of ['completed', 'failed', 'thrown'] as const) {
+      const server = new AppServer({
+        executor: {
+          execute: async ({ publishUsage }) => {
+            const one = { model: 'main', inputTokens: 100, outputTokens: 20, cacheReadTokens: 40 };
+            publishUsage(one);
+            publishUsage({ ...one, model: 'helper', inputTokens: 900, aside: true });
+            publishUsage({ ...one, inputTokens: 130, reasoningTokens: 5 });
+            if (end === 'thrown') throw new Error('gone');
+            return { status: end };
+          },
+        },
+        ...deterministicOptions(),
+      });
+      await server.handle(request(1, 'thread/start', { cwd: '/workspace' }));
+      await server.handle(
+        request(2, 'turn/start', { threadId: 'thread-1', input: { text: 'hello' } }),
+      );
+      await server.waitForIdle();
+      const { result } = await server.handle(request(3, 'thread/read', { threadId: 'thread-1' }));
+      expect((result as ThreadSnapshot).turns[0]!.usage, end).toEqual({
+        models: [
+          {
+            model: 'main',
+            inputTokens: 230,
+            cacheReadTokens: 80,
+            outputTokens: 40,
+            reasoningTokens: 5,
+          },
+          {
+            model: 'helper',
+            inputTokens: 900,
+            cacheReadTokens: 40,
+            outputTokens: 20,
+            reasoningTokens: 0,
+          },
+        ],
+        // The helper's request says nothing about the conversation's own size.
+        contextTokens: 150,
+      });
+    }
+  });
+
+  it('serves a usage summary only where the host offers one', async () => {
+    const answer = { rows: [], unrecordedTurns: 3 };
+    const executor: TurnExecutor = { execute: async () => ({}) };
+    const offers = new AppServer({ executor, usage: async () => answer });
+    const without = new AppServer({ executor });
+    const initialized = async (server: AppServer) =>
+      (await server.handle(request(1, 'initialize', {}))).result as InitializeResult;
+    expect((await initialized(offers)).capabilities.usage).toBe(true);
+    expect((await initialized(without)).capabilities.usage).toBeUndefined();
+    expect((await offers.handle(request(2, 'usage/summary', {}))).result).toEqual(answer);
+    expect((await without.handle(request(2, 'usage/summary', {}))).error?.code).toBe(
+      'invalid_request',
+    );
   });
 
   it('interrupts the actual executor and emits one terminal event', async () => {

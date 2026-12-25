@@ -4,6 +4,7 @@
 import type {
   AttentionListResult,
   ConfigDiagnosticsResult,
+  UsageSummaryResult,
   WorkspaceArchiveResult,
   WorkspaceCreateParams,
   WorkspaceRecord,
@@ -88,6 +89,8 @@ export interface DeepCodeAPI {
     /** Clear a finished or failed item. */
     ack: (args: { id: string }) => Promise<void>;
   };
+  /** What the recorded turns used. Rejects where the server cannot say. */
+  usage: () => Promise<UsageSummaryResult>;
   plugins: {
     list: () => Promise<PluginRow[]>;
     install: (args: { spec: string }) => Promise<{ name: string; version: string }>;

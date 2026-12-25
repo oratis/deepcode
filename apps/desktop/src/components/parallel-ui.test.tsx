@@ -54,6 +54,7 @@ describe('without the optional capabilities', () => {
     renderToStaticMarkup(
       <Sidebar
         projectPath="/repo"
+        onFind={nothing}
         activeSessionId={null}
         statuses={{}}
         refreshKey={0}

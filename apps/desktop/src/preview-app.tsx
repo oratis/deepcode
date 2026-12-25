@@ -29,6 +29,10 @@ import {
   RUNNING_WORDS,
   previewWorkspace,
 } from './preview-parallel.js';
+import { applyTheme } from './lib/appearance.js';
+import { applyLanguage } from './lib/i18n.js';
+import { loadPreferences } from './lib/preferences.js';
+import { PREVIEW_USAGE } from './preview-usage.js';
 import './index.css';
 import './workspace.css';
 
@@ -206,6 +210,11 @@ const acknowledged = new Set<string>();
 /** What the backend was asked to show. */
 const notices: string[] = [];
 let waitingCount = 0;
+let windowTheme = '';
+let settingsFile: Record<string, unknown> = {
+  projectPath: '/Users/oratis/Projects/DeepCode/test',
+  statusLine: { type: 'command' },
+};
 let updateInstalled = false;
 /** Providers other than DeepSeek that have a key. */
 const storedKeys = new Set(['kimi']);
@@ -525,6 +534,7 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
           threadManagement: true,
           workspaceDiff: true,
           configDiagnostics: true,
+          usage: true,
           ...capabilities,
         },
       });
@@ -713,6 +723,9 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       if (turn && !deferInterrupt) await finishInterrupt(threadId);
       break;
     }
+    case 'usage/summary':
+      await respond(PREVIEW_USAGE);
+      break;
     case 'attention/list':
       await respond({ revision: attentionRevision, items: attentionItems() });
       break;
@@ -907,7 +920,7 @@ mockIPC(
         await handleProtocolRequest(JSON.parse(String(payload.message)) as ProtocolRequest);
         return null;
       case 'load_settings_file':
-        return { projectPath: '/Users/oratis/Projects/DeepCode/test' };
+        return structuredClone(settingsFile);
       case 'save_provider_key': {
         const { provider, apiKey } = args as { provider: string; apiKey: string | null };
         if (apiKey) storedKeys.add(provider);
@@ -953,12 +966,17 @@ mockIPC(
       case 'voice_stop':
         return 'add a dark mode toggle to the settings screen';
       case 'show_notice':
-        notices.push(String(payload.notice));
+        notices.push(`${payload.notice} ${payload.language}`);
         return null;
       case 'set_waiting_count':
         waitingCount = Number(payload.count);
         return null;
+      case 'set_window_theme':
+        windowTheme = `${payload.theme}:${payload.shown}`;
+        return null;
       case 'save_settings_file':
+        settingsFile = structuredClone(payload.value as Record<string, unknown>);
+        return null;
       case 'save_credentials':
       case 'session_set_title':
       case 'session_archive':
@@ -1027,6 +1045,12 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
     get waitingCount() {
       return waitingCount;
     },
+    get settingsFile() {
+      return structuredClone(settingsFile);
+    },
+    get windowTheme() {
+      return windowTheme;
+    },
     get protocolRequests() {
       return [...protocolRequests];
     },
@@ -1034,6 +1058,9 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
 });
 
 installTauriShim();
+const { theme, language } = loadPreferences();
+applyTheme(theme);
+applyLanguage(language);
 // Pretend a session is active so the file panel fetches the mock snapshots above.
 setActiveSessionId('preview-session');
 const rootEl = document.getElementById('root');

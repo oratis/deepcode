@@ -151,6 +151,8 @@ export interface SessionContext {
   costModel?: string | null;
   sessionId: string;
   sessions: SessionManager;
+  /** Input and output of the latest step: about what the next request starts with. */
+  contextTokens?: number;
   usage: {
     inputTokens: number;
     outputTokens: number;
@@ -406,7 +408,7 @@ export const ContextCommand: SlashCommand = {
   name: '/context',
   description: 'Show context window usage.',
   run(_args, ctx) {
-    const used = ctx.usage.inputTokens + ctx.usage.outputTokens;
+    const used = ctx.contextTokens ?? 0;
     const id = providerForModel(ctx.model, ctx.settings.provider);
     const ctxMax = ctx.settings.providers?.[id]?.contextWindow ?? contextWindowFor(ctx.model);
     const pct = ((used / ctxMax) * 100).toFixed(1);

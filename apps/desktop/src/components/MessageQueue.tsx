@@ -1,5 +1,6 @@
 // Messages written while a turn runs. They are sent after it, not into it.
 
+import { t } from '../lib/i18n.js';
 import type { JSX } from 'react';
 import type { QueuedMessage } from '../lib/conversation.js';
 
@@ -26,16 +27,18 @@ export function MessageQueue({
 }: MessageQueueProps): JSX.Element | null {
   if (queue.length === 0) return null;
   return (
-    <section className="message-queue" aria-label="Queued messages">
+    <section className="message-queue" aria-label={t('Queued messages')}>
       <header>
         <span role="status">
           {paused
-            ? 'Paused · the last turn did not complete'
-            : `${queue.length} queued · sent one at a time, each after the turn before it`}
+            ? t('Paused · the last turn did not complete')
+            : t('{count} queued · sent one at a time, each after the turn before it', {
+                count: queue.length,
+              })}
         </span>
         {paused && (
           <button type="button" onClick={onResume} disabled={disabled}>
-            {busy ? 'Send after this turn' : 'Send next'}
+            {busy ? t('Send after this turn') : t('Send next')}
           </button>
         )}
       </header>
@@ -46,16 +49,16 @@ export function MessageQueue({
             <button
               type="button"
               onClick={() => onEdit(id)}
-              aria-label={`Edit queued message ${index + 1}`}
+              aria-label={t('Edit queued message {number}', { number: index + 1 })}
             >
-              Edit
+              {t('Edit')}
             </button>
             <button
               type="button"
               onClick={() => onRemove(id)}
-              aria-label={`Remove queued message ${index + 1}`}
+              aria-label={t('Remove queued message {number}', { number: index + 1 })}
             >
-              Remove
+              {t('Remove')}
             </button>
           </li>
         ))}

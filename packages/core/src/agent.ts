@@ -465,6 +465,11 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
         systemReminders: false, // sub-agent gets a clean context
         subAgentDepth: depth + 1,
       });
+      totalUsage.inputTokens += sub.usage.inputTokens;
+      totalUsage.outputTokens += sub.usage.outputTokens;
+      totalUsage.reasoningTokens += sub.usage.reasoningTokens;
+      totalUsage.cacheReadTokens += sub.usage.cacheReadTokens;
+      opts.onEvent?.({ type: 'usage', model, ...sub.usage, aside: true });
       const text = sub.history
         .filter((m) => m.role === 'assistant')
         .flatMap((m) => m.content)
@@ -604,6 +609,7 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
         outputTokens: compacted.usage.outputTokens,
         reasoningTokens: 0,
         cacheReadTokens: 0,
+        aside: true,
       });
       await fire('PostCompact');
     } catch (err) {

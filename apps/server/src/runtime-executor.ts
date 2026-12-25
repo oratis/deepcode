@@ -189,10 +189,12 @@ export class RuntimeHostExecutor implements TurnExecutor {
               break;
             case 'usage':
               args.publishUsage({
+                model: event.model ?? model,
                 inputTokens: event.inputTokens,
                 outputTokens: event.outputTokens,
                 reasoningTokens: event.reasoningTokens,
                 cacheReadTokens: event.cacheReadTokens,
+                ...(event.aside ? { aside: true } : {}),
               });
               break;
           }

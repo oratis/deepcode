@@ -3,7 +3,7 @@ import type { AgentEvt } from './conversation.js';
 import { noticeFor } from './notices.js';
 import { loadPreferences, savePreferences, type Preferences } from './preferences.js';
 
-const on: Preferences = { notifyFinished: true, notifyNeedsMe: true, updates: 'auto' };
+const on: Preferences = loadPreferences({ getItem: () => null });
 const away = { watching: false, continues: false };
 const turn = { threadId: 'A', turnId: 't' };
 const ended = (stopReason: string): AgentEvt => ({ ...turn, kind: 'turn_done', stopReason });

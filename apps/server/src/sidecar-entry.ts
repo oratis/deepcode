@@ -4,6 +4,7 @@ import { runtimePayments, WorkspaceManager } from '@deepcode/core';
 
 import { AttentionQueue } from './attention.js';
 import { runAppServer } from './run.js';
+import { usageSummary } from './usage-summary.js';
 import { WorkspaceRequests } from './workspace-requests.js';
 
 const home = process.env.DEEPCODE_HOME ?? `${process.env.HOME ?? process.cwd()}/.deepcode`;
@@ -16,6 +17,7 @@ runAppServer({
   forceFileCredentials: true,
   workspaces: new WorkspaceRequests(new WorkspaceManager(home)),
   attention: AttentionQueue,
+  usage: usageSummary,
   payments: runtimePayments,
 }).catch((error) => {
   process.stderr.write(`DeepCode app-server fatal: ${(error as Error).message ?? String(error)}\n`);

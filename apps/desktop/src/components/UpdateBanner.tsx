@@ -1,6 +1,7 @@
 // Says what became of an update, above the conversation. Relaunching ends every
 // running turn, so while one runs the button waits and says why.
 
+import { t } from '../lib/i18n.js';
 import { useState, type JSX } from 'react';
 import type { UpdateState } from '../lib/updater.js';
 
@@ -30,7 +31,11 @@ export function UpdateBanner({
     try {
       await onRelaunch();
     } catch (cause) {
-      setError(`Could not relaunch: ${String(cause)}. Quit and open DeepCode instead.`);
+      setError(
+        t('Could not relaunch: {reason}. Quit and open DeepCode instead.', {
+          reason: String(cause),
+        }),
+      );
       setRelaunching(false);
     }
   }
@@ -40,16 +45,16 @@ export function UpdateBanner({
       <span>{error ?? text}</span>
       {(state.phase === 'available' || state.phase === 'failed') && (
         <button type="button" onClick={onInstall}>
-          {state.phase === 'failed' ? 'Try again' : 'Download and install'}
+          {state.phase === 'failed' ? t('Try again') : t('Download and install')}
         </button>
       )}
       {state.phase === 'ready' && (
         <button type="button" onClick={() => void relaunch()} disabled={busy || relaunching}>
-          {relaunching ? 'Relaunching…' : 'Relaunch now'}
+          {relaunching ? t('Relaunching…') : t('Relaunch now')}
         </button>
       )}
       <button type="button" className="quiet" onClick={() => setDismissed(state.phase)}>
-        Later
+        {t('Later')}
       </button>
     </div>
   );
@@ -59,17 +64,26 @@ export function UpdateBanner({
 export function bannerText(state: UpdateState, busy: boolean): string | null {
   switch (state.phase) {
     case 'available':
-      return `DeepCode ${state.version} is available.`;
+      return t('DeepCode {version} is available.', { version: state.version });
     case 'downloading':
-      return state.asked ? `Downloading DeepCode ${state.version}…` : null;
+      return state.asked ? t('Downloading DeepCode {version}…', { version: state.version }) : null;
     case 'waiting':
-      return `DeepCode ${state.version} is downloaded. It is installed when no turn is running.`;
+      return t('DeepCode {version} is downloaded. It is installed when no turn is running.', {
+        version: state.version,
+      });
     case 'ready':
       return busy
-        ? `DeepCode ${state.version} is installed. Relaunch once no turn is running.`
-        : `DeepCode ${state.version} is installed. Relaunch to use it.`;
+        ? t('DeepCode {version} is installed. Relaunch once no turn is running.', {
+            version: state.version,
+          })
+        : t('DeepCode {version} is installed. Relaunch to use it.', { version: state.version });
     case 'failed':
-      return state.asked ? `DeepCode ${state.version} was not installed: ${state.reason}` : null;
+      return state.asked
+        ? t('DeepCode {version} was not installed: {reason}', {
+            version: state.version,
+            reason: state.reason,
+          })
+        : null;
     default:
       return null;
   }

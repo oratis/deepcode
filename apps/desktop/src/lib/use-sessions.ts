@@ -33,8 +33,8 @@ export function useSessionStatuses(
 const SUMMARY = [
   'key',
   'busy',
-  'usage',
-  'costYuan',
+  'contextTokens',
+  'spent',
   'model',
   'mode',
   'recentFiles',

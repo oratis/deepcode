@@ -1,14 +1,34 @@
-// Settings → This app: notifications and updates. Kept with the app, not in
+// Settings → This app: theme, notifications and updates. Kept with the app, not in
 // settings.json (see preferences.ts).
 
+import { applyLanguage, type Phrase, t } from '../lib/i18n.js';
 import { useState, useSyncExternalStore, type JSX } from 'react';
 import { Card, Screen } from '../components/Screen.js';
+import { applyTheme } from '../lib/appearance.js';
 import { reasonOf } from '../lib/errors.js';
-import { loadPreferences, savePreferences, type UpdatePolicy } from '../lib/preferences.js';
+import {
+  loadPreferences,
+  savePreferences,
+  type LanguageChoice,
+  type Theme,
+  type UpdatePolicy,
+} from '../lib/preferences.js';
 import { showNotice } from '../lib/tauri-api.js';
 import { updater, type UpdateState } from '../lib/updater.js';
 
-const POLICIES: Array<{ value: UpdatePolicy; label: string; hint: string }> = [
+const THEMES: Array<{ value: Theme; label: Phrase; hint?: Phrase }> = [
+  { value: 'dark', label: 'Dark' },
+  { value: 'light', label: 'Light' },
+  { value: 'system', label: 'Like the system', hint: 'Changes when macOS does.' },
+];
+
+/** Each in its own language, so that whoever cannot read the current one finds it. */
+const LANGUAGES: Array<{ value: LanguageChoice; name: string; hint?: string }> = [
+  { value: 'en', name: 'English' },
+  { value: 'zh', name: '简体中文' },
+];
+
+const POLICIES: Array<{ value: UpdatePolicy; label: Phrase; hint: Phrase }> = [
   {
     value: 'auto',
     label: 'Install automatically',
@@ -36,10 +56,12 @@ export function DesktopScreen(): JSX.Element {
     try {
       await showNotice('test');
       setTested(
-        'Sent. If nothing appeared, allow DeepCode in System Settings → Notifications, and check that a Focus is not on.',
+        t(
+          'Sent. If nothing appeared, allow DeepCode in System Settings → Notifications, and check that a Focus is not on.',
+        ),
       );
     } catch (cause) {
-      setTested(`Could not send one: ${reasonOf(cause)}`);
+      setTested(t('Could not send one: {reason}', { reason: reasonOf(cause) }));
     }
   }
 
@@ -47,22 +69,75 @@ export function DesktopScreen(): JSX.Element {
     setChecking(true);
     setChecked(null);
     try {
-      if (!(await updater.check())) setChecked('This is the latest version.');
+      if (!(await updater.check())) setChecked(t('This is the latest version.'));
     } catch (cause) {
-      setChecked(`Could not check: ${reasonOf(cause)}`);
+      setChecked(t('Could not check: {reason}', { reason: reasonOf(cause) }));
     } finally {
       setChecking(false);
     }
   }
 
   return (
-    <Screen title="This app" subtitle="Notifications and updates">
+    <Screen title={t('This app')} subtitle={t('Appearance, language, notifications and updates')}>
       <div style={{ maxWidth: 820, margin: '0 auto' }}>
-        <Card title="Notifications">
+        <Card title={t('Appearance')}>
+          <fieldset className="choices">
+            <legend className="muted">{t('Theme')}</legend>
+            {THEMES.map(({ value, label, hint }) => (
+              <label key={value}>
+                <input
+                  type="radio"
+                  name="theme"
+                  checked={preferences.theme === value}
+                  onChange={() => {
+                    change({ theme: value });
+                    applyTheme(value);
+                  }}
+                />
+                <span>
+                  {t(label)}
+                  {hint && <small>{t(hint)}</small>}
+                </span>
+              </label>
+            ))}
+          </fieldset>
           <fieldset className="choices">
             <legend className="muted">
-              Not for the conversation you are looking at. They say what happened, never code, file
-              names or messages.
+              {t('Language')} · {t('What the model and the tools say is not translated.')}
+            </legend>
+            {[
+              ...LANGUAGES,
+              {
+                value: 'system' as const,
+                name: t('Like the system'),
+                hint: t('Chinese when macOS is in Chinese, otherwise English.'),
+              },
+            ].map(({ value, name, hint }) => (
+              <label key={value}>
+                <input
+                  type="radio"
+                  name="language"
+                  checked={preferences.language === value}
+                  onChange={() => {
+                    change({ language: value });
+                    applyLanguage(value);
+                  }}
+                />
+                <span>
+                  {name}
+                  {hint && <small>{hint}</small>}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        </Card>
+
+        <Card title={t('Notifications')}>
+          <fieldset className="choices">
+            <legend className="muted">
+              {t(
+                'Not for the conversation you are looking at. They say what happened, never code, file names or messages.',
+              )}
             </legend>
             <label>
               <input
@@ -71,8 +146,8 @@ export function DesktopScreen(): JSX.Element {
                 onChange={(event) => change({ notifyNeedsMe: event.target.checked })}
               />
               <span>
-                When a session needs me
-                <small>It waits for an approval or an answer.</small>
+                {t('When a session needs me')}{' '}
+                <small>{t('It waits for an approval or an answer.')}</small>
               </span>
             </label>
             <label>
@@ -82,13 +157,13 @@ export function DesktopScreen(): JSX.Element {
                 onChange={(event) => change({ notifyFinished: event.target.checked })}
               />
               <span>
-                When a turn is over
-                <small>It finished or failed, and no queued message follows it.</small>
+                {t('When a turn is over')}{' '}
+                <small>{t('It finished or failed, and no queued message follows it.')}</small>
               </span>
             </label>
           </fieldset>
           <button type="button" className="btn btn-secondary" onClick={() => void test()}>
-            Send a test notification
+            {t('Send a test notification')}
           </button>
           {tested && (
             <p role="status" className="muted choices-result">
@@ -97,10 +172,12 @@ export function DesktopScreen(): JSX.Element {
           )}
         </Card>
 
-        <Card title="Updates">
+        <Card title={t('Updates')}>
           <fieldset className="choices">
             <legend className="muted">
-              Applies from the next launch. An update is never installed while a turn is running.
+              {t(
+                'Applies from the next launch. An update is never installed while a turn is running.',
+              )}
             </legend>
             {POLICIES.map(({ value, label, hint }) => (
               <label key={value}>
@@ -111,8 +188,8 @@ export function DesktopScreen(): JSX.Element {
                   onChange={() => change({ updates: value })}
                 />
                 <span>
-                  {label}
-                  <small>{hint}</small>
+                  {t(label)}
+                  <small>{t(hint)}</small>{' '}
                 </span>
               </label>
             ))}
@@ -123,7 +200,7 @@ export function DesktopScreen(): JSX.Element {
             disabled={checking}
             onClick={() => void check()}
           >
-            {checking ? 'Checking…' : 'Check now'}
+            {checking ? t('Checking…') : t('Check now')}
           </button>
           {(checked ?? progress(update)) && (
             <p role="status" className="muted choices-result">
@@ -141,16 +218,23 @@ function progress(state: UpdateState): string | null {
     case 'none':
       return null;
     case 'available':
-      return `DeepCode ${state.version} is available. Install it from the bar at the top.`;
+      return t('DeepCode {version} is available. Install it from the bar at the top.', {
+        version: state.version,
+      });
     case 'downloading':
-      return `Downloading DeepCode ${state.version}…`;
+      return t('Downloading DeepCode {version}…', { version: state.version });
     case 'waiting':
-      return `DeepCode ${state.version} is downloaded and waits for running turns to end.`;
+      return t('DeepCode {version} is downloaded and waits for running turns to end.', {
+        version: state.version,
+      });
     case 'installing':
-      return `Installing DeepCode ${state.version}…`;
+      return t('Installing DeepCode {version}…', { version: state.version });
     case 'ready':
-      return `DeepCode ${state.version} is installed. Relaunch to use it.`;
+      return t('DeepCode {version} is installed. Relaunch to use it.', { version: state.version });
     case 'failed':
-      return `DeepCode ${state.version} was not installed: ${state.reason}`;
+      return t('DeepCode {version} was not installed: {reason}', {
+        version: state.version,
+        reason: state.reason,
+      });
   }
 }

@@ -1,4 +1,3 @@
-import { MODEL_CATALOG, modelParameters } from '@deepcode/core/dist/providers/catalog.js';
 // Chat presentation over one conversation in the session store. The conversation
 // outlives this component: it keeps running, and keeps its transcript, draft and
 // pending requests, while another one is on screen.
@@ -7,6 +6,8 @@ import { MODEL_CATALOG, modelParameters } from '@deepcode/core/dist/providers/ca
 // remain reachable even when the user is reading older messages. A stop request
 // only enters Cancelling; the host's terminal event unlocks the conversation.
 
+import { reasonOf } from '../lib/errors.js';
+import { t } from '../lib/i18n.js';
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import {
   DEFAULT_KEYBINDINGS,
@@ -18,7 +19,7 @@ import { contextWindowFor } from '@deepcode/core/dist/providers/model-metadata.j
 import type { WorkspaceRecord } from '@deepcode/protocol';
 import { getWorkspaceDiff } from '../lib/protocol-agent.js';
 import { IconBranch } from '../components/icons.js';
-import { Dropdown, type DropdownOption } from '../components/Dropdown.js';
+import { Dropdown } from '../components/Dropdown.js';
 import { Pill } from '../components/Pill.js';
 import { PlusMenu } from '../components/PlusMenu.js';
 import { SlashPalette } from '../components/SlashPalette.js';
@@ -48,6 +49,8 @@ import { conversationActivity, currentInteraction } from '../lib/conversation.js
 import type { SessionStore } from '../lib/session-store.js';
 import { useConversation } from '../lib/use-sessions.js';
 import { isUsable, workspaceNotice } from '../lib/workspaces.js';
+import { effortOptions, modeLabel, modeOptions, modelOptions } from '../lib/choices.js';
+import { cachedShare, costText } from '../lib/spend.js';
 import { lastAssistantIndex, type Msg } from '../lib/repl-stream.js';
 import {
   credentialStatus,
@@ -81,78 +84,6 @@ interface ReplScreenProps {
 // Effort / AgentMode and their value lists live with the slash commands that
 // validate them, so the palette and the dropdowns can't drift apart.
 
-function effortOptions(model: string): DropdownOption<Effort>[] {
-  return (['low', 'medium', 'high', 'xhigh', 'max'] as Effort[]).map((value) => {
-    const { maxTokens } = modelParameters(model, value);
-    return {
-      value,
-      label: value === 'xhigh' ? 'Extra High' : value[0]!.toUpperCase() + value.slice(1),
-      meta: `${(maxTokens / 1000).toFixed(1)}k`,
-      description: `Preset output budget: ${maxTokens} tokens. Custom profiles may override it.`,
-    };
-  });
-}
-
-const MODEL_OPTIONS: DropdownOption<string>[] = MODEL_CATALOG.map((model) => ({
-  value: model.id,
-  label: model.id,
-  meta: `${Math.round(model.contextWindow / 1000)}k`,
-  description: `${model.provider} · ${model.reasoning ? 'Reasoning' : 'General'}`,
-}));
-
-/** Says which models have no stored key. One from the environment may still work. */
-export function modelOptions(status: CredentialStatus | null): DropdownOption<string>[] {
-  if (!status) return MODEL_OPTIONS;
-  const stored = new Set([...status.providers, ...(status.hasKey ? ['deepseek'] : [])]);
-  return MODEL_CATALOG.map(({ provider }, index) =>
-    stored.has(provider)
-      ? MODEL_OPTIONS[index]!
-      : {
-          ...MODEL_OPTIONS[index]!,
-          description: `${MODEL_OPTIONS[index]!.description} · No stored key (Settings → Models)`,
-        },
-  );
-}
-
-const MODE_OPTIONS: DropdownOption<AgentMode>[] = [
-  {
-    value: 'default',
-    label: 'Default',
-    meta: '●',
-    description: 'Ask before every tool call that needs approval.',
-  },
-  {
-    value: 'acceptEdits',
-    label: 'Accept edits',
-    meta: '✎',
-    description: 'Auto-approve Edit/Write; still ask for Bash and dangerous tools.',
-  },
-  {
-    value: 'plan',
-    label: 'Plan mode',
-    meta: '◐',
-    description: 'Read-only — write tools blocked. Use for exploring.',
-  },
-  {
-    value: 'auto',
-    label: 'Auto',
-    meta: '◈',
-    description: 'Classify each tool call and apply the configured automatic policy.',
-  },
-  {
-    value: 'dontAsk',
-    label: "Don't ask",
-    meta: '↯',
-    description: 'Deny calls that require approval. Existing allow rules still apply.',
-  },
-  {
-    value: 'bypassPermissions',
-    label: 'Bypass',
-    meta: '⚡',
-    description: 'Skip approval prompts. Sandbox, file contract and hook restrictions still apply.',
-  },
-];
-
 // ─── Component ────────────────────────────────────────────────────────
 
 export function ReplScreen({
@@ -166,7 +97,7 @@ export function ReplScreen({
   onOpenFile,
 }: ReplScreenProps): JSX.Element {
   const conversation = useConversation(store, key);
-  const { messages, busy, cancelling, activeTurnId, usage, costYuan, model, mode, effort } =
+  const { messages, busy, cancelling, activeTurnId, contextTokens, spent, model, mode, effort } =
     conversation;
   const interaction = currentInteraction(conversation);
   const interactionBusy = interaction?.responding ?? false;
@@ -404,32 +335,43 @@ export function ReplScreen({
         return;
       case 'set-model':
         store.edit(key, { model: action.value });
-        say(`Model → ${action.value}`);
+        say(t('Model → {value}', { value: action.value }));
         return;
       case 'set-mode':
         store.edit(key, { mode: action.value });
-        say(`Mode → ${action.value}`);
+        say(t('Mode → {value}', { value: action.value }));
         return;
       case 'set-effort':
         await handleEffortChange(action.value);
-        say(`Effort → ${action.value}`);
+        say(t('Effort → {value}', { value: action.value }));
         return;
       case 'cost': {
-        const total = usage.inputTokens + usage.outputTokens;
         say(
-          `Spend this conversation: ${costYuan === null ? 'unavailable' : `¥${costYuan.toFixed(4)}`}\n` +
-            `Tokens: ${usage.inputTokens.toLocaleString()} in · ` +
-            `${usage.outputTokens.toLocaleString()} out · ${total.toLocaleString()} total`,
+          [
+            t('This conversation, estimated: {cost}', { cost: costText(spent) }),
+            t('Input: {count} tokens, {percent}% from the cache', {
+              count: spent.inputTokens.toLocaleString(),
+              percent: Math.round(cachedShare(spent) * 100),
+            }),
+            t('Output: {count} tokens, {thinking} of them thinking', {
+              count: spent.outputTokens.toLocaleString(),
+              thinking: spent.reasoningTokens.toLocaleString(),
+            }),
+          ].join('\n'),
         );
         return;
       }
       case 'context': {
         const window = contextWindowFor(model);
-        const used = usage.inputTokens + usage.outputTokens;
+        const used = contextTokens;
         const pct = window > 0 ? Math.round((used / window) * 100) : 0;
         say(
-          `Context: ${used.toLocaleString()} / ${window.toLocaleString()} tokens (${pct}%)\n` +
-            `Model: ${model}`,
+          t('Context: {used} / {window} tokens ({percent}%)\nModel: {model}', {
+            used: used.toLocaleString(),
+            window: window.toLocaleString(),
+            percent: pct,
+            model,
+          }),
         );
         return;
       }
@@ -438,7 +380,7 @@ export function ReplScreen({
           const result = await getWorkspaceDiff(conversation.threadId);
           say(formatWorkspaceDiff(result));
         } catch (err) {
-          say(`Could not read the working tree: ${(err as Error).message ?? err}`, 'error');
+          say(t('Could not read the working tree: {reason}', { reason: reasonOf(err) }), 'error');
         }
         return;
       case 'navigate':
@@ -472,7 +414,10 @@ export function ReplScreen({
     // transcript for a new one.
     const command = parseSlash(text);
     if (command && controlsLocked && command.kind.startsWith('set-')) {
-      say(`${text.split(' ')[0]} works once this turn has ended.`, 'error');
+      say(
+        t('{command} works once this turn has ended.', { command: text.split(' ')[0]! }),
+        'error',
+      );
       return;
     }
     if (command) {
@@ -505,11 +450,10 @@ export function ReplScreen({
 
   // ── Context bar fill ──
   const contextWindow = contextWindowFor(model);
-  const usedTokens = usage.inputTokens + usage.outputTokens;
+  const usedTokens = contextTokens;
   const fillPct = Math.min(100, (usedTokens / contextWindow) * 100);
 
   const notice = workspace && workspaceNotice(workspace);
-  const modeLabel = MODE_OPTIONS.find((option) => option.value === mode)?.label ?? mode;
 
   return (
     <>
@@ -523,12 +467,12 @@ export function ReplScreen({
         </span>
         <div className="right">
           {workspace && (
-            <span className="branch-chip" title={`Workspace ${workspace.name}`}>
+            <span className="branch-chip" title={t('Workspace {name}', { name: workspace.name })}>
               <IconBranch />
               {workspace.branch}
             </span>
           )}
-          <Pill>{modeLabel}</Pill>
+          <Pill>{modeLabel(mode)}</Pill>
           <span className={`activity-status ${busy ? 'active' : ''}`} role="status">
             {conversationActivity(conversation)}
           </span>
@@ -544,7 +488,7 @@ export function ReplScreen({
         className="chat-stream"
         ref={listRef}
         role="region"
-        aria-label="Conversation"
+        aria-label={t('Conversation')}
         onScroll={() => {
           const el = listRef.current;
           if (!el) return;
@@ -555,14 +499,14 @@ export function ReplScreen({
         {messages.length === 0 && (
           <div className="chat-welcome">
             <div className="welcome-eyebrow">DEEPCODE · {projectName(projectPath)}</div>
-            <h1>What are we building?</h1>
+            <h1>{t('What are we building?')}</h1>
             <p>
-              Explore your project, make a change, or trace a problem.
+              {t('Explore your project, make a change, or trace a problem.')}
               <br />
-              Review tool requests as the work progresses.
+              {t('Review tool requests as the work progresses.')}
             </p>
             <div className="welcome-actions">
-              {['Explain this codebase', 'Find and fix a bug', 'Review my changes'].map(
+              {[t('Explain this codebase'), t('Find and fix a bug'), t('Review my changes')].map(
                 (prompt) => (
                   <button
                     type="button"
@@ -584,14 +528,15 @@ export function ReplScreen({
 
         {busy && conversation.partial && (
           <p className="turn-joined">
-            This turn was already running when the session was opened. What it did before that
-            appears when it ends.
+            {t(
+              'This turn was already running when the session was opened. What it did before that appears when it ends.',
+            )}
           </p>
         )}
         {busy && !interaction && (
           <div className="turn-progress">
             <span className="spinner" />
-            {cancelling ? 'Stopping the current turn…' : 'Working on your request…'}
+            {cancelling ? t('Stopping the current turn…') : t('Working on your request…')}
           </div>
         )}
       </div>
@@ -607,13 +552,13 @@ export function ReplScreen({
               listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
             }}
           >
-            ↓ Latest activity
+            {t('↓ Latest activity')}
           </button>
         )}
         {interaction?.kind === 'approval' && (
           <ApprovalPrompt
             key={interaction.requestId}
-            label="Tool approval"
+            label={t('Tool approval')}
             toolName={interaction.toolName}
             reason={interaction.reason}
             rule={interaction.rule}
@@ -621,10 +566,10 @@ export function ReplScreen({
             error={interaction.error}
             status={
               cancelling
-                ? 'Cancelling…'
+                ? t('Cancelling…')
                 : interactionBusy
-                  ? 'Sending decision…'
-                  : 'Waiting for your decision'
+                  ? t('Sending decision…')
+                  : t('Waiting for your decision')
             }
             onDecide={(decision) => void store.approve(key, interaction.requestId, decision)}
           />
@@ -632,7 +577,7 @@ export function ReplScreen({
         {interaction?.kind === 'question' && (
           <QuestionPrompt
             key={interaction.requestId}
-            label="Agent question"
+            label={t('Agent question')}
             question={interaction.question}
             options={interaction.options}
             multiSelect={interaction.multiSelect}
@@ -666,7 +611,7 @@ export function ReplScreen({
             />
             <textarea
               ref={composerRef}
-              aria-label="Message DeepCode"
+              aria-label={t('Message DeepCode')}
               value={input}
               onChange={(e) => {
                 setInput(e.target.value);
@@ -677,14 +622,14 @@ export function ReplScreen({
               onKeyDown={handleKeyDown}
               placeholder={
                 unavailable
-                  ? 'This workspace is not available'
+                  ? t('This workspace is not available')
                   : interaction?.kind === 'question'
-                    ? 'Answer above. A message typed here is sent after this turn…'
+                    ? t('Answer above. A message typed here is sent after this turn…')
                     : interaction
-                      ? 'Decide above. A message typed here is sent after this turn…'
+                      ? t('Decide above. A message typed here is sent after this turn…')
                       : busy
-                        ? 'Write the next message. It is sent after this turn…'
-                        : 'Ask about your code, or / for commands…'
+                        ? t('Write the next message. It is sent after this turn…')
+                        : t('Ask about your code, or / for commands…')
               }
               disabled={unavailable}
               rows={Math.min(6, Math.max(1, input.split('\n').length))}
@@ -695,8 +640,8 @@ export function ReplScreen({
                 items={[
                   {
                     icon: '📎',
-                    label: 'Attach file',
-                    description: 'Insert @<path> for the agent to read',
+                    label: t('Attach file'),
+                    description: t('Insert @<path> for the agent to read'),
                     onClick: async () => {
                       const filePath = await pickFile({ defaultPath: projectPath });
                       if (!filePath) return;
@@ -714,8 +659,8 @@ export function ReplScreen({
                   },
                   {
                     icon: '/',
-                    label: 'Slash command',
-                    description: 'Browse available commands',
+                    label: t('Slash command'),
+                    description: t('Browse available commands'),
                     onClick: () => {
                       const ta = composerRef.current;
                       if (!ta) return;
@@ -741,12 +686,14 @@ export function ReplScreen({
                 }
                 title={
                   voice.available === false
-                    ? 'Voice not set up — ' + (voice.problems[0] ?? 'see docs/VOICE_INPUT.md')
+                    ? t('Voice not set up — {problem}', {
+                        problem: voice.problems[0] ?? 'docs/VOICE_INPUT.md',
+                      })
                     : voice.state === 'recording'
-                      ? 'Stop & transcribe'
+                      ? t('Stop & transcribe')
                       : voice.state === 'transcribing'
-                        ? 'Transcribing…'
-                        : 'Dictate with local whisper.cpp'
+                        ? t('Transcribing…')
+                        : t('Dictate with local whisper.cpp')
                 }
                 onClick={() => voice.toggle()}
               >
@@ -754,7 +701,7 @@ export function ReplScreen({
               </button>
               {voice.error && (
                 <span className="voice-error" title={voice.error}>
-                  ⚠ voice
+                  {t('⚠ voice')}
                 </span>
               )}
 
@@ -771,9 +718,9 @@ export function ReplScreen({
                     {opt.meta} {opt.label}
                   </span>
                 )}
-                title="Mode controls how tool calls are approved"
+                title={t('Mode controls how tool calls are approved')}
                 panelWidth={300}
-                options={MODE_OPTIONS}
+                options={modeOptions()}
               />
 
               {vimEnabled && (
@@ -782,7 +729,7 @@ export function ReplScreen({
                     'vim-chip ' +
                     (vimMode === 'NORMAL' ? 'normal' : vimMode === 'VISUAL' ? 'visual' : '')
                   }
-                  title="Vim mode is on"
+                  title={t('Vim mode is on')}
                 >
                   -- {vimMode} --
                 </span>
@@ -794,7 +741,7 @@ export function ReplScreen({
                 onChange={(next) => store.edit(key, { model: next })}
                 disabled={controlsLocked}
                 dot
-                title="Model"
+                title={t('Model')}
                 panelWidth={280}
                 options={modelOptions(credentials)}
                 renderTrigger={(opt) => (
@@ -809,7 +756,7 @@ export function ReplScreen({
                 value={effort}
                 onChange={(v) => void handleEffortChange(v)}
                 disabled={controlsLocked}
-                title="Effort — maxTokens + temperature"
+                title={t('Effort — maxTokens + temperature')}
                 panelWidth={280}
                 options={effortOptions(model)}
                 renderTrigger={(opt) => (
@@ -828,8 +775,8 @@ export function ReplScreen({
                   type="button"
                   onClick={() => void store.stop(key)}
                   className="send-btn stop"
-                  title="Stop (⌘.)"
-                  aria-label={cancelling ? 'Cancelling' : 'Stop'}
+                  title={t('Stop (⌘.)')}
+                  aria-label={cancelling ? t('Cancelling') : t('Stop')}
                   disabled={cancelling || !activeTurnId}
                 >
                   ■
@@ -837,8 +784,12 @@ export function ReplScreen({
               )}
               {waits ? (
                 input.trim() !== '' && (
-                  <button type="submit" className="queue-btn" title="Send after this turn (Enter)">
-                    Queue
+                  <button
+                    type="submit"
+                    className="queue-btn"
+                    title={t('Send after this turn (Enter)')}
+                  >
+                    {t('Queue')}
                   </button>
                 )
               ) : (
@@ -846,8 +797,8 @@ export function ReplScreen({
                   type="submit"
                   className="send-btn"
                   disabled={!input.trim() || controlsLocked}
-                  title="Send (Enter)"
-                  aria-label="Send message"
+                  title={t('Send (Enter)')}
+                  aria-label={t('Send message')}
                 >
                   ↵
                 </button>
@@ -856,16 +807,17 @@ export function ReplScreen({
           </div>
         </form>
         <div className="ctx-bar">
-          <span title="Latest reported input and output tokens; an estimate of context usage">
-            Context ≈ {usedTokens.toLocaleString()} / {contextWindow.toLocaleString()}
+          <span title={t('Latest reported input and output tokens; an estimate of context usage')}>
+            {t('Context ≈ {used} / {window}', {
+              used: usedTokens.toLocaleString(),
+              window: contextWindow.toLocaleString(),
+            })}
           </span>
           <div className="progress">
             <div className="fill" style={{ width: `${fillPct}%` }} />
           </div>
           <span>{fillPct.toFixed(1)}%</span>
-          <span style={{ marginLeft: 'auto', color: 'var(--text-3)' }}>
-            {costYuan === null ? 'Cost unavailable' : `¥ ${costYuan.toFixed(4)}`}
-          </span>
+          <span style={{ marginLeft: 'auto', color: 'var(--text-3)' }}>{costText(spent)}</span>
         </div>
       </div>
     </>
@@ -883,9 +835,9 @@ function renderMessage(
   if (m.role === 'user') {
     return (
       <div className="msg user" key={i}>
-        <div className="avatar">YO</div>
+        <div className="avatar">{t('YO')}</div>
         <div className="body">
-          <div className="author">You</div>
+          <div className="author">{t('You')}</div>
           <div className="content">{m.text}</div>
         </div>
       </div>
@@ -910,7 +862,7 @@ function renderMessage(
           marginInline: block ? 'auto' : undefined,
           padding: '6px 12px',
           fontFamily: block || m.level === 'error' ? 'JetBrains Mono, monospace' : 'inherit',
-          background: m.level === 'error' ? 'rgba(255, 84, 112, 0.06)' : 'transparent',
+          background: m.level === 'error' ? 'rgb(var(--error-rgb) / 6%)' : 'transparent',
           borderRadius: 'var(--radius-sm)',
           lineHeight: 1.5,
         }}
@@ -929,40 +881,40 @@ function renderMessage(
           {m.turn.reasoning ? <ReasoningBlock text={m.turn.reasoning} /> : null}
           <MessageContent text={m.turn.text} />
           {m.turn.streaming && isActive && <span className="streaming-cursor" />}
-          {m.turn.tools.map((t) => {
-            const presentation = presentToolCall(t.name, t.input ?? {});
+          {m.turn.tools.map((tool) => {
+            const presentation = presentToolCall(tool.name, tool.input ?? {});
             return (
-              <div key={t.toolId}>
+              <div key={tool.toolId}>
                 <ToolCard
-                  name={t.name}
+                  name={tool.name}
                   // A terminal body opens with the command as its prompt line,
                   // in full, so repeating it in the header is noise.
-                  target={t.target}
+                  target={tool.target}
                   status={{
-                    kind: t.status === 'ok' ? 'ok' : t.status === 'err' ? 'err' : 'info',
+                    kind: tool.status === 'ok' ? 'ok' : tool.status === 'err' ? 'err' : 'info',
                     label:
-                      t.status === 'running'
+                      tool.status === 'running'
                         ? '… running'
-                        : t.status === 'ok'
+                        : tool.status === 'ok'
                           ? '✓ done'
-                          : t.status === 'err'
+                          : tool.status === 'err'
                             ? '✕ error'
-                            : t.status === 'interrupted'
-                              ? 'interrupted · result unknown'
-                              : 'result unavailable',
+                            : tool.status === 'interrupted'
+                              ? t('interrupted · result unknown')
+                              : t('result unavailable'),
                   }}
                   layout={presentation.kind}
                   body={
                     <ToolBody
                       presentation={presentation}
-                      resultText={t.resultText}
-                      locations={t.locations}
+                      resultText={tool.resultText}
+                      locations={tool.locations}
                       onOpenFile={onOpenFile}
                     />
                   }
                   onOpen={
-                    onOpenFile && typeof t.input?.file_path === 'string'
-                      ? () => onOpenFile(String(t.input.file_path))
+                    onOpenFile && typeof tool.input?.file_path === 'string'
+                      ? () => onOpenFile(String(tool.input.file_path))
                       : undefined
                   }
                 />
@@ -999,10 +951,10 @@ function ReasoningBlock({ text }: { text: string }): JSX.Element {
   return (
     <details className="reasoning" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
-        thinking
+        {t('thinking')}{' '}
         <span className="reasoning-meta">
-          {' · '}
-          {lines} line{lines === 1 ? '' : 's'}
+          {' '}
+          {' · '} {lines === 1 ? t('1 line') : t('{lines} lines', { lines })}{' '}
         </span>
       </summary>
       <div className="reasoning-body">{text}</div>

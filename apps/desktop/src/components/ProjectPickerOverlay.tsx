@@ -3,6 +3,7 @@
 // path is persisted to settings.json#projectPath and threaded into
 // every agent.start as `cwd`.
 
+import { t } from '../lib/i18n.js';
 import { useState, type JSX } from 'react';
 import { BrandMark } from './BrandMark.js';
 import { pickFolder } from '../lib/tauri-api.js';
@@ -39,10 +40,11 @@ export function ProjectPickerOverlay({ onPicked }: Props): JSX.Element {
           DeepCode
         </span>
 
-        <h1>Pick a project folder.</h1>
+        <h1>{t('Pick a project folder.')}</h1>
         <p className="tagline">
-          Everything DeepCode reads, writes, runs, or remembers happens inside one folder you
-          choose. You can switch projects anytime from the sidebar.
+          {t(
+            'Everything DeepCode reads, writes, runs, or remembers happens inside one folder you choose. You can switch projects anytime from the sidebar.',
+          )}
         </p>
 
         <div
@@ -72,8 +74,9 @@ export function ProjectPickerOverlay({ onPicked }: Props): JSX.Element {
               lineHeight: 1.6,
             }}
           >
-            Common picks: a git repo, a single project root, or a sandboxed scratch directory.
-            DeepCode will never read or write outside the folder you pick.
+            {t(
+              'Common picks: a git repo, a single project root, or a sandboxed scratch directory. DeepCode will never read or write outside the folder you pick.',
+            )}
           </div>
 
           <button
@@ -84,7 +87,7 @@ export function ProjectPickerOverlay({ onPicked }: Props): JSX.Element {
             style={{ fontSize: 14 }}
           >
             {pending && <span className="spinner" />}
-            {pending ? 'Opening picker…' : 'Choose folder…'}
+            {pending ? t('Opening picker…') : t('Choose folder…')}
           </button>
 
           {err && (
@@ -92,8 +95,8 @@ export function ProjectPickerOverlay({ onPicked }: Props): JSX.Element {
               style={{
                 marginTop: 14,
                 padding: '8px 12px',
-                background: 'rgba(255, 84, 112, 0.12)',
-                border: '1px solid rgba(255, 84, 112, 0.3)',
+                background: 'rgb(var(--error-rgb) / 12%)',
+                border: '1px solid rgb(var(--error-rgb) / 30%)',
                 color: 'var(--error)',
                 borderRadius: 'var(--radius-sm)',
                 fontSize: 12,
@@ -112,8 +115,9 @@ export function ProjectPickerOverlay({ onPicked }: Props): JSX.Element {
             textAlign: 'center',
           }}
         >
-          The path is saved to ~/.deepcode/settings.json so you don't have to pick again on next
-          launch.
+          {t(
+            "The path is saved to ~/.deepcode/settings.json so you don't have to pick again on next launch.",
+          )}
         </div>
       </div>
     </div>

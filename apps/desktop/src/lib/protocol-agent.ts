@@ -8,6 +8,7 @@ import {
   type ThreadListResult,
   type ThreadSnapshot,
   type TurnSnapshot,
+  type UsageSummaryResult,
   type WorkspaceArchiveResult,
   type WorkspaceCreateParams,
   type WorkspaceDiffResult,
@@ -301,6 +302,13 @@ export class DesktopProtocolAgent {
   async acknowledge(id: string): Promise<void> {
     await this.connect();
     await this.transport.request('attention/ack', { id });
+  }
+
+  async usage(): Promise<UsageSummaryResult> {
+    const initialized = await this.connect();
+    if (!initialized.capabilities.usage)
+      throw new Error('This version of the app-server does not add up usage.');
+    return this.transport.request('usage/summary', {});
   }
 
   async abort(turnId: string): Promise<boolean> {
@@ -610,6 +618,10 @@ export function listAttention() {
 
 export function acknowledgeAttention(id: string) {
   return defaultAgent.acknowledge(id);
+}
+
+export function getUsageSummary() {
+  return defaultAgent.usage();
 }
 
 export function abortProtocolTurn(turnId: string) {

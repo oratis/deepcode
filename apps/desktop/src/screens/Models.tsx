@@ -1,6 +1,7 @@
 // Settings → Models: the API key of each provider. Keys go to the Rust backend,
 // which stores them; this screen only learns whether there is one.
 
+import { t } from '../lib/i18n.js';
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react';
 import { PROVIDERS, type ProviderId } from '@deepcode/core/dist/providers/catalog.js';
 import { Card, Screen } from '../components/Screen.js';
@@ -33,18 +34,18 @@ export function ModelsScreen(): JSX.Element {
   useEffect(() => void refresh(), [refresh]);
 
   return (
-    <Screen title="Models" subtitle="API keys">
+    <Screen title={t('Models')} subtitle={t('API keys')}>
       <div style={{ maxWidth: 900, margin: '0 auto' }}>
         <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-          Keys are stored on this computer in ~/.deepcode/credentials.json, which only your account
-          can read. Each key is sent to its own provider only. An environment variable, if DeepCode
-          was started with one, is used instead of the stored key.
+          {t(
+            'Keys are stored on this computer in ~/.deepcode/credentials.json, which only your account can read. Each key is sent to its own provider only. An environment variable, if DeepCode was started with one, is used instead of the stored key.',
+          )}
         </p>
         {error && (
           <p role="alert" style={{ color: 'var(--error)' }}>
-            Could not read the stored keys: {error}{' '}
+            {t('Could not read the stored keys: {error}', { error })}{' '}
             <button type="button" className="btn btn-secondary" onClick={() => void refresh()}>
-              Retry
+              {t('Retry')}
             </button>
           </p>
         )}
@@ -104,18 +105,21 @@ export function ProviderCard({
               baseURL: baseURL.trim() || undefined,
             })
           : saveProviderKey(provider, apiKey),
-      'Saved. The next turn uses it.',
+      t('Saved. The next turn uses it.'),
     );
   }
 
   return (
-    <Card title={name} actions={<span className="muted">{stored ? 'Key stored' : 'No key'}</span>}>
-      <form className="provider-key" onSubmit={save} aria-label={`${name} API key`}>
+    <Card
+      title={name}
+      actions={<span className="muted">{stored ? t('Key stored') : t('No key')}</span>}
+    >
+      <form className="provider-key" onSubmit={save} aria-label={t('{name} API key', { name })}>
         <input
           type="password"
           className="input"
-          aria-label={stored ? `New ${name} API key` : `${name} API key`}
-          placeholder={stored ? 'Enter a new key to replace the stored one' : 'API key'}
+          aria-label={stored ? t('New {name} API key', { name }) : t('{name} API key', { name })}
+          placeholder={stored ? t('Enter a new key to replace the stored one') : t('API key')}
           value={key}
           disabled={saving}
           onChange={(event) => setKey(event.target.value)}
@@ -126,8 +130,10 @@ export function ProviderCard({
           <input
             type="text"
             className="input"
-            aria-label="DeepSeek base URL"
-            placeholder={`Base URL (optional) · ${PROVIDERS.deepseek.baseURL}`}
+            aria-label={t('DeepSeek base URL')}
+            placeholder={t('Base URL (optional) · {baseURL}', {
+              baseURL: PROVIDERS.deepseek.baseURL,
+            })}
             value={baseURL}
             disabled={saving}
             onChange={(event) => setBaseURL(event.target.value)}
@@ -138,25 +144,25 @@ export function ProviderCard({
         <div className="provider-key-actions">
           <button type="submit" className="btn btn-primary" disabled={saving || !ready}>
             {saving
-              ? 'Saving…'
+              ? t('Saving…')
               : !stored
-                ? 'Save key'
+                ? t('Save key')
                 : key.trim() || !newURL
-                  ? 'Replace key'
-                  : 'Save URL'}
+                  ? t('Replace key')
+                  : t('Save URL')}
           </button>
           {stored && !deepseek && (
             <button
               type="button"
               className="btn btn-secondary"
               disabled={saving}
-              onClick={() => void run(() => saveProviderKey(provider, null), 'Removed.')}
+              onClick={() => void run(() => saveProviderKey(provider, null), t('Removed.'))}
             >
-              Remove key
+              {t('Remove key')}
             </button>
           )}
           <span className="muted">
-            Environment variable: <code>{PROVIDERS[provider].apiKeyEnv}</code>
+            {t('Environment variable:')} <code>{PROVIDERS[provider].apiKeyEnv}</code>
           </span>
         </div>
         {result && <p role={result.ok ? 'status' : 'alert'}>{result.text}</p>}

@@ -126,7 +126,9 @@ fn compute_status(home: &Path) -> VoiceStatus {
             }
         }
         None => {
-            let def = MODEL_RELPATH.iter().fold(home.to_path_buf(), |a, c| a.join(c));
+            let def = MODEL_RELPATH
+                .iter()
+                .fold(home.to_path_buf(), |a, c| a.join(c));
             if def.is_file() {
                 Some(def.to_string_lossy().into_owned())
             } else {
@@ -208,7 +210,10 @@ async fn transcribe(bin: &str, model: &str, wav: &Path) -> Result<String, String
         .await
         .map_err(|e| format!("spawn whisper: {e}"))?;
     if !out.status.success() {
-        let err: String = String::from_utf8_lossy(&out.stderr).chars().take(300).collect();
+        let err: String = String::from_utf8_lossy(&out.stderr)
+            .chars()
+            .take(300)
+            .collect();
         return Err(format!(
             "whisper exited {}: {}",
             out.status.code().unwrap_or(-1),
@@ -348,7 +353,10 @@ mod tests {
     fn expand_home_handles_tilde() {
         let home = Path::new("/home/u");
         assert_eq!(expand_home("~", home), PathBuf::from("/home/u"));
-        assert_eq!(expand_home("~/m/x.bin", home), PathBuf::from("/home/u/m/x.bin"));
+        assert_eq!(
+            expand_home("~/m/x.bin", home),
+            PathBuf::from("/home/u/m/x.bin")
+        );
         assert_eq!(expand_home("/abs", home), PathBuf::from("/abs"));
     }
 
@@ -380,7 +388,13 @@ mod tests {
         assert!(s.bin_path.is_none());
         assert!(s.model_path.is_none());
         let joined = s.problems.join("\n");
-        assert!(joined.contains("Configured voice.binPath not found"), "got {joined}");
-        assert!(joined.contains("Configured voice.modelPath not found"), "got {joined}");
+        assert!(
+            joined.contains("Configured voice.binPath not found"),
+            "got {joined}"
+        );
+        assert!(
+            joined.contains("Configured voice.modelPath not found"),
+            "got {joined}"
+        );
     }
 }

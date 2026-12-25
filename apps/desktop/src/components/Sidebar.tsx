@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n.js';
 import { useRef, useState, type JSX } from 'react';
 import type { WorkspaceCreateParams, WorkspaceRecord } from '@deepcode/protocol';
 import { reasonOf } from '../lib/errors.js';
@@ -45,6 +46,8 @@ interface SidebarProps {
   onSwitchProject: () => void;
   onSessionRemoved: (id: string) => void;
   onBrowseSessions: () => void;
+  /** Open ⌘K. */
+  onFind: () => void;
   /** A session or workspace folder is being changed: no turn may start in it meanwhile. */
   onMutation: (target: string, running: boolean) => void;
   /** What went wrong last, also if the sidebar was not on screen then. */
@@ -69,6 +72,7 @@ export function Sidebar({
   onSwitchProject,
   onSessionRemoved,
   onBrowseSessions,
+  onFind,
   onMutation,
   actionError,
   onActionError: setActionError,
@@ -122,7 +126,7 @@ export function Sidebar({
       await action();
       return true;
     } catch (cause) {
-      setActionError({ title: 'Session action failed', reason: reasonOf(cause) });
+      setActionError({ title: t('Session action failed'), reason: reasonOf(cause) });
       return false;
     } finally {
       actionPending.current = false;
@@ -145,10 +149,15 @@ export function Sidebar({
     onMutation(target.path, true);
     try {
       const { keptBranch } = await workspaces!.archive(target.id);
-      setNotice(`Archived ${target.name}. Branch ${keptBranch} is kept.`);
+      setNotice(
+        t('Archived {name}. Branch {branch} is kept.', { name: target.name, branch: keptBranch }),
+      );
       onWorkspaceArchived(target);
     } catch (cause) {
-      setActionError({ title: `${target.name} was not archived`, reason: reasonOf(cause) });
+      setActionError({
+        title: t('{name} was not archived', { name: target.name }),
+        reason: reasonOf(cause),
+      });
     } finally {
       setArchiving((ids) => ids.filter((id) => id !== target.id));
       onMutation(target.path, false);
@@ -196,10 +205,19 @@ export function Sidebar({
   );
 
   return (
-    <aside className="sidebar session-navigation" aria-label="Session navigation">
+    <aside className="sidebar session-navigation" aria-label={t('Session navigation')}>
       <div className="brand-row">
         <BrandMark />
         <span className="name">DeepCode</span>
+        <button
+          type="button"
+          className="sb-find"
+          onClick={onFind}
+          title={t('Go to…')}
+          aria-label={t('Go to…')}
+        >
+          <kbd>⌘K</kbd>
+        </button>
       </div>
 
       <div className="sb-project" title={projectPath}>
@@ -219,7 +237,9 @@ export function Sidebar({
           />
         </svg>
         <span className="sb-project-name">
-          <small>{workspace ? `Workspace of ${projectName(source)}` : 'Project'}</small>
+          <small>
+            {workspace ? t('Workspace of {name}', { name: projectName(source) }) : t('Project')}
+          </small>
           {workspace?.name ?? projectName(projectPath)}
         </span>
         <button
@@ -227,15 +247,15 @@ export function Sidebar({
           className="sb-project-switch"
           onClick={onSwitchProject}
           disabled={locked}
-          aria-label="Switch project folder"
-          title="Switch to another folder"
+          aria-label={t('Switch project folder')}
+          title={t('Switch to another folder')}
         >
           ⇄
         </button>
       </div>
 
       <button type="button" className="new-btn" onClick={onNewSession} disabled={locked}>
-        <span>+ New session</span>
+        <span>{t('+ New session')}</span>
         <kbd>⌘N</kbd>
       </button>
       {workspaces &&
@@ -244,7 +264,7 @@ export function Sidebar({
             source={source}
             onCreate={onNewWorkspace}
             onFailure={(reason) =>
-              setActionError({ title: 'The workspace was not created', reason })
+              setActionError({ title: t('The workspace was not created'), reason })
             }
             onClose={() => setCreatingWorkspace(false)}
           />
@@ -255,17 +275,16 @@ export function Sidebar({
             disabled={locked}
             onClick={() => setCreatingWorkspace(true)}
           >
-            <IconBranch />
-            New session in a new workspace
+            <IconBranch /> {t('New session in a new workspace')}
           </button>
         ))}
 
       <div className="sb-list-heading">
         <span>
-          Sessions <span className="sb-count">{sessions.length}</span>
+          {t('Sessions')} <span className="sb-count">{sessions.length}</span>
         </span>
         <button type="button" onClick={onBrowseSessions}>
-          All sessions ↗
+          {t('All sessions ↗')}
         </button>
       </div>
 
@@ -275,8 +294,8 @@ export function Sidebar({
         </span>
         <input
           type="search"
-          aria-label="Search sessions"
-          placeholder="Search sessions"
+          aria-label={t('Search sessions')}
+          placeholder={t('Search sessions')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -289,7 +308,7 @@ export function Sidebar({
             type="button"
             className="sb-search-clear"
             onClick={() => setQuery('')}
-            aria-label="Clear session search"
+            aria-label={t('Clear session search')}
           >
             ×
           </button>
@@ -301,7 +320,7 @@ export function Sidebar({
           checked={currentProjectOnly}
           onChange={(e) => setCurrentProjectOnly(e.target.checked)}
         />
-        This project only
+        {t('This project only')}
       </label>
 
       {(lockReason ?? notice) && (
@@ -315,13 +334,13 @@ export function Sidebar({
             {actionError
               ? actionError.title
               : error
-                ? 'Could not refresh sessions'
-                : 'Could not refresh workspaces'}
+                ? t('Could not refresh sessions')
+                : t('Could not refresh workspaces')}
           </strong>
           <span>{actionError?.reason ?? error ?? workspaces?.error}</span>
           {actionError ? (
             <button type="button" onClick={() => setActionError(null)}>
-              Dismiss
+              {t('Dismiss')}
             </button>
           ) : (
             <button
@@ -331,16 +350,16 @@ export function Sidebar({
                 void workspaces?.reload();
               }}
             >
-              Retry loading
+              {t('Retry loading')}
             </button>
           )}
         </div>
       )}
 
-      <nav className="sb-session-list" aria-label="Sessions" aria-busy={loading}>
+      <nav className="sb-session-list" aria-label={t('Sessions')} aria-busy={loading}>
         {loading && (
           <p className="sb-empty" role="status">
-            Loading sessions…
+            {t('Loading sessions…')}
           </p>
         )}
         {visibleGroups.map((group) => {
@@ -351,15 +370,18 @@ export function Sidebar({
           const archivable = group.workspace.state !== 'creating';
           const leaving = archiving.includes(id);
           return (
-            <section key={id} className="ws-group" aria-label={`Workspace ${name}`}>
-              <div className="ws-head" title={`${path}${port ? ` · ports from ${port}` : ''}`}>
+            <section key={id} className="ws-group" aria-label={t('Workspace {name}', { name })}>
+              <div
+                className="ws-head"
+                title={`${path}${port ? t(' · ports from {port}', { port }) : ''}`}
+              >
                 <h2>{name}</h2>
                 <span className="ws-actions">
                   <button
                     type="button"
                     disabled={locked || leaving || !isUsable(group.workspace)}
-                    aria-label={`New session in workspace ${name}`}
-                    title="New session here"
+                    aria-label={t('New session in workspace {name}', { name })}
+                    title={t('New session here')}
                     onClick={() => onNewSessionIn(path)}
                   >
                     +
@@ -367,16 +389,19 @@ export function Sidebar({
                   <button
                     type="button"
                     disabled={locked || leaving || running || !archivable}
-                    aria-label={`Archive workspace ${name}`}
+                    aria-label={t('Archive workspace {name}', { name })}
                     title={
                       running
-                        ? 'Archive workspace — available when its turns end'
-                        : 'Archive workspace'
+                        ? t('Archive workspace — available when its turns end')
+                        : t('Archive workspace')
                     }
                     onClick={() => {
                       if (
                         window.confirm(
-                          `Archive workspace "${name}"? Its folder is removed and branch ${branch} is kept.`,
+                          t(
+                            'Archive workspace "{name}"? Its folder is removed and branch {branch} is kept.',
+                            { name, branch },
+                          ),
                         )
                       )
                         void archiveWorkspace(group.workspace);
@@ -391,7 +416,7 @@ export function Sidebar({
                 </span>
                 {progress && <span className="ws-progress">{progress}</span>}
                 {leaving ? (
-                  <span className="ws-flag info">Archiving…</span>
+                  <span className="ws-flag info">{t('Archiving…')}</span>
                 ) : (
                   flag && (
                     <span className={`ws-flag ${flag.tone}`} title={flag.text}>
@@ -403,19 +428,19 @@ export function Sidebar({
               {group.sessions.length > 0 ? (
                 group.sessions.map((session) => row(session, path, locked || leaving))
               ) : (
-                <p className="ws-empty">No sessions yet</p>
+                <p className="ws-empty">{t('No sessions yet')}</p>
               )}
             </section>
           );
         })}
         {visibleGroups.length > 0 && !searching && (
           <div className="ws-rest">
-            <h2>Outside workspaces</h2>
+            <h2>{t('Outside workspaces')}</h2>
             <button
               type="button"
               disabled={locked}
-              aria-label={`New session in ${projectName(source)}`}
-              title={`New session in ${source}`}
+              aria-label={t('New session in {name}', { name: projectName(source) })}
+              title={t('New session in {name}', { name: source })}
               onClick={() => onNewSessionIn(source)}
             >
               +
@@ -426,17 +451,17 @@ export function Sidebar({
           <div className="sb-empty" role="status">
             <strong>
               {searching
-                ? 'No matching sessions'
+                ? t('No matching sessions')
                 : currentProjectOnly
-                  ? 'No sessions for this project'
-                  : 'Start your first session'}
+                  ? t('No sessions for this project')
+                  : t('Start your first session')}
             </strong>
             <span>
               {searching
-                ? 'Try a title, session ID or project path.'
+                ? t('Try a title, session ID or project path.')
                 : currentProjectOnly
-                  ? 'Clear the project filter to include older sessions without a project.'
-                  : 'Ask DeepCode to explore, plan or make a change.'}
+                  ? t('Clear the project filter to include older sessions without a project.')
+                  : t('Ask DeepCode to explore, plan or make a change.')}
             </span>
           </div>
         )}
@@ -444,9 +469,9 @@ export function Sidebar({
           const rows = others.filter((session) => sessionBucket(session.updatedAt, now) === bucket);
           if (!rows.length) return null;
           return (
-            <section key={bucket} aria-label={bucket}>
+            <section key={bucket} aria-label={t(bucket)}>
               <h2 className="section-title">
-                {bucket}
+                {t(bucket)}
                 <span>{rows.length}</span>
               </h2>
               {rows.map((session) => row(session, projectPath))}

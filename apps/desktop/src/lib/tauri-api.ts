@@ -3,8 +3,10 @@
 //
 // Each function maps to a #[tauri::command] in apps/desktop/src-tauri/src/commands.rs.
 
+import { currentLanguage, t } from './i18n.js';
 import { invoke } from '@tauri-apps/api/core';
 import type { Notice } from './notices.js';
+import type { Theme } from './preferences.js';
 
 export interface AppInfo {
   version: string;
@@ -86,12 +88,17 @@ export async function saveCredentials(creds: Credentials): Promise<void> {
 
 /** The words are the backend's; see notices.rs. */
 export async function showNotice(notice: Notice | 'test'): Promise<void> {
-  await invoke('show_notice', { notice });
+  await invoke('show_notice', { notice, language: currentLanguage() });
 }
 
 /** The number on the Dock icon; zero clears it. */
 export async function setWaitingCount(count: number): Promise<void> {
   await invoke('set_waiting_count', { count });
+}
+
+/** The title bar and native dialogs. `shown` is what `theme` comes to right now. */
+export async function setWindowTheme(theme: Theme, shown: 'light' | 'dark'): Promise<void> {
+  await invoke('set_window_theme', { theme, shown });
 }
 
 export async function loadSettingsFile(): Promise<Record<string, unknown>> {
@@ -133,7 +140,7 @@ export async function pickFolder(): Promise<string | null> {
   const result: unknown = await open({
     multiple: false,
     directory: true,
-    title: 'Choose a project folder for DeepCode',
+    title: t('Choose a project folder for DeepCode'),
   });
   if (typeof result === 'string') return result;
   if (Array.isArray(result) && result.length > 0 && typeof result[0] === 'string') {
@@ -148,7 +155,7 @@ export async function pickFile(opts: { defaultPath?: string } = {}): Promise<str
   const result: unknown = await open({
     multiple: false,
     directory: false,
-    title: 'Attach a file',
+    title: t('Attach a file'),
     defaultPath: opts.defaultPath,
   });
   if (typeof result === 'string') return result;

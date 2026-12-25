@@ -716,6 +716,7 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
       output.write('\n');
       if (ctx.clearHistory) {
         history = [];
+        ctx.contextTokens = 0;
         ctx.clearHistory = false;
       }
       if (ctx.newHistory) {
@@ -825,7 +826,11 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
           }
           return `Other: ${reply}`;
         },
-        onEvent: (e: AgentEvent) => formatEvent(output, e, palette, thinking),
+        onEvent: (e: AgentEvent) => {
+          // A summary or a sub-agent has a context of its own.
+          if (e.type === 'usage' && !e.aside) ctx.contextTokens = e.inputTokens + e.outputTokens;
+          formatEvent(output, e, palette, thinking);
+        },
       })
       .catch((error: Error) => {
         output.write(`  Run could not start: ${error.message}\n`);

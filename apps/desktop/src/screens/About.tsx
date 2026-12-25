@@ -1,12 +1,19 @@
 // About screen — design-aligned per docs/VISUAL_DESIGN.html.
 // Brand mark + version + diagnostics + docs links.
 
+import { t, type Phrase } from '../lib/i18n.js';
 import { useEffect, useState, type JSX } from 'react';
 import type { ConfigDiagnosticsResult } from '@deepcode/protocol';
 import { BrandMark } from '../components/BrandMark.js';
 import { Card, Row, Screen, SectionTitle } from '../components/Screen.js';
 import { loadProjectPath } from '../lib/project.js';
 import { openUrl } from '../lib/tauri-api.js';
+
+const TRUST: Record<ConfigDiagnosticsResult['trustStatus'], Phrase> = {
+  trusted: 'trusted',
+  'plan-only': 'plan mode only',
+  untrusted: 'untrusted',
+};
 
 interface Diag {
   version: string;
@@ -49,14 +56,14 @@ export function AboutScreen(): JSX.Element {
 
   if (diag === null) {
     return (
-      <Screen title="About">
-        <div style={{ padding: 20, color: 'var(--text-2)' }}>Loading…</div>
+      <Screen title={t('About')}>
+        <div style={{ padding: 20, color: 'var(--text-2)' }}>{t('Loading…')}</div>
       </Screen>
     );
   }
 
   return (
-    <Screen title="About">
+    <Screen title={t('About')}>
       <div style={{ maxWidth: 720, margin: '0 auto' }}>
         {/* Brand block */}
         <div
@@ -84,58 +91,60 @@ export function AboutScreen(): JSX.Element {
             DeepCode
           </h1>
           <p style={{ color: 'var(--text-2)', fontSize: 14, margin: 0 }}>
-            DeepSeek-powered AI coding agent · Claude Code parity
+            {t('DeepSeek-powered AI coding agent · Claude Code parity')}
           </p>
           <p style={{ color: 'var(--text-3)', fontSize: 12, marginTop: 6 }}>v{diag.version}</p>
         </div>
 
         {/* Diagnostics */}
-        <Card title="Diagnostics">
-          <SectionTitle>Status</SectionTitle>
-          <Row label="DeepSeek API">
+        <Card title={t('Diagnostics')}>
+          <SectionTitle>{t('Status')}</SectionTitle>
+          <Row label={t('DeepSeek API')}>
             {diag.hasCreds ? (
-              <span style={{ color: 'var(--accent)' }}>✓ configured</span>
+              <span style={{ color: 'var(--accent)' }}>{t('✓ configured')}</span>
             ) : (
-              <span style={{ color: 'var(--error)' }}>✗ not configured</span>
+              <span style={{ color: 'var(--error)' }}>{t('✗ not configured')}</span>
             )}
           </Row>
-          <Row label="Project folder">
+          <Row label={t('Project folder')}>
             {diag.projectPath ? (
               <code style={{ background: 'transparent' }}>{diag.projectPath}</code>
             ) : (
-              <span style={{ color: 'var(--warn)' }}>none picked</span>
+              <span style={{ color: 'var(--warn)' }}>{t('none picked')}</span>
             )}
           </Row>
-          <Row label="Base URL">
+          <Row label={t('Base URL')}>
             <code style={{ background: 'transparent' }}>
               {diag.baseURL ?? 'https://api.deepseek.com/v1'}
             </code>
           </Row>
-          <Row label="Project trust">
+          <Row label={t('Project trust')}>
             {diag.config ? (
               <span
                 style={{
                   color: diag.config.trustStatus === 'trusted' ? 'var(--accent)' : 'var(--warn)',
                 }}
               >
-                {diag.config.trustStatus}
+                {t(TRUST[diag.config.trustStatus])}
               </span>
             ) : (
               <span style={{ color: diag.configError ? 'var(--error)' : 'var(--text-3)' }}>
-                {diag.configError ?? 'choose a project to inspect'}
+                {diag.configError ?? t('choose a project to inspect')}
               </span>
             )}
           </Row>
           {diag.config && (
             <>
-              <Row label="Configuration layers">
-                {diag.config.layers.filter((layer) => layer.present).length} loaded ·{' '}
-                {Object.keys(diag.config.provenance).length} effective keys
+              <Row label={t('Configuration layers')}>
+                {t('{layers} loaded · {keys} effective keys', {
+                  layers: diag.config.layers.filter((layer) => layer.present).length,
+                  keys: Object.keys(diag.config.provenance).length,
+                })}
               </Row>
-              <Row label="Trust-gated fields">
-                {diag.config.gated.length ? diag.config.gated.join(', ') : 'none'}
+              <Row label={t('Trust-gated fields')}>
+                {diag.config.gated.length ? diag.config.gated.join(', ') : t('none')}
               </Row>
-              <Row label="Configuration issues">
+              <Row label={t('Configuration issues')}>
                 <span
                   style={{ color: diag.config.issues.length ? 'var(--warn)' : 'var(--accent)' }}
                 >
@@ -145,32 +154,32 @@ export function AboutScreen(): JSX.Element {
             </>
           )}
 
-          <SectionTitle>Paths</SectionTitle>
-          <Row label="Credentials" hint="0600 perms — never readable by other users">
+          <SectionTitle>{t('Paths')}</SectionTitle>
+          <Row label={t('Credentials')} hint={t('0600 perms — never readable by other users')}>
             <code style={{ background: 'transparent' }}>~/.deepcode/credentials.json</code>
           </Row>
-          <Row label="Settings">
+          <Row label={t('Settings')}>
             <code style={{ background: 'transparent' }}>~/.deepcode/settings.json</code>
           </Row>
-          <Row label="Sessions">
+          <Row label={t('Sessions')}>
             <code style={{ background: 'transparent' }}>~/.deepcode/sessions/</code>
           </Row>
-          <Row label="Keybindings">
+          <Row label={t('Keybindings')}>
             <code style={{ background: 'transparent' }}>~/.deepcode/keybindings.json</code>
           </Row>
         </Card>
 
         {/* Links */}
-        <Card title="Documentation & community">
+        <Card title={t('Documentation & community')}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {[
               ['github.com/oratis/deepcode', 'https://github.com/oratis/deepcode'],
               [
-                'Security model',
+                t('Security model'),
                 'https://github.com/oratis/deepcode/blob/main/docs/security-model.md',
               ],
               [
-                'Behavior parity vs Claude Code',
+                t('Behavior parity vs Claude Code'),
                 'https://github.com/oratis/deepcode/blob/main/docs/BEHAVIOR_PARITY.md',
               ],
               ['CHANGELOG', 'https://github.com/oratis/deepcode/blob/main/CHANGELOG.md'],
@@ -183,7 +192,7 @@ export function AboutScreen(): JSX.Element {
                   void openUrl(href!);
                 }}
                 style={{
-                  color: '#b4c2ff',
+                  color: 'var(--brand-ink)',
                   fontSize: 13,
                   padding: '6px 0',
                 }}

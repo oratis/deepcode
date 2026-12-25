@@ -5,5 +5,6 @@ export * from './client.js';
 export * from './review.js';
 export * from './workspaces.js';
 export * from './attention.js';
+export * from './usage.js';
 
 export type { SessionSnapshotEntry } from './types.js';

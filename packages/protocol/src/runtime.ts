@@ -11,6 +11,7 @@ import {
   type TransientDeltaEvent,
   type TurnSnapshot,
   type TurnStatus,
+  type TurnUsage,
 } from './types.js';
 
 function clone<T>(value: T): T {
@@ -91,6 +92,7 @@ export interface ProtocolRuntimeOptions {
   reasoningDeltas?: boolean;
   workspaces?: boolean;
   attention?: boolean;
+  usage?: boolean;
 }
 
 /** Title for a thread list row: its first user message, truncated. */
@@ -156,6 +158,7 @@ export class ProtocolRuntime {
           : {}),
         ...(this.options.workspaces ? { workspaces: true } : {}),
         ...(this.options.attention ? { attention: true } : {}),
+        ...(this.options.usage ? { usage: true } : {}),
         threadManagement:
           typeof this.options.store.list === 'function' &&
           typeof this.options.store.archive === 'function',
@@ -324,22 +327,23 @@ export class ProtocolRuntime {
     this.emit({ type: 'reasoning.delta', ...event });
   }
 
-  completeTurn(threadId: string, turnId: string): Promise<TurnSnapshot> {
-    return this.finishTurn(threadId, turnId, 'completed');
+  completeTurn(threadId: string, turnId: string, usage?: TurnUsage): Promise<TurnSnapshot> {
+    return this.finishTurn(threadId, turnId, 'completed', usage);
   }
 
-  interruptTurn(threadId: string, turnId: string): Promise<TurnSnapshot> {
-    return this.finishTurn(threadId, turnId, 'interrupted');
+  interruptTurn(threadId: string, turnId: string, usage?: TurnUsage): Promise<TurnSnapshot> {
+    return this.finishTurn(threadId, turnId, 'interrupted', usage);
   }
 
-  failTurn(threadId: string, turnId: string): Promise<TurnSnapshot> {
-    return this.finishTurn(threadId, turnId, 'failed');
+  failTurn(threadId: string, turnId: string, usage?: TurnUsage): Promise<TurnSnapshot> {
+    return this.finishTurn(threadId, turnId, 'failed', usage);
   }
 
   private async finishTurn(
     threadId: string,
     turnId: string,
     requested: Exclude<TurnStatus, 'in_progress'>,
+    usage: TurnUsage | undefined,
   ): Promise<TurnSnapshot> {
     const thread = await this.requireThread(threadId);
     const turn = this.requireTurn(thread, turnId);
@@ -347,6 +351,7 @@ export class ProtocolRuntime {
     const now = this.now();
     turn.status = requested;
     turn.completedAt = now;
+    if (usage) turn.usage = clone(usage);
     thread.updatedAt = now;
     await this.options.store.save(thread);
     const type =

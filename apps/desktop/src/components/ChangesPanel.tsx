@@ -4,6 +4,7 @@
 // the reducer. Every interaction is a callback so the panel is previewable and
 // testable without a backend.
 
+import { t, type Phrase } from '../lib/i18n.js';
 import type { JSX } from 'react';
 import {
   appliedAction,
@@ -26,6 +27,13 @@ interface ChangesPanelProps {
 }
 
 const PRIORITY_LABEL = ['blocker', 'high', 'medium', 'low'] as const;
+const FILE_STATUS: Record<ChangedFile['status'], Phrase> = {
+  added: 'added',
+  modified: 'modified',
+  deleted: 'deleted',
+  renamed: 'renamed',
+  conflicted: 'conflicted',
+};
 
 export function ChangesPanel({
   state,
@@ -42,12 +50,12 @@ export function ChangesPanel({
 
   return (
     <aside className="changes-panel" style={{ width: `${width}px` }} data-testid="changes-panel">
-      <div className="fp-resize" onMouseDown={onResizeStart} title="Drag to resize" />
+      <div className="fp-resize" onMouseDown={onResizeStart} title={t('Drag to resize')} />
 
       <div className="ch-head">
-        <span className="ch-title">Changes</span>
+        <span className="ch-title">{t('Changes')}</span>
         <button type="button" className="ch-btn" onClick={onRefresh} disabled={state.loading}>
-          {state.loading ? 'Refreshing…' : 'Refresh'}
+          {state.loading ? t('Refreshing…') : t('Refresh')}
         </button>
       </div>
 
@@ -57,8 +65,9 @@ export function ChangesPanel({
         <section className="ch-section">
           <div className="ch-section-head">
             <h5>
-              Review findings
-              {pending.length > 0 ? ` · ${pending.length} to apply` : ' · all applied'}
+              {pending.length > 0
+                ? t('Review findings · {count} to apply', { count: pending.length })
+                : t('Review findings · all applied')}
             </h5>
             {pending.length > 1 && (
               <button
@@ -67,7 +76,7 @@ export function ChangesPanel({
                 disabled={actionsDisabled}
                 onClick={() => onApply(pending)}
               >
-                Apply all
+                {t('Apply all')}
               </button>
             )}
           </div>
@@ -78,12 +87,12 @@ export function ChangesPanel({
               <div className="ch-finding" key={f.findingId}>
                 <div className="ch-finding-head">
                   <span className={`ch-prio p${f.priority}`}>
-                    {PRIORITY_LABEL[f.priority] ?? 'note'}
+                    {t(PRIORITY_LABEL[f.priority] ?? 'note')}
                   </span>
                   <button
                     type="button"
                     className="ch-path"
-                    title={`Open ${f.path}`}
+                    title={t('Open {path}', { path: f.path })}
                     onClick={() => onOpenFile?.(f.path)}
                   >
                     {f.path}
@@ -95,14 +104,14 @@ export function ChangesPanel({
                 <div className="ch-finding-actions">
                   {action ? (
                     <>
-                      <span className="ch-applied">applied</span>
+                      <span className="ch-applied">{t('applied')}</span>
                       <button
                         type="button"
                         className="ch-btn"
                         disabled={actionsDisabled}
                         onClick={() => onRevert(action.actionId)}
                       >
-                        Revert
+                        {t('Revert')}
                       </button>
                     </>
                   ) : (
@@ -112,12 +121,12 @@ export function ChangesPanel({
                       disabled={actionsDisabled || busy || !f.replacement}
                       title={
                         f.replacement
-                          ? 'Apply this finding as a normal, permission-gated turn'
-                          : 'This finding has no suggested replacement to apply'
+                          ? t('Apply this finding as a normal, permission-gated turn')
+                          : t('This finding has no suggested replacement to apply')
                       }
                       onClick={() => onApply([f])}
                     >
-                      {busy ? 'Applying…' : 'Apply'}
+                      {busy ? t('Applying…') : t('Apply')}
                     </button>
                   )}
                 </div>
@@ -128,13 +137,13 @@ export function ChangesPanel({
       )}
 
       <section className="ch-section">
-        <h5>Working tree</h5>
+        <h5>{t('Working tree')}</h5>
         {!state.repository ? (
-          <p className="ch-empty">Not a Git repository.</p>
+          <p className="ch-empty">{t('Not a Git repository.')}</p>
         ) : state.files === null ? (
-          <p className="ch-empty">{state.loading ? 'Reading…' : 'Not loaded yet.'}</p>
+          <p className="ch-empty">{state.loading ? t('Reading…') : t('Not loaded yet.')}</p>
         ) : state.files.length === 0 ? (
-          <p className="ch-empty">Working tree clean.</p>
+          <p className="ch-empty">{t('Working tree clean.')}</p>
         ) : (
           state.files.map((f) => (
             <FileRow
@@ -147,7 +156,7 @@ export function ChangesPanel({
           ))
         )}
         {state.diffTruncated && (
-          <p className="ch-empty">Diff truncated — the change set exceeds the cap.</p>
+          <p className="ch-empty">{t('Diff truncated — the change set exceeds the cap.')}</p>
         )}
       </section>
     </aside>
@@ -175,20 +184,20 @@ function FileRow({
           type="button"
           className="ch-path"
           onClick={onOpen ?? onToggle}
-          title={onOpen ? `Open ${file.path}` : file.path}
+          title={onOpen ? t('Open {path}', { path: file.path }) : file.path}
         >
           {file.path}
         </button>
-        <span className="ch-status">{file.status}</span>
+        <span className="ch-status">{t(FILE_STATUS[file.status])}</span>
         <span className="ch-stat add">+{file.additions}</span>
         <span className="ch-stat del">-{file.deletions}</span>
       </div>
       {expanded && (
         <div className="ch-hunks">
           {file.binary ? (
-            <div className="ch-empty">Binary file — no textual diff.</div>
+            <div className="ch-empty">{t('Binary file — no textual diff.')}</div>
           ) : file.hunks.length === 0 ? (
-            <div className="ch-empty">No hunks returned.</div>
+            <div className="ch-empty">{t('No hunks returned.')}</div>
           ) : (
             file.hunks.map((h) => (
               <div className="ch-hunk" key={h.header}>
@@ -206,7 +215,7 @@ function FileRow({
               </div>
             ))
           )}
-          {file.truncated && <div className="ch-empty">File diff truncated.</div>}
+          {file.truncated && <div className="ch-empty">{t('File diff truncated.')}</div>}
         </div>
       )}
     </div>

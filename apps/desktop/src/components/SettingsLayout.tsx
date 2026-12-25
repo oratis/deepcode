@@ -10,6 +10,7 @@
 // Hooks / Memory / Statusline items land with their screens later.)
 
 import type { ReactNode, JSX } from 'react';
+import { t, type Phrase } from '../lib/i18n.js';
 import type { ScreenName } from '../types/screens.js';
 
 /** The screens that live inside the Settings shell, in nav order. */
@@ -17,6 +18,7 @@ export const SETTINGS_FAMILY: ScreenName[] = [
   'settings',
   'desktop',
   'models',
+  'usage',
   'permissions',
   'mcp',
   'plugins',
@@ -27,13 +29,14 @@ export const SETTINGS_FAMILY: ScreenName[] = [
 interface NavItem {
   screen: ScreenName;
   icon: string;
-  label: string;
+  label: Phrase;
 }
 
-const NAV: NavItem[] = [
+export const SETTINGS_NAV: NavItem[] = [
   { screen: 'settings', icon: '⚙', label: 'General' },
   { screen: 'desktop', icon: '◫', label: 'This app' },
   { screen: 'models', icon: '◇', label: 'Models' },
+  { screen: 'usage', icon: '¥', label: 'Usage' },
   { screen: 'permissions', icon: '⊟', label: 'Permissions' },
   { screen: 'mcp', icon: '⊞', label: 'MCP Servers' },
   { screen: 'plugins', icon: '⊕', label: 'Plugins' },
@@ -52,8 +55,8 @@ export function SettingsLayout({ active, onChange, children }: SettingsLayoutPro
   return (
     <div className="settings-shell">
       <nav className="set-nav">
-        <div className="title">Settings</div>
-        {NAV.map((n) => (
+        <div className="title">{t('Settings')}</div>
+        {SETTINGS_NAV.map((n) => (
           <button
             key={n.screen}
             type="button"
@@ -61,7 +64,7 @@ export function SettingsLayout({ active, onChange, children }: SettingsLayoutPro
             onClick={() => onChange(n.screen)}
           >
             <span className="ico">{n.icon}</span>
-            <span>{n.label}</span>
+            <span>{t(n.label)}</span>
           </button>
         ))}
       </nav>

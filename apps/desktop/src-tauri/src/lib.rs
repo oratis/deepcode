@@ -8,6 +8,7 @@
 // bundled app-server sidecar; runtime/tool execution never runs in the webview.
 
 mod app_server;
+mod appearance;
 mod commands;
 mod credentials;
 mod file_preview;
@@ -19,11 +20,12 @@ mod voice;
 use app_server::{
     app_server_send, app_server_start, app_server_status, app_server_stop, AppServerState,
 };
+use appearance::set_window_theme;
 use commands::{
-    cli_path, credential_status, get_app_info, get_settings_path,
-    list_plugins, list_sessions, list_skills, load_keybindings, load_settings_file, open_url,
-    save_credentials, save_keybindings, save_provider_key, save_settings_file, session_archive,
-    session_delete, session_read, session_set_title,
+    cli_path, credential_status, get_app_info, get_settings_path, list_plugins, list_sessions,
+    list_skills, load_keybindings, load_settings_file, open_url, save_credentials,
+    save_keybindings, save_provider_key, save_settings_file, session_archive, session_delete,
+    session_read, session_set_title,
 };
 use file_preview::tool_read;
 use notices::{set_waiting_count, show_notice};
@@ -67,6 +69,7 @@ pub fn run() {
             open_url,
             show_notice,
             set_waiting_count,
+            set_window_theme,
             tool_read,
             session_snapshots,
             voice_status,

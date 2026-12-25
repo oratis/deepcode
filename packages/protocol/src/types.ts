@@ -24,6 +24,24 @@ export interface CompletedItem {
   completedAt: string;
 }
 
+/** What requests to one model add up to. */
+export interface ModelUsage {
+  model: string;
+  /** Includes `cacheReadTokens`. */
+  inputTokens: number;
+  cacheReadTokens: number;
+  /** Includes `reasoningTokens`. */
+  outputTokens: number;
+  reasoningTokens: number;
+}
+
+/** What a turn used, sub-agents included. */
+export interface TurnUsage {
+  models: ModelUsage[];
+  /** The last request of the conversation and its answer: about what the context holds. */
+  contextTokens: number;
+}
+
 export interface TurnSnapshot {
   id: string;
   /** Host-generated correlation id. Optional when reading pre-tracing snapshots. */
@@ -33,6 +51,11 @@ export interface TurnSnapshot {
   startedAt: string;
   completedAt?: string;
   items: CompletedItem[];
+  /**
+   * Set when the turn ends. Absent when no request was made or reported, when
+   * the server stopped first, and in turns recorded by earlier versions.
+   */
+  usage?: TurnUsage;
 }
 
 export interface ThreadSnapshot {
@@ -90,10 +113,14 @@ export interface UsageUpdatedEvent {
   threadId: string;
   turnId: string;
   usage: {
+    /** Absent from servers before 0.7. */
+    model?: string;
     inputTokens: number;
     outputTokens: number;
     reasoningTokens?: number;
     cacheReadTokens?: number;
+    /** A summary or a sub-agent: it costs, but says nothing about the size of the context. */
+    aside?: true;
   };
 }
 
@@ -207,6 +234,8 @@ export interface InitializeResult {
     workspaces?: boolean;
     /** `attention/*` is served and `attention.changed` is emitted. */
     attention?: boolean;
+    /** `usage/summary` is served. */
+    usage?: boolean;
   };
 }
 
@@ -354,7 +383,8 @@ export type ProtocolMethod =
   | 'workspaces/status'
   | 'workspaces/archive'
   | 'attention/list'
-  | 'attention/ack';
+  | 'attention/ack'
+  | 'usage/summary';
 
 export interface ProtocolRequest {
   id: string | number;

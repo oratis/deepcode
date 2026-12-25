@@ -234,10 +234,14 @@ export type AgentEvent =
     }
   | {
       type: 'usage';
+      /** The model asked, when it is not the one of the run. */
+      model?: string;
       inputTokens: number;
       outputTokens: number;
       reasoningTokens: number;
       cacheReadTokens: number;
+      /** A summary or a sub-agent: it costs, but says nothing about the size of the context. */
+      aside?: true;
     }
   | { type: 'error'; error: string };
 

@@ -2,6 +2,7 @@
 // List available skills (built-in + user + project + plugin) + show the
 // SKILL.md body for inspection. Per spec screen #11.
 
+import { type Phrase, t } from '../lib/i18n.js';
 import { useEffect, useState, type JSX } from 'react';
 import { Badge, type BadgeKind } from '../components/Badge.js';
 import { Card, Screen } from '../components/Screen.js';
@@ -14,7 +15,7 @@ interface SkillRow {
   body?: string;
 }
 
-const SOURCE_BADGE: Record<SkillRow['source'], { kind: BadgeKind; label: string }> = {
+const SOURCE_BADGE: Record<SkillRow['source'], { kind: BadgeKind; label: Phrase }> = {
   builtin: { kind: 'info', label: 'built-in' },
   user: { kind: 'warn', label: 'user' },
   project: { kind: 'ok', label: 'project' },
@@ -39,8 +40,8 @@ export function SkillsScreen(): JSX.Element {
 
   if (skills === null) {
     return (
-      <Screen title="Skills">
-        <div style={{ padding: 20, color: 'var(--text-2)' }}>Loading…</div>
+      <Screen title={t('Skills')}>
+        <div style={{ padding: 20, color: 'var(--text-2)' }}>{t('Loading…')}</div>
       </Screen>
     );
   }
@@ -54,7 +55,7 @@ export function SkillsScreen(): JSX.Element {
   const current = skills.find((s) => s.name === active);
 
   return (
-    <Screen title="Skills" subtitle={`${skills.length} total`}>
+    <Screen title={t('Skills')} subtitle={t('{count} total', { count: skills.length })}>
       <div
         style={{
           maxWidth: 1100,
@@ -70,7 +71,7 @@ export function SkillsScreen(): JSX.Element {
           <input
             type="search"
             className="input"
-            placeholder="Filter skills…"
+            placeholder={t('Filter skills…')}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             style={{ marginBottom: 12, fontFamily: 'inherit' }}
@@ -86,7 +87,7 @@ export function SkillsScreen(): JSX.Element {
                   fontSize: 13,
                 }}
               >
-                {skills.length === 0 ? 'No skills available.' : 'No matches.'}
+                {skills.length === 0 ? t('No skills available.') : t('No matches.')}
               </div>
             ) : (
               <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
@@ -116,12 +117,12 @@ export function SkillsScreen(): JSX.Element {
                           style={{
                             fontSize: 13,
                             fontWeight: 500,
-                            color: s.name === active ? '#b4c2ff' : 'var(--text-0)',
+                            color: s.name === active ? 'var(--brand-ink)' : 'var(--text-0)',
                           }}
                         >
                           {s.name}
                         </span>
-                        <Badge kind={badge.kind}>{badge.label}</Badge>
+                        <Badge kind={badge.kind}>{t(badge.label)}</Badge>
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{s.description}</div>
                     </li>
@@ -139,7 +140,7 @@ export function SkillsScreen(): JSX.Element {
               title={current.name}
               actions={
                 <Badge kind={SOURCE_BADGE[current.source].kind}>
-                  {SOURCE_BADGE[current.source].label}
+                  {t(SOURCE_BADGE[current.source].label)}
                 </Badge>
               }
             >
@@ -169,7 +170,9 @@ export function SkillsScreen(): JSX.Element {
                 }}
               >
                 {current.body ??
-                  '(SKILL.md body not loaded — the desktop IPC for fetching skill body lands in v0.2.)'}
+                  t(
+                    '(SKILL.md body not loaded — the desktop IPC for fetching skill body lands in v0.2.)',
+                  )}
               </pre>
             </Card>
           ) : (
@@ -182,7 +185,7 @@ export function SkillsScreen(): JSX.Element {
                   fontSize: 13,
                 }}
               >
-                Pick a skill from the list to view its SKILL.md.
+                {t('Pick a skill from the list to view its SKILL.md.')}
               </div>
             </Card>
           )}

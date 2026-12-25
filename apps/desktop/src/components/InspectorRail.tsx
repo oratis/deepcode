@@ -9,6 +9,7 @@
 //   • ⚙ Settings  — the Settings shell (a main-area screen, not a right panel)
 // The active panel's icon is highlighted; clicking it again closes the panel.
 
+import { t } from '../lib/i18n.js';
 import type { JSX } from 'react';
 
 interface InspectorRailProps {
@@ -62,21 +63,24 @@ export function InspectorRail({
           ? 'var(--text-0)'
           : undefined;
 
-  const ctxTitle = contextFill === undefined ? '' : ` · context ${Math.round(contextFill * 100)}%`;
+  const ctxTitle =
+    contextFill === undefined
+      ? ''
+      : t(' · context {percent}%', { percent: Math.round(contextFill * 100) });
 
   return (
-    <aside className="inspector-rail" aria-label="Workspace panels">
+    <aside className="inspector-rail" aria-label={t('Workspace panels')}>
       {attention && (
         <button
           type="button"
           className={'rail-btn' + (attention.active ? ' active' : '')}
           aria-pressed={attention.active}
-          aria-label={`Needs me, ${attention.waiting} waiting`}
-          title="Needs me — approvals, questions and results across sessions"
+          aria-label={t('Needs me, {waiting} waiting', { waiting: attention.waiting })}
+          title={t('Needs me — approvals, questions and results across sessions')}
           onClick={attention.onToggle}
         >
           <IconAttention />
-          <span className="rail-label">Needs me</span>
+          <span className="rail-label">{t('Needs me')}</span>
           {attention.waiting > 0 && (
             <span className="dot-badge waiting">
               {attention.waiting > 99 ? '99+' : attention.waiting}
@@ -88,12 +92,16 @@ export function InspectorRail({
         type="button"
         className={'rail-btn' + (inspectorActive ? ' active' : '')}
         aria-pressed={inspectorActive}
-        title={`Inspector${planCount ? ` · ${planCount} pending` : ''}${ctxTitle}`}
+        title={
+          t('Inspector') +
+          (planCount ? t(' · {count} pending', { count: planCount }) : '') +
+          ctxTitle
+        }
         style={ctxColor && !inspectorActive ? { color: ctxColor } : undefined}
         onClick={onToggleInspector}
       >
         <IconInspector />
-        <span className="rail-label">Inspector</span>
+        <span className="rail-label">{t('Inspector')}</span>
         {planCount !== undefined && planCount > 0 && <span className="dot-badge">{planCount}</span>}
       </button>
 
@@ -101,22 +109,22 @@ export function InspectorRail({
         type="button"
         className={'rail-btn' + (filesActive ? ' active' : '')}
         aria-pressed={filesActive}
-        title="Files — preview, diff & history"
+        title={t('Files — preview, diff & history')}
         onClick={onToggleFiles}
       >
         <IconFiles />
-        <span className="rail-label">Files</span>
+        <span className="rail-label">{t('Files')}</span>
       </button>
 
       <button
         type="button"
         className={'rail-btn' + (changesActive ? ' active' : '')}
         aria-pressed={changesActive}
-        title="Changes — review findings & the working-tree diff"
+        title={t('Changes — review findings & the working-tree diff')}
         onClick={onToggleChanges}
       >
         <IconChanges />
-        <span className="rail-label">Changes</span>
+        <span className="rail-label">{t('Changes')}</span>
         {changesCount !== undefined && changesCount > 0 && (
           <span className="dot-badge">{changesCount}</span>
         )}
@@ -127,11 +135,11 @@ export function InspectorRail({
         type="button"
         className={'rail-btn' + (settingsActive ? ' active' : '')}
         aria-pressed={settingsActive}
-        title="Settings"
+        title={t('Settings')}
         onClick={onSettings}
       >
         <IconSettings />
-        <span className="rail-label">Settings</span>
+        <span className="rail-label">{t('Settings')}</span>
       </button>
     </aside>
   );

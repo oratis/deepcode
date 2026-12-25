@@ -25,7 +25,8 @@ pub fn write_user(value: &serde_json::Value) -> Result<(), String> {
         return Err("no home directory".into());
     };
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {}", parent.display(), e))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("mkdir {}: {}", parent.display(), e))?;
     }
     let raw = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
     std::fs::write(&path, raw).map_err(|e| format!("write {}: {}", path.display(), e))

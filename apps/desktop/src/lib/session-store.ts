@@ -9,6 +9,7 @@
 // Framework-free so the interleavings can be tested directly; use-sessions.ts
 // binds it to React.
 
+import { t } from './i18n.js';
 import type { AttentionItem, ThreadSnapshot } from '@deepcode/protocol';
 import {
   conversationStatus,
@@ -30,6 +31,7 @@ import { reasonOf } from './errors.js';
 import type { ThreadActivity } from './protocol-agent.js';
 import { storedToMsgs, threadReviewItems, threadToMsgs, type StoredLine } from './repl-stream.js';
 import { MODES, type AgentMode } from './slash-commands.js';
+import { spentBy } from './spend.js';
 
 /** The calls the store makes, in the shape of `window.deepcode`. */
 export interface SessionHost {
@@ -402,7 +404,7 @@ export class SessionStore {
                     }
                   : { draft: current.draft || text }),
               },
-              `✕ Failed to start: ${reasonOf(error)}`,
+              `✕ ${t('Failed to start: {reason}', { reason: reasonOf(error) })}`,
               'error',
             ),
       );
@@ -418,13 +420,14 @@ export class SessionStore {
     const running = () => this.state.conversations[key]?.activeTurnId === turnId;
     try {
       const accepted = await this.host().agent.abort({ turnId });
-      if (!accepted && running()) throw new Error('The runtime did not accept the stop request.');
+      if (!accepted && running())
+        throw new Error(t('The runtime did not accept the stop request.'));
     } catch (error) {
       if (!running()) return;
       this.update(key, (current) =>
         withNote(
           { ...current, cancelling: false },
-          `Could not stop: ${String(error)}. Try Stop again.`,
+          t('Could not stop: {reason}. Try Stop again.', { reason: String(error) }),
           'error',
         ),
       );
@@ -450,15 +453,15 @@ export class SessionStore {
           }),
         note:
           decision === 'always'
-            ? `Always allowed in this project · ${rule}`
+            ? t('Always allowed in this project · {rule}', { rule: rule ?? '' })
             : `${toolName} · ${
                 decision === 'deny'
-                  ? 'Rejected'
+                  ? t('Rejected')
                   : toolName === PAYMENT_ACTION
-                    ? 'Allowed'
-                    : 'Allowed once'
+                    ? t('Allowed')
+                    : t('Allowed once')
               }`,
-        failure: 'Could not send decision',
+        failure: t('Could not send decision'),
       };
     });
   }
@@ -471,7 +474,7 @@ export class SessionStore {
         send: () =>
           this.host().agent.answer({ requestId, answer, threadId, turnId: pending.turnId }),
         note: `❯ ${pending.question} → ${answer}`,
-        failure: 'Could not send answer',
+        failure: t('Could not send answer'),
       };
     });
   }
@@ -490,8 +493,8 @@ export class SessionStore {
     const open = pending();
     if (open) {
       // One path for both places a request is shown, so they cannot both send.
-      if (open.interaction.responding) return 'A reply is already on its way.';
-      if (this.byThread(threadId)?.cancelling) return 'This session is stopping.';
+      if (open.interaction.responding) return t('A reply is already on its way.');
+      if (this.byThread(threadId)?.cancelling) return t('This session is stopping.');
       if ('decision' in reply) await this.approve(open.key, requestId, reply.decision);
       else await this.answer(open.key, requestId, reply.answer);
       return pending()?.interaction.error ?? null;
@@ -739,14 +742,17 @@ function fromSnapshot(
     ? threadToMsgs(thread!)
     : storedToMsgs(history);
   const { findings, actions } = threadReviewItems({ turns });
+  const measured = [...turns].reverse().find((turn) => turn.usage)?.usage;
   return {
     ...base,
+    contextTokens: measured?.contextTokens ?? base.contextTokens,
+    spent: spentBy(threadId, turns),
     threadId,
     cwd: thread?.cwd || base.cwd,
     messages:
       messages.length > 0
         ? [
-            { role: 'system', text: 'Resumed session — earlier conversation loaded below.' },
+            { role: 'system', text: t('Resumed session — earlier conversation loaded below.') },
             ...messages,
           ]
         : [],

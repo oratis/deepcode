@@ -1,3 +1,4 @@
+import { type Phrase, t, useLanguage } from '../lib/i18n.js';
 import { memo, useState, type JSX, type ReactNode } from 'react';
 import { openUrl } from '../lib/tauri-api.js';
 import './message-content.css';
@@ -111,7 +112,7 @@ function WebLink({ url, label }: { url: URL; label?: ReactNode }): JSX.Element {
       title={url.href}
       onClick={(event) => {
         event.preventDefault();
-        openUrl(url.href).catch((error: unknown) => console.error('Could not open link', error));
+        openUrl(url.href).catch((error: unknown) => console.error(t('Could not open link'), error));
       }}
       onAuxClick={(event) => event.preventDefault()}
     >
@@ -232,7 +233,7 @@ function inline(text: string, inside = ''): ReactNode[] {
 }
 
 function CodeBlock({ language, code }: { language: string; code: string }): JSX.Element {
-  const [result, setResult] = useState<'Copied' | 'Could not copy' | null>(null);
+  const [result, setResult] = useState<Phrase | null>(null);
   async function copy(): Promise<void> {
     try {
       await navigator.clipboard.writeText(code);
@@ -245,9 +246,9 @@ function CodeBlock({ language, code }: { language: string; code: string }): JSX.
   return (
     <div className="message-code-block">
       <div className="message-code-head">
-        <div className="message-code-language">{language || 'Code'}</div>
-        <button type="button" aria-label="Copy code" onClick={() => void copy()}>
-          <span aria-live="polite">{result ?? 'Copy'}</span>
+        <div className="message-code-language">{language || t('Code')}</div>
+        <button type="button" aria-label={t('Copy code')} onClick={() => void copy()}>
+          <span aria-live="polite">{t(result ?? 'Copy')}</span>
         </button>
       </div>
       <pre>
@@ -421,5 +422,6 @@ export const MessageContent = memo(function MessageContent({
 }: {
   text: string;
 }): JSX.Element {
+  useLanguage(); // It draws again by itself: the text stays the same.
   return <div className="message-content">{blocks(text.replace(/\r\n?/g, '\n').split('\n'))}</div>;
 });

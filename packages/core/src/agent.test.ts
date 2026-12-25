@@ -491,6 +491,7 @@ describe('runAgent', () => {
       endTurn('Found 3 routes.'), // ← the sub-agent's run
       endTurn('Summary: 3 routes exist.'), // ← back in the top-level agent
     ]);
+    const asides: Array<true | undefined> = [];
     const result = await runAgent({
       provider,
       tools: new ToolRegistry(), // includes TaskTool
@@ -499,6 +500,9 @@ describe('runAgent', () => {
       model: 'deepseek-flash',
       reasoning: 'low',
       cwd,
+      onEvent: (event) => {
+        if (event.type === 'usage') asides.push(event.aside);
+      },
     });
     expect(result.stopReason).toBe('end_turn');
     // The Task tool_result (in the user msg after the assistant Task call)
@@ -509,6 +513,9 @@ describe('runAgent', () => {
     if (block?.type === 'tool_result') {
       expect(block.content).toContain('Found 3 routes.');
     }
+    // Its requests are paid for as well, but are not this conversation's context.
+    expect(result.usage).toMatchObject({ inputTokens: 3, outputTokens: 3 });
+    expect(asides).toEqual([undefined, true, undefined]);
     // 3 provider calls total: top turn1, sub-agent turn, top turn2.
     expect(provider.received.map(({ reasoning }) => reasoning)).toEqual(['low', 'low', 'low']);
   });

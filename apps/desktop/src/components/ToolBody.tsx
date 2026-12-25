@@ -5,6 +5,7 @@
 // shape is the tool's own declaration, so adding a tool does not mean editing
 // this file, the CLI, and the extension.
 
+import { t } from '../lib/i18n.js';
 import { useState, type JSX } from 'react';
 import { computeLineDiff } from '../lib/diff.js';
 import type { ToolLocation, ToolPresentation } from '@deepcode/core/dist/tools/presentation.js';
@@ -20,11 +21,17 @@ function OutputText({ text }: { text: string }): JSX.Element {
       <div className="tc-output">
         {full || !clipped
           ? text
-          : `${text.slice(0, 1000)}\n… ${text.length - MAX_BODY_CHARS} characters omitted …\n${text.slice(-500)}`}
+          : [
+              text.slice(0, 1000),
+              t('… {count} characters omitted …', { count: text.length - MAX_BODY_CHARS }),
+              text.slice(-500),
+            ].join('\n')}
       </div>
       {clipped && (
         <button type="button" className="tc-output-toggle" onClick={() => setFull(!full)}>
-          {full ? 'Show less' : `Show full output (${text.length.toLocaleString()} characters)`}
+          {full
+            ? t('Show less')
+            : t('Show full output ({count} characters)', { count: text.length.toLocaleString() })}
         </button>
       )}
     </>
@@ -136,11 +143,11 @@ export function ToolBody({
   if (presentation.kind === 'diff' && presentation.diff) {
     return (
       <>
-        <div className="tc-section-label">Requested change</div>
+        <div className="tc-section-label">{t('Requested change')}</div>
         <DiffBody before={presentation.diff.before} after={presentation.diff.after} />
         {resultText && (
           <>
-            <div className="tc-section-label">Result</div>
+            <div className="tc-section-label">{t('Result')}</div>
             <OutputText text={resultText} />
           </>
         )}

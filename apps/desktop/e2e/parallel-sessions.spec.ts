@@ -151,7 +151,7 @@ test.describe('on a server without the optional features', () => {
     await send(page, 'fixture:hold');
     await goTo(page, 'Add a boss phase');
     await fixture(page, 'endTurn', { threadId: 'preview-thread-2' });
-    await expect.poll(() => seen(page, 'notices')).toEqual(['finished']);
+    await expect.poll(() => seen(page, 'notices')).toEqual(['finished en']);
     await page.getByRole('button', { name: 'Reject' }).click();
     await expect.poll(() => seen(page, 'waitingCount')).toBe(0);
   });

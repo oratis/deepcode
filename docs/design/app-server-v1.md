@@ -55,6 +55,7 @@ by expecting partial deltas to replay.
 | `workspaces/archive`   | `workspaceId`                   | confirmation and the name of the branch that was kept               |
 | `attention/list`       | none                            | the current queue and its revision                                  |
 | `attention/ack`        | `id`                            | `{ acknowledged: true }`, also when the item is already gone        |
+| `usage/summary`        | none                            | what the recorded turns used, by day, folder and model              |
 
 `turn/start` returns before model work finishes. The server emits transient deltas while the turn
 runs, then persists new provider-history messages as completed items before emitting exactly one
@@ -124,6 +125,19 @@ loop even if a provider attempts them. Snapshot pairs carry the source turn id, 
 an all-files compare-and-swap against the Apply post-images before any pre-image is written.
 
 ## Storage and security
+
+### Usage
+
+A turn that ended carries `usage` in its snapshot: one entry per model asked, sub-agents and
+summaries included, and `contextTokens`, the size of the conversation's own last request with its
+answer. It is optional. It is absent when nothing was requested or reported, when the process stopped
+before the turn ended, and in turns of earlier versions. In a fork the repeated turns keep the
+`threadId` they ran in, so what the fork itself spent can be told apart. A `usage.updated` event with
+`aside: true` is a summary or a sub-agent; do not take it for the size of the context.
+
+`usage/summary` adds these records up by day, folder and model, archived sessions included, each turn
+once. `costYuan` is an estimate from list prices and null for a model without a known price. It is
+declared as `usage` by `initialize` and, like the queue, missing in the editor bundle.
 
 The Node-specific `CanonicalThreadStore` writes one mode-0600 lifecycle snapshot per thread under
 `~/.deepcode/threads-v1` through a same-directory temporary file and atomic rename. It also

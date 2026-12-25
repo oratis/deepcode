@@ -2,6 +2,7 @@
 // Presentational: the parent owns the selected index and the keyboard handling,
 // because the arrow keys have to be intercepted in the textarea itself.
 
+import { t } from '../lib/i18n.js';
 import type { JSX } from 'react';
 import type { SlashCommand } from '../lib/slash-commands.js';
 
@@ -20,7 +21,7 @@ export function SlashPalette({
 }: SlashPaletteProps): JSX.Element | null {
   if (commands.length === 0) return null;
   return (
-    <div className="slash-palette" role="listbox" aria-label="Slash commands">
+    <div className="slash-palette" role="listbox" aria-label={t('Slash commands')}>
       {commands.map((c, i) => (
         <button
           type="button"
@@ -40,7 +41,7 @@ export function SlashPalette({
             {c.name}
             {c.args ? <span className="slash-args"> {c.args}</span> : null}
           </span>
-          <span className="slash-summary">{c.summary}</span>
+          <span className="slash-summary">{t(c.summary)}</span>
         </button>
       ))}
     </div>
