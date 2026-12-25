@@ -22,12 +22,19 @@ swap the base URL and key.
 
 ## Models
 
-| Model               | Alias                 | Strengths                                       |
-| ------------------- | --------------------- | ----------------------------------------------- |
-| `deepseek-chat`     | → `deepseek-v4-flash` | Fast general chat; tool use                     |
-| `deepseek-reasoner` | → `deepseek-v4-pro`   | Multi-step reasoning; emits `reasoning_content` |
+| Model             | Strengths                                       |
+| ----------------- | ----------------------------------------------- |
+| `deepseek-flash`  | Fast and cheap; tool use; takes images          |
+| `deepseek-v4-pro` | Harder problems; costs three to four times more |
 
-Set via the standard `model` field.
+`deepseek-chat` and `deepseek-reasoner` were taken out of service on 2026-07-24.
+They stood for Flash without and with thinking.
+
+## Thinking
+
+On unless switched off: `thinking: { type: 'disabled' }`. How long:
+`reasoning_effort: 'low' | 'high' | 'max'` (default `high`). Thinking counts
+towards `max_tokens` and is billed as output. `temperature` has no effect.
 
 ## Streaming
 
@@ -35,7 +42,7 @@ Pass `stream: true`. SSE chunks come back as `data: {...}\n\n`. Each
 chunk has `choices[0].delta.content` for text deltas, and
 `choices[0].delta.tool_calls[]` for partial tool calls.
 
-`deepseek-reasoner` ALSO emits `choices[0].delta.reasoning_content` —
+A model that thinks ALSO emits `choices[0].delta.reasoning_content` —
 the thinking trace. UI should render this in a collapsible panel.
 
 ## Tool calling
@@ -44,7 +51,7 @@ Standard OpenAI shape:
 
 ```js
 const r = await client.chat.completions.create({
-  model: 'deepseek-chat',
+  model: 'deepseek-flash',
   messages: [...],
   tools: [{
     type: 'function',
@@ -62,17 +69,22 @@ Response includes `choices[0].message.tool_calls[]` when the model
 chose to call a tool. Loop: send back `role: 'tool'` messages with the
 `tool_call_id`, get next assistant message, repeat until no tool calls.
 
-## Pricing (rough; verify on dashboard)
+## Pricing (read 2026-12-25; verify on the pricing page)
 
-| Tier              | Input | Output | Reasoning |
-| ----------------- | ----- | ------ | --------- |
-| deepseek-chat     | 1¥/M  | 2¥/M   | —         |
-| deepseek-reasoner | 1¥/M  | 16¥/M  | 4¥/M      |
+| Model           | Cached input | Other input | Output  |
+| --------------- | ------------ | ----------- | ------- |
+| deepseek-flash  | ¥0.02/M      | ¥1/M        | ¥4/M    |
+| deepseek-v4-pro | ¥0.15/M      | ¥4.5/M      | ¥13.5/M |
+
+Double on weekdays 9:00–12:00 and 14:00–18:00 in Beijing, except on Chinese
+public holidays.
 
 ## Common pitfalls
 
-- **`temperature: 1.0` makes tool calls flaky** — drop to 0.3 for tool use.
+- **`temperature: 1.0` makes tool calls flaky** — drop to 0.3 for tool use
+  (without thinking).
 - **Streaming + tool_use** — must accumulate tool args across chunks; the
   args field comes in pieces.
-- **`reasoning_content` is not in messages** — it's separate; don't try
-  to echo it back as a content block to the model.
+- **`reasoning_content` has to go back** — with `tools` in the request, every
+  earlier assistant message must carry the `reasoning_content` it came with,
+  next to `content` and `tool_calls`. Otherwise the API answers 400.

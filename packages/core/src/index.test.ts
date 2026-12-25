@@ -13,7 +13,7 @@ describe('@deepcode/core skeleton', () => {
 
   it('exposes DeepSeek model spec', () => {
     expect(DEEPSEEK_MODELS['deepseek-chat'].ctx).toBe(128_000);
-    expect(DEEPSEEK_MODELS['deepseek-reasoner'].maxOutput).toBeLessThanOrEqual(8_192);
+    expect(DEEPSEEK_MODELS['deepseek-flash'].maxOutput).toBe(393_216);
   });
 
   it('honors max_tokens ≤ 8192 for every effort level (API hard limit)', () => {

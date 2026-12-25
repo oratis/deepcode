@@ -111,6 +111,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
         model,
         maxTokens: effortParams.maxTokens,
         temperature: effortParams.temperature,
+        reasoning: effortParams.reasoning,
         ...(reviewAction?.kind === 'revert' ? { allowedTools: ['RestoreReviewAction'] } : {}),
         signal: args.signal,
         session: this.options.sessionManager

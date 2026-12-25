@@ -44,11 +44,11 @@ deepcode workspace <cmd>                # parallel workspaces, see workspaces.md
 
 ## Model & effort
 
-| Flag              | Effect                                          | Milestone |
-| ----------------- | ----------------------------------------------- | --------- |
-| `--model <id>`    | `deepseek-chat` \| `deepseek-reasoner`          | M2 ✅     |
-| `--effort <tier>` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | M2 ✅     |
-| `--max-turns <n>` | Cap agent loop turns                            | M2 ✅     |
+| Flag              | Effect                                                   | Milestone |
+| ----------------- | -------------------------------------------------------- | --------- |
+| `--model <id>`    | `deepseek-chat` \| `deepseek-flash` \| `deepseek-v4-pro` | M2 ✅     |
+| `--effort <tier>` | `low` \| `medium` \| `high` \| `xhigh` \| `max`          | M2 ✅     |
+| `--max-turns <n>` | Cap agent loop turns                                     | M2 ✅     |
 
 ## System prompt
 

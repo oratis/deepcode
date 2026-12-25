@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MODEL_CATALOG } from './catalog.js';
 import { DeepSeekProvider, DEEPSEEK_MODELS, EFFORT_PARAMS, __internals } from './deepseek.js';
 
 // Helper: build a mock fetch that returns a stream of OpenAI-style SSE chunks
@@ -28,9 +29,15 @@ describe('DeepSeekProvider', () => {
     expect((await p.ping()).ok).toBe(true);
   });
 
-  it('DEEPSEEK_MODELS enforces 8192 max-output (API hard limit)', () => {
-    expect(DEEPSEEK_MODELS['deepseek-chat'].maxOutput).toBe(8192);
-    expect(DEEPSEEK_MODELS['deepseek-reasoner'].maxOutput).toBe(8192);
+  it('DEEPSEEK_MODELS says the same as the catalog', () => {
+    expect(DEEPSEEK_MODELS).toEqual(
+      Object.fromEntries(
+        MODEL_CATALOG.filter(({ provider }) => provider === 'deepseek').map((model) => [
+          model.id,
+          { ctx: model.contextWindow, maxOutput: model.maxOutput },
+        ]),
+      ),
+    );
   });
 
   it('EFFORT_PARAMS stays within DeepSeek hard limit', () => {

@@ -1,4 +1,4 @@
-import { modelInfo, type ProviderId } from './catalog.js';
+import { deepseekModel, modelInfo, type ProviderId } from './catalog.js';
 // DeepSeek provider — OpenAI-compatible API at https://api.deepseek.com/v1
 // Spec: docs/DEVELOPMENT_PLAN.md §3.1
 // Effort numbers: docs/design/effort-levels.md §3.2
@@ -56,11 +56,15 @@ export class DeepSeekProvider implements Provider {
   }
 
   async runTurn(opts: ProviderRunOpts): Promise<ProviderResult> {
+    const deepseek =
+      this.name === 'deepseek' ? deepseekModel(opts.model, this.endpoint.baseURL) : undefined;
+    const thinks = deepseek?.thinks === true && opts.reasoning !== 'none';
     const messages = anthropicShapeToOpenAI(
       opts.systemPrompt,
       opts.messages,
       this.name,
       opts.model,
+      thinks,
     );
     const tools = opts.tools.map((t) => ({
       type: 'function' as const,
@@ -74,15 +78,18 @@ export class DeepSeekProvider implements Provider {
     const stream = await streamChatCompletion(
       this.endpoint,
       {
-        model: opts.model,
+        model: deepseek?.model ?? opts.model,
         // OpenAI's strict generated types don't model DeepSeek-extended shapes — cast at the boundary.
         messages: messages as unknown as ChatCompletionMessageParam[],
         tools: tools.length > 0 ? tools : undefined,
         max_tokens: Math.min(
-          opts.maxTokens ?? 8_192,
+          opts.maxTokens ?? (thinks ? 65_536 : 8_192),
           this.maxOutput ?? modelInfo(opts.model)?.maxOutput ?? 8_192,
         ),
-        ...(this.name === 'deepseek' ? { temperature: opts.temperature ?? 0.4 } : {}),
+        ...(this.name === 'deepseek' && !thinks ? { temperature: opts.temperature ?? 0.4 } : {}),
+        // Always said, because Flash and V4 Pro think unless told not to.
+        ...(deepseek ? { thinking: { type: thinks ? 'enabled' : 'disabled' } } : {}),
+        ...(thinks ? { reasoning_effort: (opts.reasoning ?? 'high') as 'high' } : {}),
         ...(this.name === 'kimi' || this.name === 'glm'
           ? {
               thinking: {
@@ -238,6 +245,8 @@ function anthropicShapeToOpenAI(
   messages: StoredMessage[],
   provider: ProviderId = 'deepseek',
   model?: string,
+  /** DeepSeek is asked to think. */
+  thinks = false,
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
   if (systemPrompt) {
@@ -281,12 +290,20 @@ function anthropicShapeToOpenAI(
         // Provider-scoped continuation is handled below; foreign thinking is never replayed.
       }
       const assistantMsg: Record<string, unknown> = { role: 'assistant' };
-      if (provider !== 'deepseek') {
+      if (provider !== 'deepseek' || thinks) {
         const reasoning = msg.content
-          .filter((b) => b.type === 'thinking' && b.provider === provider && b.model === model)
+          .filter(
+            (b) =>
+              b.type === 'thinking' &&
+              b.provider === provider &&
+              (provider === 'deepseek' || b.model === model),
+          )
           .map((b) => (b.type === 'thinking' ? b.text : ''))
           .join('');
-        if (reasoning) assistantMsg.reasoning_content = reasoning;
+        // With tools, DeepSeek refuses a request in which any answer lacks this,
+        // and some never had it: a summary, or another model's answer.
+        if (reasoning || provider === 'deepseek') assistantMsg.reasoning_content = reasoning;
+        if (provider === 'deepseek') assistantMsg.content = '';
       }
       if (textParts.length > 0) assistantMsg.content = textParts.join('\n');
       if (toolCalls.length > 0) assistantMsg.tool_calls = toolCalls;
