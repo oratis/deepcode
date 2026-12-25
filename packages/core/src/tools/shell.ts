@@ -2,6 +2,7 @@
 // Spec: docs/DSH_ADOPTION_PLAN.md §1.4
 
 import { isAbsolute, resolve } from 'node:path';
+import { needsNetworkSandbox } from '../sandbox/index.js';
 import type { ToolContext, ToolHandler, ToolResult } from '../types.js';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -46,8 +47,14 @@ export const ShellOpenTool: ToolHandler = {
           ? { sandboxDefaultMode: ctx.sandboxDefaultMode }
           : {}),
       });
+      // The allowlist needs a DNS proxy on a port only one command can hold, so a
+      // shell that kept it would take the network away from every Bash call.
+      const platform = (ctx as { sandboxPlatform?: NodeJS.Platform }).sandboxPlatform;
+      const network = needsNetworkSandbox(ctx.sandboxConfig, platform, ctx.sandboxDefaultMode)
+        ? '\n[sandbox] It has NO network: the network allowlist is not supported in persistent shells. Use the Bash tool for commands that need it.'
+        : '';
       return {
-        content: `Opened ${id} in ${cwd}. Run commands with ShellRun({ shell_id: "${id}", command: "..." }).\nIts sandbox policy is fixed as of now; changing sandbox settings later will not re-arm it.`,
+        content: `Opened ${id} in ${cwd}. Run commands with ShellRun({ shell_id: "${id}", command: "..." }).\nIts sandbox policy is fixed as of now; changing sandbox settings later will not re-arm it.${network}`,
         data: { shellId: id, cwd },
       };
     } catch (err) {

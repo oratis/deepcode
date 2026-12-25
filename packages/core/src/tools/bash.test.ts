@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { NetworkSandboxUnavailable } from '../sandbox/index.js';
-import type { NetworkSandboxHandle } from '../sandbox/index.js';
+import { NetworkSandboxUnavailable, resolveSandboxMode } from '../sandbox/index.js';
+import type { NetworkSandboxHandle, SpawnNetworkSandboxOpts } from '../sandbox/index.js';
 import { BashTool, bashProcessOutput } from './bash.js';
 
 // A fake network-sandbox handle: stdout emits `text` then ends; `exited`
@@ -159,4 +159,75 @@ describe('BashTool', () => {
     expect(r.isError).toBeFalsy();
     expect(r.content).toContain('not supported for background');
   }, 5000);
+
+  const network = { allowedDomains: ['example.com'] };
+  it.each([
+    ['mode', { sandboxConfig: { mode: 'workspace-write', network } }],
+    ['default mode', { sandboxConfig: { network }, sandboxDefaultMode: 'workspace-write' }],
+  ])('applies the allowlist when only the %s turns the sandbox on', async (_name, sandbox) => {
+    const requests: SpawnNetworkSandboxOpts[] = [];
+    const ctx = allowlistCtx({
+      ...sandbox,
+      sessionDir: tmp,
+      sandboxNetSpawn: async (opts: SpawnNetworkSandboxOpts) => {
+        requests.push(opts);
+        return fakeNetHandle('net-sandbox-ran\n', 0);
+      },
+    }) as never;
+
+    const foreground = await BashTool.execute({ command: 'echo escaped' }, ctx);
+    expect(foreground.content).toContain('net-sandbox-ran');
+    expect(foreground.content).not.toContain('escaped');
+    // The spawner has to resolve the same mode this tool did.
+    expect(resolveSandboxMode(requests[0]!.config, requests[0]!.defaultMode)).toBe(
+      'workspace-write',
+    );
+
+    const background = await BashTool.execute({ command: 'true', run_in_background: true }, ctx);
+    expect(background.content).toContain('running with NO network');
+    expect(requests).toHaveLength(1);
+  });
+
+  it('leaves excluded commands out of the network sandbox, and does not claim otherwise', async () => {
+    const ctx = allowlistCtx({
+      sandboxConfig: { mode: 'workspace-write', network, excludedCommands: ['echo'] },
+      sessionDir: tmp,
+      sandboxNetSpawn: async () => fakeNetHandle('net-sandbox-ran\n', 0),
+    }) as never;
+    const excluded = await BashTool.execute({ command: 'echo plain' }, ctx);
+    expect(excluded.content).toContain('plain');
+    const background = await BashTool.execute(
+      { command: 'echo plain', run_in_background: true },
+      ctx,
+    );
+    expect(background.content).not.toContain('NO network');
+    // One clause that isn't excluded puts the whole command back in the sandbox.
+    const mixed = await BashTool.execute({ command: 'echo plain && true' }, ctx);
+    expect(mixed.content).toContain('net-sandbox-ran');
+  });
+
+  it.each(['set up', 'given up'])(
+    'runs nothing when aborted while the network sandbox is being %s',
+    async (outcome) => {
+      const abort = new AbortController();
+      let closed = false;
+      const marker = join(tmp, `ran-${outcome.replace(' ', '-')}`);
+      const r = await BashTool.execute(
+        { command: `touch '${marker}'` },
+        allowlistCtx({
+          signal: abort.signal,
+          sandboxNetSpawn: async () => {
+            abort.abort();
+            if (outcome === 'given up') throw new NetworkSandboxUnavailable('no slirp4netns');
+            const handle = fakeNetHandle('', 0);
+            return { ...handle, close: async () => void (closed = true) };
+          },
+        }) as never,
+      );
+      expect(r.isError).toBe(true);
+      expect(r.content).toContain('[aborted by user]');
+      expect(closed).toBe(outcome === 'set up');
+      await expect(access(marker)).rejects.toThrow();
+    },
+  );
 });

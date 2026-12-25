@@ -1,6 +1,6 @@
 # DeepCode Quickstart
 
-DeepCode is a coding agent with **DeepSeek** as the default provider. Kimi/GLM support and the optional Claude Agent SDK engine are described in the [multi-model guide](multi-model.md). The repository includes a **CLI**, a **macOS desktop app**, and VS Code/LSP integrations. Version 0.6.0 provides a VSIX and a standalone CLI tarball on [GitHub Releases](https://github.com/oratis/deepcode/releases/tag/v0.6.0). The macOS app is signed and notarized separately; the one to download is [v0.5.3](https://github.com/oratis/deepcode/releases/tag/v0.5.3). The CLI is also published to npm, which can be a version behind. Versions 0.5.2 and earlier must install the v0.5.3 DMG manually once to migrate to the new automatic-update public key. See the [Harness implementation progress](HARNESS_IMPLEMENTATION_PROGRESS.md) for implemented and remaining work.
+DeepCode is a coding agent with **DeepSeek** as the default provider. Kimi/GLM support and the optional Claude Agent SDK engine are described in the [multi-model guide](multi-model.md). The repository includes a **CLI**, a **macOS desktop app**, and VS Code/LSP integrations. Version 0.6.1 provides a VSIX and a standalone CLI tarball on [GitHub Releases](https://github.com/oratis/deepcode/releases/tag/v0.6.1). The macOS app is signed and notarized separately; the one to download is [v0.5.3](https://github.com/oratis/deepcode/releases/tag/v0.5.3). The CLI is also published to npm, which can be a version behind. Versions 0.5.2 and earlier must install the v0.5.3 DMG manually once to migrate to the new automatic-update public key. See the [Harness implementation progress](HARNESS_IMPLEMENTATION_PROGRESS.md) for implemented and remaining work.
 
 > Requirements: **Node 22 and pnpm 9** to build the CLI from source. A **DeepSeek API key** (get one at
 > <https://platform.deepseek.com/>). macOS 12+ for the desktop app.
@@ -9,10 +9,10 @@ DeepCode is a coding agent with **DeepSeek** as the default provider. Kimi/GLM s
 
 ## CLI (macOS + Linux)
 
-Install Node 22, download `oratis-deepcode-0.6.0.tgz` from the release, then run:
+Install Node 22, download `oratis-deepcode-0.6.1.tgz` from the release, then run:
 
 ```bash
-npm install -g --omit=optional ./oratis-deepcode-0.6.0.tgz
+npm install -g --omit=optional ./oratis-deepcode-0.6.1.tgz
 deepcode --help
 ```
 
@@ -21,7 +21,7 @@ Alternatively, build the tagged source and define a command for the current shel
 
 ```bash
 # Node 22 + pnpm 9
-git clone --branch v0.6.0 https://github.com/oratis/deepcode.git
+git clone --branch v0.6.1 https://github.com/oratis/deepcode.git
 cd deepcode
 pnpm install --frozen-lockfile
 pnpm build
@@ -111,7 +111,7 @@ can never widen it.
 
 ## VS Code and macOS desktop
 
-Download `deepcode-0.6.0.vsix` from the [v0.6.0 release](https://github.com/oratis/deepcode/releases/tag/v0.6.0), run **Extensions: Install from VSIX…**, then open the DeepCode panel.
+Download `deepcode-0.6.1.vsix` from the [v0.6.1 release](https://github.com/oratis/deepcode/releases/tag/v0.6.1), run **Extensions: Install from VSIX…**, then open the DeepCode panel.
 
 For Apple Silicon Macs, download `DeepCode-0.5.3-arm64.dmg` from the [v0.5.3 release](https://github.com/oratis/deepcode/releases/tag/v0.5.3) and drag the notarized app into Applications. The app includes its Node runtime, so a separate Node installation is not required. Automatic updates use the signed update archive and published feed. Versions 0.5.2 and earlier must install this DMG manually once because their updater public key differs. Desktop development builds require the Tauri/Rust toolchain; see [Releasing DeepCode](RELEASING.md).
 

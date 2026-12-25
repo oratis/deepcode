@@ -12,9 +12,11 @@
 // Windows: disabled per §0.2.
 
 import { homedir, platform } from 'node:os';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import type { SandboxConfig } from '../config/types.js';
+import { addDenyWrite, bindArgs, denial, denyReadArgs } from './bwrap-mounts.js';
 import { findGitGuard, gitGuardBinds, gitGuardRules } from './git-guard.js';
+import { toolCacheRules } from './tool-caches.js';
 
 export type SandboxPlatform = 'macos' | 'linux' | 'unsupported';
 
@@ -75,12 +77,9 @@ export function buildMacOsProfile(config: SandboxConfig, cwd: string): string {
     // devices are not the filesystem the sandbox is protecting.
     `(allow file-write* (subpath "/dev"))`,
     // Package-manager caches. Denying these turns `npm install` — one of the
-    // most common things an agent runs — into a confusing permission error,
-    // while protecting nothing: they are content-addressed caches, not source
-    // and not secrets. Everything else under $HOME stays read-only.
-    ...['.npm', '.cache', '.cargo', '.pnpm-store', '.yarn', '.bun', 'Library/Caches'].map(
-      (dir) => `(allow file-write* (subpath "${escapeSbpl(`${home}/${dir}`)}"))`,
-    ),
+    // most common things an agent runs — into a confusing permission error.
+    // Everything else under $HOME stays read-only.
+    ...toolCacheRules(home, escapeSbpl),
   ];
 
   // The workspace itself. `(deny default)` means an enabled sandbox denied
@@ -104,16 +103,7 @@ export function buildMacOsProfile(config: SandboxConfig, cwd: string): string {
   // Credential stores an agent has no business reading. Denies beat the blanket
   // read allow above (SBPL is last-match-wins), and a user's own denyRead
   // entries come after these.
-  for (const secret of [
-    `${home}/.ssh`,
-    `${home}/.aws`,
-    `${home}/.gnupg`,
-    `${home}/.netrc`,
-    `${home}/.docker/config.json`,
-    `${home}/.config/gh`,
-    `${home}/.deepcode/credentials.json`,
-    `${home}/Library/Keychains`,
-  ]) {
+  for (const secret of credentialStores(home)) {
     lines.push(`(deny file-read* (subpath "${escapeSbpl(secret)}"))`);
     lines.push(`(deny file-read* (literal "${escapeSbpl(secret)}"))`);
   }
@@ -148,6 +138,19 @@ export function buildMacOsProfile(config: SandboxConfig, cwd: string): string {
   return lines.join('\n') + '\n';
 }
 
+function credentialStores(home: string): string[] {
+  return [
+    `${home}/.ssh`,
+    `${home}/.aws`,
+    `${home}/.gnupg`,
+    `${home}/.netrc`,
+    `${home}/.docker/config.json`,
+    `${home}/.config/gh`,
+    `${home}/.deepcode/credentials.json`,
+    `${home}/Library/Keychains`,
+  ];
+}
+
 /** Every directory between "/" and `p`, inclusive — needed for path traversal. */
 function ancestorsOf(p: string): string[] {
   const out: string[] = [];
@@ -173,21 +176,6 @@ function expandTilde(p: string, home: string): string {
   return p;
 }
 
-/**
- * Linux bwrap arguments. M3.5 ships a skeleton — many invocation knobs.
- * Default: ro bind /, rw bind cwd, --unshare-net unless allowedDomains is set,
- * --unshare-pid, no /home/* leak.
- *
- * When `dnsProxyPort` is provided AND allowedDomains is non-empty, we:
- *   1. KEEP --unshare-net so the sandbox has its own network namespace.
- *   2. Bind a `resolv.conf` file pointing at 127.0.0.1:<port> so DNS lookups
- *      hit the host's DNS proxy (started separately via startDnsProxy).
- *   3. Allow lo (loopback) so the sandboxed process can reach the proxy.
- *
- * Note: this still requires the host to bridge UDP traffic to the netns
- * (`bwrap` doesn't do that natively). M3.5-ext-rest will spawn a slirp4netns
- * helper. For now this returns the args; the helper isn't wired.
- */
 export interface BwrapArgsOpts {
   /** Port of the started DNS proxy on 127.0.0.1. */
   dnsProxyPort?: number;
@@ -203,6 +191,18 @@ export interface BwrapArgsOpts {
   resolvConfDest?: string;
 }
 
+const SYSTEM_DIRS = ['/usr', '/lib', '/lib64', '/bin', '/sbin', '/etc'];
+
+/**
+ * Linux bwrap arguments. Nothing of the host is visible except what is mounted
+ * here: system directories read-only, allowRead, allowWrite and cwd.
+ *
+ * bwrap applies mounts in order and a later one hides an earlier one, so the
+ * order below is the policy: allows, then everything read-only inside them, then
+ * what must not be seen. The network is unshared whenever `allowedDomains` is
+ * set. Only netns.ts can connect the result to an allowlist; for any other caller
+ * it means no network.
+ */
 export function buildLinuxBwrapArgs(
   config: SandboxConfig,
   cwd: string,
@@ -210,11 +210,15 @@ export function buildLinuxBwrapArgs(
 ): string[] {
   if (!config.enabled) return [];
   const fs = config.filesystem ?? {};
-  const net = config.network ?? {};
+  const readOnly = config.mode === 'read-only';
+  const home = homedir();
+  const toPath = (entry: string): string => resolve(cwd, expandTilde(entry, home));
+  const allowRead = (fs.allowRead ?? []).map(toPath);
+  const allowWrite = readOnly ? [] : (fs.allowWrite ?? []).map(toPath);
   const args: string[] = [];
 
   // System read-only mounts
-  for (const dir of ['/usr', '/lib', '/lib64', '/bin', '/sbin', '/etc']) {
+  for (const dir of SYSTEM_DIRS) {
     args.push('--ro-bind-try', dir, dir);
   }
   // /proc + /dev minimum
@@ -223,11 +227,11 @@ export function buildLinuxBwrapArgs(
   args.push('--tmpfs', '/tmp');
 
   // Read allows
-  for (const p of fs.allowRead ?? []) {
+  for (const p of allowRead) {
     args.push('--ro-bind-try', p, p);
   }
   // Write allows
-  for (const p of fs.allowWrite ?? []) {
+  for (const p of allowWrite) {
     args.push('--bind-try', p, p);
   }
   // cwd has to be visible or nothing works, but whether it is *writable* is the
@@ -245,30 +249,36 @@ export function buildLinuxBwrapArgs(
   //
   // An absent mode keeps the historical read-write bind, so a caller using the
   // legacy `enabled: true` shape is unaffected.
-  if (config.mode === 'read-only') args.push('--ro-bind-try', cwd, cwd);
-  else {
-    args.push('--bind', cwd, cwd);
-    // After every writable bind, so none of them can cover these. Skipped in
-    // read-only, where the binds that hold a directory in place would open it.
-    const writable = [cwd, ...(fs.allowWrite ?? [])];
-    args.push(...gitGuardBinds(findGitGuard(writable), writable));
-  }
+  args.push(readOnly ? '--ro-bind-try' : '--bind', cwd, cwd);
 
-  // Network — three modes:
-  //  1. allowedDomains: [] → no network at all
-  //  2. allowedDomains: ['a.com', ...] + dnsProxyPort → unshare-net + bind a
-  //     resolv.conf that points at the DNS proxy on the host's loopback
-  //  3. allowedDomains: undefined → full network access (default)
-  const explicitEmpty =
-    (net.allowedDomains ?? []).length === 0 && (net.allowedDomains ?? null) !== null;
-  const whitelisted = (net.allowedDomains ?? []).length > 0 && opts.dnsProxyPort !== undefined;
-  if (explicitEmpty) {
+  // Git control files and denyWrite, after every writable bind. Nothing is
+  // writable in read-only, so there is nothing to protect.
+  const writable = readOnly ? [] : [cwd, ...allowWrite];
+  const binds = gitGuardBinds(findGitGuard(writable), writable);
+  const deny = (entry: string) => denial(entry, toPath);
+  addDenyWrite(binds, (fs.denyWrite ?? []).map(deny), writable);
+
+  // denyRead last. Credential stores are only visible here if an allow or the
+  // workspace includes them; naming one in an allow list is how to use it on purpose.
+  const allowed = [...allowRead, ...allowWrite];
+  const stores = credentialStores(home).filter((store) => !allowed.includes(store));
+  const hide = [
+    ...stores.map((store) => ({ ...deny(store), builtin: true })),
+    ...(fs.denyRead ?? []).map(deny),
+  ];
+  const visible = [...SYSTEM_DIRS, '/proc', '/dev', ...allowed, cwd];
+  const hidden = denyReadArgs(binds, hide, visible, writable);
+  args.push(...bindArgs(binds), ...hidden);
+
+  // Network:
+  //  · allowedDomains not set → full access (default)
+  //  · otherwise → a network of its own with nothing in it. With a non-empty list
+  //    netns.ts then attaches slirp4netns and the DNS proxy resolv.conf points at.
+  const domains = config.network?.allowedDomains ?? undefined;
+  if (domains !== undefined) {
     args.push('--unshare-net');
-  } else if (whitelisted) {
-    args.push('--unshare-net');
-    if (opts.resolvConfPath) {
+    if (domains.length > 0 && opts.dnsProxyPort !== undefined && opts.resolvConfPath)
       args.push('--ro-bind', opts.resolvConfPath, opts.resolvConfDest ?? '/etc/resolv.conf');
-    }
   }
 
   // Default: unshare pid + ipc + uts

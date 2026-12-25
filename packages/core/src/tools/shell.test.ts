@@ -92,6 +92,21 @@ describe('shell tools', () => {
     expect(out.content).toContain('sandbox policy is fixed');
   });
 
+  it('says that a network allowlist leaves the shell without a network', async () => {
+    const sandboxed = (allowedDomains: string[] | undefined, platform: NodeJS.Platform) =>
+      ShellOpenTool.execute({}, {
+        ...ctx,
+        // Excluding `exec` starts the shell itself unsandboxed: only the message matters here.
+        sandboxConfig: { network: { allowedDomains }, excludedCommands: ['exec'] },
+        sandboxDefaultMode: 'workspace-write',
+        sandboxPlatform: platform,
+      } as ToolContext);
+    expect((await sandboxed(['example.com'], 'linux')).content).toContain('NO network');
+    expect((await sandboxed(undefined, 'linux')).content).not.toContain('NO network');
+    // macOS has no per-domain rules, and docs/security-model.md says so.
+    expect((await sandboxed(['example.com'], 'darwin')).content).not.toContain('NO network');
+  });
+
   it('warns in its description that full-screen programs do not work', () => {
     expect(ShellOpenTool.definition.description).toContain('vim');
   });

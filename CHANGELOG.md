@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-24
+
+### Upgrade notes
+
+- On macOS, `cargo install`, `cargo login`, `rustup self update`, `bun add -g`, `bun link` and `bun upgrade` no longer work in the sandbox. Run them yourself, or add `~/.cargo` or `~/.bun` to `sandbox.filesystem.allowWrite`. Ordinary installs and builds are unaffected.
+- On Linux, `sandbox.network.allowedDomains`, `sandbox.filesystem.denyRead` and `denyWrite` now do what they say. If you set one of them, commands that worked before can fail.
+- The macOS app for 0.6.1 has to be signed and notarized separately. Until `DeepCode-0.6.1-arm64.dmg` is attached to this release, 0.5.3 stays the current macOS app.
+
+### Security
+
+- **On Linux, `sandbox.network.allowedDomains` was ignored unless the legacy `sandbox.enabled` was set.** With `sandbox.mode`, or with no mode configured, commands had unrestricted network access. The allowlist now applies in every sandboxed mode. If it can't be enforced, the command has no network.
+- **On Linux, `sandbox.filesystem.denyRead` and `denyWrite` had no effect on Bash commands.** Both are now enforced, including against renaming the directories above a denied path. If a command takes away access to a folder that holds a denied path, later commands are refused until you restore it. [The security model](docs/security-model.md#filesystem-limits-on-linux) lists what remains open.
+- **macOS: sandboxed commands could change programs in `~/.cargo`, `~/.bun` and `~/.yarn`**, along with `~/.cargo/env`, which your shell may load at startup, and `~/.cargo/config.toml`. Only the caches inside those directories are writable now. Code planted in a cache itself is still possible; see [the security model](docs/security-model.md#package-caches).
+
+### Changed
+
+- On Linux, background commands and persistent shells have no network when `allowedDomains` is not empty, and of several commands running at once only one does. The tool result says so. Commands in `excludedCommands` now skip the allowlist, as they already skipped the rest of the sandbox.
+- On Linux, `~` and relative paths now work in all four `sandbox.filesystem` lists. Credential stores such as `~/.ssh` stay hidden when you allow your home directory; list one by name to use it.
+- On Linux, a `denyWrite` path that doesn't exist is created empty so that it can be protected. End the entry with `/` to get a directory instead of a file.
+
+### Fixed
+
+- On Linux, commands under a network allowlist occasionally failed with `bwrap: loopback: Failed RTM_NEWADDR` on a busy machine.
+- On Linux, a missing `bwrap` or `slirp4netns` no longer delays every command under a network allowlist by ten seconds.
+- Aborting a command while its network allowlist is being set up now stops it.
+
 ## [0.6.0] — 2026-12-23
 
 ### Upgrade notes

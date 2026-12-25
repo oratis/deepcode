@@ -488,8 +488,7 @@ describe('platform rules', () => {
     const bindOf = (target: string): string | undefined => {
       rmSync(hooks, { force: true });
       symlinkSync(target, hooks);
-      const binds = gitGuardBinds(findGitGuard([repo]), [repo]);
-      return binds[binds.indexOf(join(repo, '.git')) - 1];
+      return gitGuardBinds(findGitGuard([repo]), [repo]).get(join(repo, '.git'));
     };
     mkdirSync(join(repo, '.githooks'));
     expect(bindOf(root)).toBe('--ro-bind-try');

@@ -12,6 +12,7 @@
 import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { readPlainFile } from '../util/plain-file.js';
+import { contains, isLink, pin, type Binds } from './bwrap-mounts.js';
 
 const CONTROL_NAMES = ['hooks', 'config', 'config.worktree', 'commondir', 'gitdir'];
 
@@ -188,17 +189,13 @@ export function gitGuardRules(guard: GitGuard, quote: (path: string) => string):
  * Git ignores. A missing `commondir` can't be, because Git refuses to run with
  * an empty one — see docs/security-model.md.
  */
-export function gitGuardBinds(guard: GitGuard, writable: string[]): string[] {
-  const binds = new Map<string, '--bind-try' | '--ro-bind-try'>();
+export function gitGuardBinds(guard: GitGuard, writable: string[]): Binds {
+  const binds: Binds = new Map();
   const isWritable = (path: string): boolean => writable.some((root) => contains(root, path));
-  const pin = (path: string): void => {
-    for (let p = path; writable.some((root) => p !== root && contains(root, p)); p = dirname(p))
-      if (!binds.has(p) && !isLink(p)) binds.set(p, '--bind-try');
-  };
 
   for (const dir of guard.dirs) {
     if (!isWritable(dir)) continue;
-    pin(dir);
+    pin(binds, dir, writable);
     const linked = isFile(join(dir, 'commondir'));
     for (const name of CONTROL_NAMES) {
       const path = join(dir, name);
@@ -215,13 +212,10 @@ export function gitGuardBinds(guard: GitGuard, writable: string[]): string[] {
   }
   for (const path of guard.pointers) {
     if (!isWritable(path) || isLink(path)) continue;
-    pin(dirname(path));
+    pin(binds, dirname(path), writable);
     binds.set(path, '--ro-bind-try');
   }
-  // Parents first: a bind hides whatever was mounted below it earlier.
-  return [...binds]
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .flatMap(([path, flag]) => [flag, path, path]);
+  return binds;
 }
 
 function createEmpty(path: string, name: string, linked: boolean): boolean {
@@ -245,10 +239,6 @@ function pointedGitDirs(root: string): string[] {
   return common ? [gitDir, resolve(gitDir, common)] : [gitDir];
 }
 
-function contains(root: string, path: string): boolean {
-  return path === root || path.startsWith(root.endsWith('/') ? root : `${root}/`);
-}
-
 /** Throws, unlike `readPlainFile`, if the way to the file was locked. */
 function read(path: string): string | undefined {
   return isFile(path) ? readPlainFile(path)?.trim() : undefined;
@@ -270,10 +260,6 @@ function subdirectories(path: string): string[] {
   } catch (error) {
     return absent(error) ?? [];
   }
-}
-
-function isLink(path: string): boolean {
-  return entryAt(path)?.isSymbolicLink() ?? false;
 }
 
 function isFile(path: string): boolean {

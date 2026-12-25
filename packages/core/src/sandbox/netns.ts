@@ -17,12 +17,15 @@
 // (deny-all network) rather than running the command unrestricted.
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
-import type { SandboxConfig } from '../config/types.js';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { SandboxConfig, SandboxMode } from '../config/types.js';
 import { startDnsProxy, type DnsProxyHandle } from './dns-proxy.js';
+import { linkedGitDirs } from './git-guard.js';
+import { resolveSandboxMode, sandboxConfigForMode } from './policy.js';
 import { buildLinuxBwrapArgs } from './profile.js';
 
 /** slirp4netns gateway — maps to the host loopback (no --disable-host-loopback). */
@@ -31,6 +34,7 @@ const SLIRP_TAP = 'tap0';
 const SLIRP_MTU = 65520;
 const DEFAULT_DNS_PORT = 53;
 const DEFAULT_READY_TIMEOUT_MS = 10_000;
+const LOOPBACK_TIMEOUT_MS = 1_000;
 
 /** Thrown when the selective allowlist can't be set up; callers fail closed. */
 export class NetworkSandboxUnavailable extends Error {
@@ -42,15 +46,20 @@ export class NetworkSandboxUnavailable extends Error {
 
 /**
  * True iff a command should run under the selective-allowlist network sandbox:
- * Linux + sandbox enabled + `network.allowedDomains` is a NON-EMPTY allowlist.
+ * Linux + a sandboxed mode + `network.allowedDomains` is a NON-EMPTY allowlist.
  * (An empty array means deny-all-net — handled by plain bwrap --unshare-net;
  * `undefined` means full network — no netns orchestration needed.)
+ *
+ * `defaultMode` means the same as for wrapBashCommand. Getting it wrong costs the
+ * command its network, never the limit: without netns, bwrap is given none.
  */
 export function needsNetworkSandbox(
   config: SandboxConfig | undefined,
   platform: NodeJS.Platform = process.platform,
+  defaultMode: SandboxMode = 'danger-full-access',
 ): boolean {
-  if (!config?.enabled || platform !== 'linux') return false;
+  if (!config || platform !== 'linux') return false;
+  if (resolveSandboxMode(config, defaultMode) === 'danger-full-access') return false;
   const domains = config.network?.allowedDomains;
   return Array.isArray(domains) && domains.length > 0;
 }
@@ -71,6 +80,8 @@ export interface SpawnNetworkSandboxOpts {
   cwd: string;
   /** Sandbox config; network.allowedDomains is expected to be a non-empty allowlist. */
   config: SandboxConfig;
+  /** Mode to apply when the config names none (default workspace-write). */
+  defaultMode?: SandboxMode;
   /** Override the bwrap binary (tests / non-standard installs). */
   bwrapPath?: string;
   /** Override the slirp4netns binary. */
@@ -115,6 +126,9 @@ export async function spawnNetworkSandbox(
   const dnsPort = opts.dnsPort ?? DEFAULT_DNS_PORT;
   const readyTimeout = opts.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
   const domains = opts.config.network?.allowedDomains ?? [];
+  const mode = resolveSandboxMode(opts.config, opts.defaultMode);
+  const config = sandboxConfigForMode(opts.config, mode, opts.cwd, linkedGitDirs(opts.cwd));
+  if (!config?.enabled) throw new NetworkSandboxUnavailable('the sandbox is off');
 
   // 1. Allowlisting DNS proxy on the host loopback. Must be :53 because the
   //    guest's glibc resolver always queries nameservers on port 53.
@@ -153,11 +167,20 @@ export async function spawnNetworkSandbox(
   //    This is what lets slirp4netns (running as the host user, which owns that
   //    userns) gain CAP_SYS_ADMIN on entry and setns() into the netns — without
   //    it, setns(CLONE_NEWNET) fails with EPERM.
-  const bwrapArgs = buildLinuxBwrapArgs(opts.config, opts.cwd, {
-    dnsProxyPort: dnsPort,
-    resolvConfPath: resolvSrc,
-    resolvConfDest: resolvDest,
-  });
+  let bwrapArgs: string[];
+  try {
+    bwrapArgs = buildLinuxBwrapArgs(config, opts.cwd, {
+      dnsProxyPort: dnsPort,
+      resolvConfPath: resolvSrc,
+      resolvConfDest: resolvDest,
+    });
+  } catch (err) {
+    // It refuses what it can't protect. Not a reason to try without a network,
+    // but the proxy must not keep the port: later commands would get none either.
+    await dns.close().catch(() => {});
+    await rm(work, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
   const args = [
     ...bwrapArgs,
     '--uid',
@@ -197,6 +220,7 @@ export async function spawnNetworkSandbox(
     // 4. Read the sandbox child-pid from --info-fd (a host-visible PID).
     const childPid = await readChildPid(child.stdio[3] as Readable, child, readyTimeout);
     log(`[netns] bwrap child-pid=${childPid}`);
+    await waitForLoopback(childPid);
 
     // 5. Attach slirp4netns to the sandbox's netns by PID. slirp enters the
     //    target's userns (where the host user is now root, via --uid 0) before
@@ -266,14 +290,38 @@ function readChildPid(fd: Readable, child: ChildProcess, timeoutMs: number): Pro
       cleanup();
       reject(new Error('bwrap exited before emitting child-pid'));
     };
+    // Not installed: there is no exit event, so waiting would use up the timeout.
+    const onError = (err: Error): void => {
+      cleanup();
+      reject(err);
+    };
     function cleanup(): void {
       clearTimeout(timer);
       fd.off('data', onData);
       child.off('exit', onExit);
+      child.off('error', onError);
     }
     fd.on('data', onData);
     child.once('exit', onExit);
+    child.once('error', onError);
   });
+}
+
+/**
+ * Wait until bwrap has given `lo` its address. slirp4netns brings `lo` up, and if
+ * it gets there first the kernel assigns the address itself. bwrap's own attempt
+ * then fails ("loopback: Failed RTM_NEWADDR") and it exits without running anything.
+ */
+async function waitForLoopback(pid: number): Promise<void> {
+  const deadline = Date.now() + LOOPBACK_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    try {
+      if ((await readFile(`/proc/${pid}/net/fib_trie`, 'utf8')).includes('127.0.0.1')) return;
+    } catch {
+      return; // Exited, or not readable here. slirp4netns reports the former.
+    }
+    await sleep(2);
+  }
 }
 
 /** Resolve when the process writes any byte to `fd` (e.g. slirp --ready-fd). */
@@ -296,13 +344,19 @@ function waitForReady(
       cleanup();
       reject(new Error(`process exited before ${label}`));
     };
+    const onError = (err: Error): void => {
+      cleanup();
+      reject(err);
+    };
     function cleanup(): void {
       clearTimeout(timer);
       fd.off('data', onData);
       proc.off('exit', onExit);
+      proc.off('error', onError);
     }
     fd.on('data', onData);
     proc.once('exit', onExit);
+    proc.once('error', onError);
   });
 }
 
