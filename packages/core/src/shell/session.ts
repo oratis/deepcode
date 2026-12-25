@@ -45,6 +45,8 @@ export interface ShellRunResult {
 export interface ShellSessionOptions {
   /** Directory the shell starts in. */
   cwd: string;
+  /** Workspace the sandbox is built for, wherever the shell starts. Defaults to `cwd`. */
+  workspace?: string;
   /** Sandbox configuration, applied once when the shell starts. */
   sandboxConfig?: SandboxConfig;
   /** Sandbox mode when the config names none. */
@@ -96,7 +98,7 @@ export class PersistentShell {
     // merges the streams at the shell, preserving their true order.
     const wrapped = await wrapBashCommand({
       userCommand: 'exec /bin/bash 2>&1',
-      cwd: opts.cwd,
+      cwd: opts.workspace ?? opts.cwd,
       config: opts.sandboxConfig,
       ...(opts.sandboxDefaultMode !== undefined ? { defaultMode: opts.sandboxDefaultMode } : {}),
     });

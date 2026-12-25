@@ -10,7 +10,7 @@
 // caller has to remember to pass the result in.
 
 import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { readPlainFile } from '../util/plain-file.js';
 import { contains, isLink, pin, type Binds } from './bwrap-mounts.js';
 
@@ -192,8 +192,18 @@ export function gitGuardRules(guard: GitGuard, quote: (path: string) => string):
 export function gitGuardBinds(guard: GitGuard, writable: string[]): Binds {
   const binds: Binds = new Map();
   const isWritable = (path: string): boolean => writable.some((root) => contains(root, path));
+  // A writable root may be a link, which mounts the same directory a second time.
+  const everyName = (paths: string[]): Set<string> => {
+    const names = new Set(paths);
+    for (const path of paths)
+      for (const root of writable) {
+        const [at, target] = [real(root), real(path)];
+        if (at && target && contains(at, target)) names.add(join(root, relative(at, target)));
+      }
+    return names;
+  };
 
-  for (const dir of guard.dirs) {
+  for (const dir of everyName(guard.dirs)) {
     if (!isWritable(dir)) continue;
     pin(binds, dir, writable);
     const linked = isFile(join(dir, 'commondir'));

@@ -19,18 +19,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **On Linux, `sandbox.network.allowedDomains` was ignored unless the legacy `sandbox.enabled` was set.** With `sandbox.mode`, or with no mode configured, commands had unrestricted network access. The allowlist now applies in every sandboxed mode. If it can't be enforced, the command has no network.
 - **On Linux, `sandbox.filesystem.denyRead` and `denyWrite` had no effect on Bash commands.** Both are now enforced, including against renaming the directories above a denied path. If a command takes away access to a folder that holds a denied path, later commands are refused until you restore it. [The security model](docs/security-model.md#filesystem-limits-on-linux) lists what remains open.
+- **On Linux, a command could get around the protection of Git hooks and config** by starting a sandbox of its own and renaming the files from there. Commands can no longer create user namespaces.
+- **A persistent shell could be opened in any directory, and that directory became writable**, `.git/hooks` or a folder outside the workspace included. The shell still starts where it was asked to, but only the workspace and `allowWrite` are writable.
+- **`sandbox.excludedCommands` let other commands out of the sandbox** when they came after a line break or `&`, or inside `$(…)` or backquotes. Such a command now runs in the sandbox.
+- On Linux, Git hooks and config were writable if `allowWrite` listed a symbolic link to a folder that contains the workspace.
 - **macOS: sandboxed commands could change programs in `~/.cargo`, `~/.bun` and `~/.yarn`**, along with `~/.cargo/env`, which your shell may load at startup, and `~/.cargo/config.toml`. Only the caches inside those directories are writable now. Code planted in a cache itself is still possible; see [the security model](docs/security-model.md#package-caches).
 
 ### Changed
 
 - On Linux, background commands and persistent shells have no network when `allowedDomains` is not empty, and of several commands running at once only one does. The tool result says so. Commands in `excludedCommands` now skip the allowlist, as they already skipped the rest of the sandbox.
 - On Linux, `~` and relative paths now work in all four `sandbox.filesystem` lists. Credential stores such as `~/.ssh` stay hidden when you allow your home directory; list one by name to use it.
+- On Linux, programs that need a user namespace no longer work in the sandbox: rootless Podman, Bubblewrap, and Chromium unless it runs with `--no-sandbox`. Run them yourself or list them in `sandbox.excludedCommands`.
+- `Write`, `Edit` and `NotebookEdit` expand `~` in `sandbox.filesystem.allowWrite` and `denyWrite`, as the sandbox does.
 - On Linux, a `denyWrite` path that doesn't exist is created empty so that it can be protected. End the entry with `/` to get a directory instead of a file.
 
 ### Fixed
 
 - On Linux, commands under a network allowlist occasionally failed with `bwrap: loopback: Failed RTM_NEWADDR` on a busy machine.
 - On Linux, a missing `bwrap` or `slirp4netns` no longer delays every command under a network allowlist by ten seconds.
+- On Linux, a command under a network allowlist could run a second time, without a network, when setting up the allowlist had failed.
+- On Linux, some failures while the allowlist was being set up left port 53 in use, so later commands had no network, or left the tool call hanging.
 - Aborting a command while its network allowlist is being set up now stops it.
 
 ## [0.6.0] — 2026-12-23

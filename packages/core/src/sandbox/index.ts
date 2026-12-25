@@ -10,6 +10,7 @@ import { resolveSandboxMode, sandboxConfigForMode } from './policy.js';
 import { allClausesExcluded } from './pipeline.js';
 import { buildLinuxBwrapArgs, buildMacOsProfile, detectPlatform } from './profile.js';
 import { createToolDirs } from './tool-caches.js';
+import { bwrapCommand } from './userns.js';
 
 export {
   buildMacOsProfile,
@@ -93,10 +94,7 @@ export async function wrapBashCommand(args: {
   }
   if (platform === 'linux') {
     const bwrapArgs = buildLinuxBwrapArgs(config, args.cwd);
-    return {
-      command: 'bwrap',
-      args: [...bwrapArgs, '/bin/sh', '-c', args.userCommand],
-    };
+    return bwrapCommand([...bwrapArgs, '/bin/sh', '-c', args.userCommand]);
   }
   // Windows / unsupported: explicit per §0.2 — sandbox disabled, run unwrapped
   return { command: '/bin/sh', args: ['-c', args.userCommand] };

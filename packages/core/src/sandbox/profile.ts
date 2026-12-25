@@ -170,7 +170,7 @@ function escapeSbpl(s: string): string {
   return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
-function expandTilde(p: string, home: string): string {
+export function expandTilde(p: string, home: string): string {
   if (p.startsWith('~/')) return home + p.slice(1);
   if (p === '~') return home;
   return p;
@@ -202,6 +202,8 @@ const SYSTEM_DIRS = ['/usr', '/lib', '/lib64', '/bin', '/sbin', '/etc'];
  * what must not be seen. The network is unshared whenever `allowedDomains` is
  * set. Only netns.ts can connect the result to an allowlist; for any other caller
  * it means no network.
+ *
+ * On their own these arguments are not enough: see userns.ts.
  */
 export function buildLinuxBwrapArgs(
   config: SandboxConfig,

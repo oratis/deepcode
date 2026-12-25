@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { ShellRegistry } from '../shell/registry.js';
 import { ShellCloseTool, ShellListTool, ShellOpenTool, ShellRunTool } from './shell.js';
 import type { ToolContext } from '../types.js';
@@ -83,6 +84,18 @@ describe('shell tools', () => {
   it('resolves a relative cwd against the workspace', async () => {
     const out = await ShellOpenTool.execute({ cwd: '.' }, ctx);
     expect((out.data as { cwd: string }).cwd).toBe(tmpdir());
+  });
+
+  it('builds the sandbox for the workspace, not for the directory it was asked for', async () => {
+    const opened: unknown[] = [];
+    const recorder = { open: (opts: unknown) => Promise.resolve(String(opened.push(opts))) };
+    for (const cwd of ['..', '/', '.git/hooks'])
+      await ShellOpenTool.execute({ cwd }, { ...ctx, shells: recorder } as never);
+    expect(opened).toMatchObject([
+      { cwd: resolve(tmpdir(), '..'), workspace: tmpdir() },
+      { cwd: '/', workspace: tmpdir() },
+      { cwd: join(tmpdir(), '.git/hooks'), workspace: tmpdir() },
+    ]);
   });
 
   it('warns that the sandbox policy is fixed at open time', async () => {

@@ -179,7 +179,7 @@ describe.skipIf(!RUN)('bwrap sandbox (real-kernel integration)', () => {
         config: unset,
         defaultMode: 'workspace-write',
       });
-      expect(wrapped.command).toBe('bwrap');
+      expect(wrapped.args[1]).toMatch(/^exec bwrap /);
 
       const r = await runSandboxed(`echo ok > ${cwd}/d.txt`, cwd, unset, 'workspace-write');
       expect(r.code).toBe(0);
@@ -191,6 +191,16 @@ describe.skipIf(!RUN)('bwrap sandbox (real-kernel integration)', () => {
       const wrapped = await wrapBashCommand({ userCommand: 'true', cwd, config: unset });
       expect(wrapped.command).toBe('/bin/sh');
     });
+  });
+
+  it('refuses a new user namespace, whatever the system allows', async () => {
+    const r = await runSandboxed(
+      'unshare -U true; echo "exit=$?"; grep ^Seccomp: /proc/self/status',
+      cwd,
+      { mode: 'workspace-write' },
+    );
+    expect(r.stderr).toContain('Operation not permitted');
+    expect(r.stdout).toMatch(/exit=1\nSeccomp:\t2\n/);
   });
 
   // Interfaces of the network the command runs in; only `lo` when it has none.

@@ -8,6 +8,7 @@ import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -17,6 +18,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
 import { gitSpawnEnv } from '../util/git-env.js';
@@ -25,6 +27,7 @@ import {
   needsNetworkSandbox,
   NetworkSandboxUnavailable,
   spawnNetworkSandbox,
+  type SpawnNetworkSandboxOpts,
 } from './netns.js';
 
 describe('needsNetworkSandbox', () => {
@@ -157,8 +160,8 @@ describe('spawnNetworkSandbox', () => {
     ).rejects.toThrow(/sandbox is off/);
   });
 
-  it.skipIf(process.getuid?.() === 0)('frees the port when a folder is locked', async () => {
-    const bind = async (port: number): Promise<number> => {
+  describe('during setup', () => {
+    async function bind(port: number): Promise<number> {
       const socket = createSocket('udp4');
       try {
         socket.bind(port, '127.0.0.1');
@@ -167,25 +170,80 @@ describe('spawnNetworkSandbox', () => {
       } finally {
         socket.close();
       }
-    };
-    const dnsPort = await bind(0);
-    const folder = join(root, 'folder');
-    mkdirSync(folder);
-    chmodSync(folder, 0);
-    try {
-      await expect(
-        spawnNetworkSandbox({
-          userCommand: 'true',
-          cwd: root,
-          config: { mode: 'workspace-write', network, filesystem: { denyRead: ['folder/x'] } },
-          bwrapPath: '/bin/echo',
-          dnsPort,
-        }),
-      ).rejects.toThrow(/EACCES.*folder/);
-    } finally {
-      chmodSync(folder, 0o755);
     }
-    expect(await bind(dnsPort)).toBe(dnsPort);
+    function script(name: string, body: string): string {
+      writeFileSync(join(root, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      return join(root, name);
+    }
+    // Stand-ins: one reports a process and runs the command, the other says it is ready.
+    const report = `echo "{\\"child-pid\\": $$}" >&3`;
+    const bwrap = (): string =>
+      script('bwrap', `while [ "$1" != /bin/sh ]; do shift; done; ${report}; exec "$@"`);
+    const slirp = (): string => script('slirp', 'echo 1 >&3; exec sleep 5');
+    const start = (opts: Partial<SpawnNetworkSandboxOpts>) =>
+      spawnNetworkSandbox({
+        userCommand: `echo ran > '${root}/ran'`,
+        cwd: root,
+        config: { mode: 'workspace-write', network },
+        dnsPort: 0,
+        bwrapPath: bwrap(),
+        slirpPath: slirp(),
+        ...opts,
+      });
+
+    it('runs the command once the network is there', async () => {
+      const handle = await start({});
+      expect(await handle.exited).toBe(0);
+      expect(readFileSync(join(root, 'ran'), 'utf8')).toBe('ran\n');
+    });
+
+    it('never runs the command when the network fails', async () => {
+      const slirpPath = join(root, 'missing');
+      // The process that would run it may outlive the one that gets killed.
+      const bwrapPath = script(
+        'orphaning',
+        `while [ "$1" != /bin/sh ]; do shift; done; "$@" & ${report}; wait`,
+      );
+      await expect(start({ bwrapPath, slirpPath })).rejects.toBeInstanceOf(
+        NetworkSandboxUnavailable,
+      );
+      await sleep(300);
+      expect(existsSync(join(root, 'ran'))).toBe(false);
+    });
+
+    it('stops the command when it is closed', async () => {
+      const handle = await start({ userCommand: `sleep 1; echo ran > '${root}/ran'` });
+      await handle.close();
+      expect(await handle.exited).not.toBe(0);
+      await sleep(1_200);
+      expect(existsSync(join(root, 'ran'))).toBe(false);
+    });
+
+    it('notices a sandbox that is gone before the network is there', async () => {
+      const bwrapPath = script('gone', report);
+      const slirpPath = script('late', 'sleep 0.3; echo 1 >&3; exec sleep 5');
+      await expect(start({ bwrapPath, slirpPath })).rejects.toThrow(/exited during setup/);
+    });
+
+    it.each<[string, Partial<SpawnNetworkSandboxOpts>, RegExp]>([
+      ['the command cannot be started', { userCommand: 'true \0' }, /null bytes/],
+      [
+        'a folder is locked',
+        { config: { mode: 'workspace-write', network, filesystem: { denyRead: ['folder/x'] } } },
+        /^EACCES.*folder/,
+      ],
+    ])('frees the port when %s', async (_name, opts, message) => {
+      if (process.getuid?.() === 0) return;
+      const dnsPort = await bind(0);
+      const folder = join(root, 'folder');
+      mkdirSync(folder, 0o000);
+      try {
+        await expect(start({ dnsPort, ...opts })).rejects.toThrow(message);
+      } finally {
+        chmodSync(folder, 0o755);
+      }
+      expect(await bind(dnsPort)).toBe(dnsPort);
+    });
   });
 
   it('gives up at once when bwrap is not installed', async () => {

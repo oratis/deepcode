@@ -13,12 +13,17 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SandboxConfig } from '../config/types.js';
 import { BashTool } from '../tools/bash.js';
 import { gitSpawnEnv } from '../util/git-env.js';
 import { startDnsProxy } from './dns-proxy.js';
-import { NetworkSandboxUnavailable, spawnNetworkSandbox } from './netns.js';
+import {
+  NetworkSandboxUnavailable,
+  spawnNetworkSandbox,
+  type SpawnNetworkSandboxOpts,
+} from './netns.js';
 
 function has(bin: string): boolean {
   try {
@@ -127,12 +132,13 @@ describe.skipIf(!RUN)('selective network allowlist (slirp4netns, real-kernel)', 
         'cat secret; echo evil > locked',
         'exec 9<.; bwrap --ro-bind /usr /usr --ro-bind-try /bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --bind /proc /proc sh -c "cd /proc/self/fd/9 && mv secret s && mv locked l && echo evil > locked"',
         'cat s',
+        'unshare -U true || grep ^Seccomp: /proc/self/status',
       ].join('\n'),
       linked,
       ['example.com'],
       { mode: 'workspace-write', filesystem: { denyRead: ['secret'], denyWrite: ['locked'] } },
     );
-    expect(r.stdout, r.stderr).toBe('done\n');
+    expect(r.stdout, r.stderr).toBe('done\nSeccomp:\t2\n');
     expect(existsSync(join(main, '.git/hooks/post-commit'))).toBe(false);
     expect(readFileSync(join(linked, 'locked'), 'utf8')).toBe('');
   }, 30_000);
@@ -169,6 +175,26 @@ describe.skipIf(!RUN)('selective network allowlist (slirp4netns, real-kernel)', 
       }),
     ).rejects.toBeInstanceOf(NetworkSandboxUnavailable);
     expect(Date.now() - started).toBeLessThan(5_000);
+    await sleep(500);
+    expect(existsSync(join(cwd, 'ran'))).toBe(false);
+  }, 20_000);
+
+  it('stops a command that is aborted while its network is being set up', async () => {
+    const controller = new AbortController();
+    const started = Date.now();
+    const r = await BashTool.execute({ command: 'sleep 3; echo ran > ran' }, {
+      cwd,
+      signal: controller.signal,
+      sandboxConfig: { mode: 'workspace-write', network: { allowedDomains: ['example.com'] } },
+      sandboxNetSpawn: async (opts: SpawnNetworkSandboxOpts) => {
+        const handle = await spawnNetworkSandbox(opts);
+        controller.abort();
+        return handle;
+      },
+    } as never);
+    expect(r.data).toMatchObject({ terminationReason: 'aborted' });
+    expect(Date.now() - started).toBeLessThan(2_500);
+    await sleep(3_000);
     expect(existsSync(join(cwd, 'ran'))).toBe(false);
   }, 20_000);
 });

@@ -42,6 +42,8 @@ export const ShellOpenTool: ToolHandler = {
     try {
       const id = await ctx.shells.open({
         cwd,
+        // `cwd` is the model's choice, and the sandbox makes its workspace writable.
+        workspace: ctx.cwd,
         ...(ctx.sandboxConfig !== undefined ? { sandboxConfig: ctx.sandboxConfig } : {}),
         ...(ctx.sandboxDefaultMode !== undefined
           ? { sandboxDefaultMode: ctx.sandboxDefaultMode }

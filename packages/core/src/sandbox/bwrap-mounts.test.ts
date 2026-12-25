@@ -90,6 +90,24 @@ describe('denyWrite', () => {
   });
 });
 
+describe('Git control files', () => {
+  it('are read-only under every name they are mounted by', () => {
+    for (const path of ['hooks', 'config', 'config.worktree', 'HEAD'])
+      if (path === 'hooks') mkdirSync(join(work, '.git/hooks'), { recursive: true });
+      else writeFileSync(join(work, '.git', path), '');
+    symlinkSync(base, join(base, 'alias'));
+    const args = mounts({ allowWrite: [join(base, 'alias')] });
+    for (const name of ['/work/.git', '/alias/work/.git'])
+      expect(args).toEqual(
+        expect.arrayContaining([
+          `--bind-try ${name}`,
+          `--ro-bind-try ${name}/config`,
+          `--ro-bind-try ${name}/hooks`,
+        ]),
+      );
+  });
+});
+
 describe('denyRead', () => {
   it('comes after every bind, and mounts nothing inside what it hides', () => {
     expect(mounts({ denyRead: ['a/b/file', 'a/b'], denyWrite: ['a/b/file'] })).toEqual([
