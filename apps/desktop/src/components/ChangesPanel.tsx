@@ -1,52 +1,66 @@
-// Right-side Changes panel — review findings on top, working-tree diff below.
+// Right-side Changes panel — the branch and what can be done with it, review
+// findings, and the diff with the user's comments on it.
 //
-// Presentational: the parent (useChanges) owns fetching, the protocol calls and
-// the reducer. Every interaction is a callback so the panel is previewable and
-// testable without a backend.
+// Presentational: the parent owns fetching, the protocol calls and the state.
+// Every interaction is a callback so the panel is previewable and testable
+// without a backend.
 
-import { t, type Phrase } from '../lib/i18n.js';
-import type { JSX } from 'react';
+import { t } from '../lib/i18n.js';
+import type { JSX, ReactNode } from 'react';
 import {
   appliedAction,
   pendingFindings,
-  type ChangedFile,
   type ChangesState,
+  type ChangesView,
   type ReviewFinding,
 } from '../lib/changes-reducer.js';
+import { placeComment } from '../lib/review-comments.js';
+import type { UseReview } from '../lib/use-review.js';
+import { Comment, DiffFile } from './DiffFile.js';
+import './changes.css';
 
 interface ChangesPanelProps {
   state: ChangesState;
+  review: UseReview;
   width: number;
   actionsDisabled?: boolean;
+  /** Commits, pushes and pull requests, where the server serves them. */
+  delivery?: ReactNode;
   onRefresh: () => void;
+  onView: (view: ChangesView) => void;
   onToggleFile: (path: string) => void;
+  onLoadFile: (path: string) => void;
   onApply: (findings: ReviewFinding[]) => void;
   onRevert: (actionId: string) => void;
-  onOpenFile?: (path: string) => void;
+  /** With an absolute path. */
+  onOpenFile: (path: string) => void;
+  onSendReview: () => void;
   onResizeStart: (e: React.MouseEvent) => void;
 }
 
 const PRIORITY_LABEL = ['blocker', 'high', 'medium', 'low'] as const;
-const FILE_STATUS: Record<ChangedFile['status'], Phrase> = {
-  added: 'added',
-  modified: 'modified',
-  deleted: 'deleted',
-  renamed: 'renamed',
-  conflicted: 'conflicted',
-};
-
 export function ChangesPanel({
   state,
+  review,
   width,
   actionsDisabled = false,
+  delivery,
   onRefresh,
+  onView,
   onToggleFile,
+  onLoadFile,
   onApply,
   onRevert,
   onOpenFile,
+  onSendReview,
   onResizeStart,
 }: ChangesPanelProps): JSX.Element {
   const pending = pendingFindings(state);
+  const comments = review.comments.map((comment) => placeComment(comment, state.files));
+  const elsewhere = comments.filter(({ path }) => !state.files?.some((f) => f.path === path));
+  const open = (path: string) => onOpenFile(state.root ? `${state.root}/${path}` : path);
+  // Only the newest comparison says whether this branch has a known start.
+  const unknownStart = state.view === 'start' && state.files !== null && state.base !== 'start';
 
   return (
     <aside className="changes-panel" style={{ width: `${width}px` }} data-testid="changes-panel">
@@ -59,7 +73,12 @@ export function ChangesPanel({
         </button>
       </div>
 
-      {state.error && <div className="ch-error">{state.error}</div>}
+      {state.error && (
+        <div className="ch-error" role="alert">
+          {state.error}
+        </div>
+      )}
+      {delivery}
 
       {state.findings.length > 0 && (
         <section className="ch-section">
@@ -93,7 +112,7 @@ export function ChangesPanel({
                     type="button"
                     className="ch-path"
                     title={t('Open {path}', { path: f.path })}
-                    onClick={() => onOpenFile?.(f.path)}
+                    onClick={() => open(f.path)}
                   >
                     {f.path}
                     {f.startLine > 0 ? `:${f.startLine}` : ''}
@@ -137,87 +156,101 @@ export function ChangesPanel({
       )}
 
       <section className="ch-section">
-        <h5>{t('Working tree')}</h5>
-        {!state.repository ? (
+        <div className="ch-section-head">
+          <h5>{t('Files')}</h5>
+          <div className="ch-view" role="group" aria-label={t('Compare with')}>
+            <button
+              type="button"
+              aria-pressed={state.view === 'start'}
+              title={t('Committed or not, everything since the work on this branch began')}
+              onClick={() => onView('start')}
+            >
+              {t('Whole branch')}
+            </button>
+            <button
+              type="button"
+              aria-pressed={state.view === 'HEAD'}
+              title={t('What a commit could add now')}
+              onClick={() => onView('HEAD')}
+            >
+              {t('Not committed')}
+            </button>
+          </div>
+        </div>
+        {!state.started ? (
+          <p className="ch-empty">{t('Changes show here once this session has begun.')}</p>
+        ) : !state.repository ? (
           <p className="ch-empty">{t('Not a Git repository.')}</p>
         ) : state.files === null ? (
           <p className="ch-empty">{state.loading ? t('Reading…') : t('Not loaded yet.')}</p>
-        ) : state.files.length === 0 ? (
-          <p className="ch-empty">{t('Working tree clean.')}</p>
         ) : (
-          state.files.map((f) => (
-            <FileRow
-              key={f.path}
-              file={f}
-              expanded={state.expanded.includes(f.path)}
-              onToggle={() => onToggleFile(f.path)}
-              onOpen={onOpenFile ? () => onOpenFile(f.path) : undefined}
-            />
-          ))
+          <>
+            {unknownStart && (
+              <p className="ch-empty">
+                {t('Where this branch began is not known, so this is what is not committed.')}
+              </p>
+            )}
+            {state.files.length === 0 && (
+              <p className="ch-empty">
+                {state.base === 'start'
+                  ? t('No changes on this branch.')
+                  : t('Working tree clean.')}
+              </p>
+            )}
+            {state.files.map((file) => (
+              <DiffFile
+                key={file.path}
+                file={file}
+                expanded={state.expanded.includes(file.path)}
+                comments={comments.filter(({ path }) => path === file.path)}
+                review={review}
+                onToggle={() => onToggleFile(file.path)}
+                onOpen={() => open(file.path)}
+                onLoad={() => onLoadFile(file.path)}
+              />
+            ))}
+          </>
         )}
         {state.diffTruncated && (
-          <p className="ch-empty">{t('Diff truncated — the change set exceeds the cap.')}</p>
+          <p className="ch-empty">
+            {t('Too much to show at once. Files without their changes load one by one.')}
+          </p>
         )}
       </section>
-    </aside>
-  );
-}
 
-function FileRow({
-  file,
-  expanded,
-  onToggle,
-  onOpen,
-}: {
-  file: ChangedFile;
-  expanded: boolean;
-  onToggle: () => void;
-  onOpen?: () => void;
-}): JSX.Element {
-  return (
-    <div className="ch-file">
-      <div className="ch-file-head">
-        <button type="button" className="ch-disclose" onClick={onToggle} aria-expanded={expanded}>
-          {expanded ? '▾' : '▸'}
-        </button>
-        <button
-          type="button"
-          className="ch-path"
-          onClick={onOpen ?? onToggle}
-          title={onOpen ? t('Open {path}', { path: file.path }) : file.path}
-        >
-          {file.path}
-        </button>
-        <span className="ch-status">{t(FILE_STATUS[file.status])}</span>
-        <span className="ch-stat add">+{file.additions}</span>
-        <span className="ch-stat del">-{file.deletions}</span>
-      </div>
-      {expanded && (
-        <div className="ch-hunks">
-          {file.binary ? (
-            <div className="ch-empty">{t('Binary file — no textual diff.')}</div>
-          ) : file.hunks.length === 0 ? (
-            <div className="ch-empty">{t('No hunks returned.')}</div>
-          ) : (
-            file.hunks.map((h) => (
-              <div className="ch-hunk" key={h.header}>
-                <div className="ch-hunk-head">{h.header}</div>
-                {h.lines.map((l, i) => (
-                  <div className={`ch-line ${l.kind}`} key={`${h.header}-${i}`}>
-                    <span className="ch-no">{l.oldLine ?? ''}</span>
-                    <span className="ch-no">{l.newLine ?? ''}</span>
-                    <span className="ch-sign">
-                      {l.kind === 'addition' ? '+' : l.kind === 'deletion' ? '-' : ' '}
-                    </span>
-                    <span className="ch-text">{l.text}</span>
-                  </div>
-                ))}
-              </div>
-            ))
-          )}
-          {file.truncated && <div className="ch-empty">{t('File diff truncated.')}</div>}
+      {elsewhere.length > 0 && (
+        <section className="ch-section">
+          <h5>{t('Comments on files not listed above')}</h5>
+          {elsewhere.map((comment) => (
+            <div key={comment.id}>
+              <code className="ch-elsewhere">{comment.path}</code>
+              <Comment comment={comment} review={review} />
+            </div>
+          ))}
+        </section>
+      )}
+
+      {comments.length > 0 && (
+        <div className="ch-review" role="region" aria-label={t('Your review')}>
+          <span role="status">
+            {comments.length === 1
+              ? t('1 comment')
+              : t('{count} comments', { count: comments.length })}
+          </span>
+          <button type="button" className="ch-btn" onClick={review.clear}>
+            {t('Discard all')}
+          </button>
+          <button
+            type="button"
+            className="ch-btn primary"
+            disabled={review.draft !== null}
+            title={review.draft ? t('Finish the comment you are writing first') : undefined}
+            onClick={onSendReview}
+          >
+            {t('Send to the agent')}
+          </button>
         </div>
       )}
-    </div>
+    </aside>
   );
 }

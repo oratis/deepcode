@@ -1,5 +1,11 @@
 import {
   type AttentionListResult,
+  type ChangesCommitParams,
+  type ChangesCommitResult,
+  type ChangesGitHubResult,
+  type ChangesPullRequestParams,
+  type ChangesPushParams,
+  type ChangesStatusResult,
   type ConfigDiagnosticsResult,
   type InitializeResult,
   type ProtocolEvent,
@@ -11,6 +17,7 @@ import {
   type UsageSummaryResult,
   type WorkspaceArchiveResult,
   type WorkspaceCreateParams,
+  type WorkspaceDiffParams,
   type WorkspaceDiffResult,
   type WorkspaceListResult,
   type WorkspaceRecord,
@@ -48,6 +55,23 @@ export type DesktopAgentEvent =
 export interface OptionalCapabilities {
   workspaces: boolean;
   attention: boolean;
+  changes: boolean;
+}
+
+/** `changes/*`: what each request says beside the thread, and what comes back. */
+export interface ChangesCalls {
+  'changes/status': [object, ChangesStatusResult];
+  'changes/commit': [Omit<ChangesCommitParams, 'threadId'>, ChangesCommitResult];
+  'changes/push': [Omit<ChangesPushParams, 'threadId'>, { commit: string }];
+  'changes/github': [{ remote: string }, ChangesGitHubResult];
+  'changes/pull-request': [
+    Omit<ChangesPullRequestParams, 'threadId'>,
+    { number: number; url: string },
+  ];
+  'changes/check-log': [
+    { remote: string; repository: string; checkId: string },
+    { text: string; shortened: boolean },
+  ];
 }
 
 export type PendingInteraction =
@@ -130,6 +154,7 @@ export class DesktopProtocolAgent {
     return {
       workspaces: capabilities.workspaces === true,
       attention: capabilities.attention === true,
+      changes: capabilities.changes === true,
     };
   }
 
@@ -246,13 +271,25 @@ export class DesktopProtocolAgent {
     return this.transport.request('config/diagnostics', { cwd });
   }
 
-  async diff(threadId: string | null): Promise<WorkspaceDiffResult> {
+  async diff(
+    threadId: string | null,
+    scope: Omit<WorkspaceDiffParams, 'threadId'> = {},
+  ): Promise<WorkspaceDiffResult> {
     const initialized = await this.connect();
     if (!initialized.capabilities.workspaceDiff) {
       throw new Error('The app-server does not support workspace diff');
     }
     if (!threadId) throw new Error('No active workspace thread');
-    return this.transport.request('workspace/diff', { threadId });
+    return this.transport.request('workspace/diff', { threadId, ...scope });
+  }
+
+  async changes<M extends keyof ChangesCalls>(
+    method: M,
+    threadId: string,
+    params: ChangesCalls[M][0],
+  ): Promise<ChangesCalls[M][1]> {
+    await this.connect();
+    return this.transport.request(method, { ...params, threadId });
   }
 
   async applyFindings(threadId: string | null, findings: ReviewFindingPayload[]) {
@@ -584,9 +621,16 @@ export function getConfigDiagnostics(cwd: string) {
   return defaultAgent.diagnostics(cwd);
 }
 
-export function getWorkspaceDiff(threadId: string | null) {
-  return defaultAgent.diff(threadId);
+export function getWorkspaceDiff(
+  threadId: string | null,
+  scope?: Omit<WorkspaceDiffParams, 'threadId'>,
+) {
+  return defaultAgent.diff(threadId, scope);
 }
+
+/** What the user does with the changes. The model has no way to call these. */
+export const requestChanges: DesktopProtocolAgent['changes'] = (method, threadId, params) =>
+  defaultAgent.changes(method, threadId, params);
 
 export function applyReviewFindings(threadId: string | null, findings: ReviewFindingPayload[]) {
   return defaultAgent.applyFindings(threadId, findings);

@@ -48,9 +48,7 @@ describe('diff loading', () => {
     expect(initialChangesState.files).toBeNull();
     const loaded = changesReducer(initialChangesState, {
       type: 'diff-loaded',
-      repository: true,
-      files: [],
-      truncated: false,
+      result: { repository: true, base: 'HEAD', files: [], truncated: false },
     });
     expect(loaded.files).toEqual([]);
   });
@@ -60,13 +58,19 @@ describe('diff loading', () => {
       initialChangesState,
       {
         type: 'diff-loaded',
-        repository: true,
-        files: [file('a.ts'), file('b.ts')],
-        truncated: false,
+        result: {
+          repository: true,
+          base: 'HEAD',
+          files: [file('a.ts'), file('b.ts')],
+          truncated: false,
+        },
       },
       { type: 'toggle-file', path: 'a.ts' },
       { type: 'toggle-file', path: 'b.ts' },
-      { type: 'diff-loaded', repository: true, files: [file('b.ts')], truncated: false },
+      {
+        type: 'diff-loaded',
+        result: { repository: true, base: 'HEAD', files: [file('b.ts')], truncated: false },
+      },
     );
     expect(state.expanded).toEqual(['b.ts']);
   });
@@ -156,9 +160,12 @@ describe('changesBadge', () => {
       initialChangesState,
       {
         type: 'diff-loaded',
-        repository: true,
-        files: [file('a.ts'), file('b.ts')],
-        truncated: false,
+        result: {
+          repository: true,
+          base: 'HEAD',
+          files: [file('a.ts'), file('b.ts')],
+          truncated: false,
+        },
       },
       { type: 'finding', finding: finding('f1') },
     );
@@ -168,9 +175,12 @@ describe('changesBadge', () => {
   it('falls back to the changed-file count when nothing is pending', () => {
     const state = changesReducer(initialChangesState, {
       type: 'diff-loaded',
-      repository: true,
-      files: [file('a.ts'), file('b.ts')],
-      truncated: false,
+      result: {
+        repository: true,
+        base: 'HEAD',
+        files: [file('a.ts'), file('b.ts')],
+        truncated: false,
+      },
     });
     expect(changesBadge(state)).toBe(2);
   });
@@ -185,7 +195,10 @@ describe('clearing', () => {
     const state = reduce(
       initialChangesState,
       { type: 'finding', finding: finding('f1') },
-      { type: 'diff-loaded', repository: true, files: [file('a.ts')], truncated: false },
+      {
+        type: 'diff-loaded',
+        result: { repository: true, base: 'HEAD', files: [file('a.ts')], truncated: false },
+      },
       { type: 'cleared' },
     );
     expect(state).toEqual(initialChangesState);

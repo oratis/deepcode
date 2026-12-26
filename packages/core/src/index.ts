@@ -522,6 +522,26 @@ export {
   type WorkspaceRecord,
 } from './workspaces/index.js';
 
+// The user's review of the agent's work, commits, pushes and pull requests (ADR 0007)
+export {
+  ChangeManager,
+  openCheckout,
+  startingPoint,
+  uncommittedFiles,
+  type ChangesRemote,
+  type ChangesStatus,
+  type Checkout,
+  type CommitRequest,
+  type FileStatus,
+  type GitHubCheck,
+  type GitHubState,
+  type PullRequest,
+  type PullRequestDraft,
+  type PushRequest,
+  type StartingPoint,
+  type UncommittedFile,
+} from './changes/index.js';
+
 // Scrubbed environment for spawning `git` against an explicit cwd (strips
 // inherited GIT_* so a leaked GIT_DIR can't redirect the call).
 export { gitSpawnEnv } from './util/git-env.js';

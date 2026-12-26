@@ -410,12 +410,20 @@ describe('optional capabilities', () => {
   it('reads absent flags as not offered', async () => {
     const transport = new FakeTransport();
     const agent = new DesktopProtocolAgent(transport, () => undefined);
-    await expect(agent.capabilities()).resolves.toEqual({ workspaces: false, attention: false });
+    await expect(agent.capabilities()).resolves.toEqual({
+      workspaces: false,
+      attention: false,
+      changes: false,
+    });
     transport.initialized = {
       ...FakeTransport.server(),
-      capabilities: { ...FakeTransport.server().capabilities, workspaces: true, attention: true },
+      capabilities: { ...FakeTransport.server().capabilities, workspaces: true, changes: true },
     };
-    await expect(agent.capabilities()).resolves.toEqual({ workspaces: true, attention: true });
+    await expect(agent.capabilities()).resolves.toEqual({
+      workspaces: true,
+      attention: false,
+      changes: true,
+    });
   });
 
   it('says when another server took over, and forgets the turns of the first', async () => {

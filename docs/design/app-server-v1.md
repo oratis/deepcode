@@ -56,6 +56,12 @@ by expecting partial deltas to replay.
 | `attention/list`       | none                            | the current queue and its revision                                  |
 | `attention/ack`        | `id`                            | `{ acknowledged: true }`, also when the item is already gone        |
 | `usage/summary`        | none                            | what the recorded turns used, by day, folder and model              |
+| `changes/status`       | `threadId`                      | branch, commits since the start, remotes, and what is refused       |
+| `changes/commit`       | see below                       | the new commit, and a warning if the index could not be corrected   |
+| `changes/push`         | see below                       | the commit that was pushed                                          |
+| `changes/github`       | `threadId`, `remote`            | the branch's pull request, where one can go, and its checks         |
+| `changes/pull-request` | see below                       | number and address of the new pull request                          |
+| `changes/check-log`    | see below                       | the part of a check's output that says why it failed                |
 
 `turn/start` returns before model work finishes. The server emits transient deltas while the turn
 runs, then persists new provider-history messages as completed items before emitting exactly one
@@ -64,6 +70,36 @@ terminal turn event.
 If a process crashes after persisting an in-progress turn, the next `thread/resume` marks that
 orphaned turn interrupted. Version 1 does not attempt to resurrect an unknown provider request or
 tool process after a crash.
+
+### Reviewing and delivering changes
+
+`workspace/diff` takes two optional parameters. `base: "start"` compares with where the work on this
+branch began instead of with `HEAD`, so committed work stays visible. For a DeepCode workspace that is
+its recorded base, or a later commit it has taken over from there since; otherwise it is the merge
+base with the remote's default branch. Where nothing is known, the answer says
+`base: "HEAD"`. `paths` asks for certain files only, for those whose diff was left out of a large
+result. The answer also has `root`, where all paths start, and `uncommitted`, the files a commit could
+take, each with a `version` that changes when the file does.
+
+`changes/*` is what a person does with that work. `initialize` declares `changes` only when the host
+passed the feature in; today that is the desktop app. No tool of the agent leads here, so these methods
+do not pass the tool permission policy. A client must ask the user before each of the three that change
+something, and show what the request names:
+
+| Method                 | Also required                                                                     |
+| ---------------------- | --------------------------------------------------------------------------------- |
+| `changes/commit`       | `branch`, `head` (`""` before the first commit), `message`, `files` with versions |
+| `changes/push`         | `branch`, `commit`, `remote`, `address`                                           |
+| `changes/pull-request` | `remote`, `branch`, `commit`, `repository`, `base`, `title`, `body`, `draft`      |
+| `changes/check-log`    | `remote`, `repository`, `checkId`                                                 |
+
+The server refuses if any of it is no longer true: another branch, another commit, a file that has
+changed, an address that has changed. It also refuses a commit while a turn runs in the same folder or
+in one above or below it. A push goes to the branch of the same name and is never forced; there is no
+parameter for that. `refused` in `changes/status` says beforehand what will not work here and why, and
+`skippedHooks` names the hooks a user might expect to run. See
+[ADR 0007](../adr/0007-review-and-delivery.md) and the
+[security model](../security-model.md#commits-pushes-and-pull-requests).
 
 ### Workspaces and the needs-me queue
 

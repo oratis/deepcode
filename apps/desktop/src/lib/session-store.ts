@@ -29,6 +29,7 @@ import {
 } from './conversation.js';
 import { reasonOf } from './errors.js';
 import type { ThreadActivity } from './protocol-agent.js';
+import { REVIEW_KEY } from './review-comments.js';
 import { storedToMsgs, threadReviewItems, threadToMsgs, type StoredLine } from './repl-stream.js';
 import { MODES, type AgentMode } from './slash-commands.js';
 import { spentBy } from './spend.js';
@@ -220,6 +221,7 @@ export class SessionStore {
   /** Forget a thread that was archived or deleted. */
   remove(threadId: string): void {
     this.storage.removeItem(MODE_KEY + threadId);
+    this.storage.removeItem(REVIEW_KEY + threadId);
     const conversation = this.byThread(threadId);
     if (conversation) this.drop([conversation.key]);
   }
@@ -312,6 +314,18 @@ export class SessionStore {
     if (!conversation.busy && conversation.interactions.length === 0) return this.send(key, text);
     const message = { id: `q${++this.sequence}`, text };
     this.update(key, (current) => ({ ...current, draft: '', queue: [...current.queue, message] }));
+    return true;
+  }
+
+  /**
+   * Send a message that was not written in the composer, whose text stays. It
+   * takes its turn behind messages that are waiting already.
+   */
+  handOver(key: string, text: string): boolean {
+    if (!this.state.conversations[key]) return false;
+    const message = { id: `q${++this.sequence}`, text };
+    this.update(key, (current) => ({ ...current, queue: [...current.queue, message] }));
+    if (this.state.conversations[key]!.interactions.length === 0) this.sendNext(key);
     return true;
   }
 

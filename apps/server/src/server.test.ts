@@ -182,7 +182,16 @@ describe('AppServer', () => {
       id: 2,
       result: expect.objectContaining({ repository: true }),
     });
-    expect(workspaceDiff).toHaveBeenCalledWith('/workspace');
+    expect(workspaceDiff).toHaveBeenLastCalledWith('/workspace', { base: undefined });
+    await server.handle(
+      request(3, 'workspace/diff', { threadId, base: 'start', paths: ['a'], cwd: '/elsewhere' }),
+    );
+    expect(workspaceDiff).toHaveBeenLastCalledWith('/workspace', { base: 'start', paths: ['a'] });
+    for (const params of [{ base: '--output=/tmp/x' }, { paths: 'a' }, { paths: [1] }])
+      expect(
+        (await server.handle(request(4, 'workspace/diff', { threadId, ...params }))).error,
+      ).toMatchObject({ code: 'invalid_request' });
+    expect(workspaceDiff).toHaveBeenCalledTimes(2);
   });
 
   it('does not let a tracing sink change protocol behavior', async () => {

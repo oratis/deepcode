@@ -48,6 +48,10 @@ The server invokes Git without a shell and returns a bounded file/hunk/line DTO 
 untracked changes. Untracked symlinks and binary contents are never read into the response. Desktop,
 VS Code, and LSP consume this same capability; clients do not parse Git output independently.
 
+`changes/*` commits, pushes and opens pull requests for the person at the client. Only the desktop host
+passes it in. It has no tool, and every field of a request is required. See
+[ADR 0007](../../docs/adr/0007-review-and-delivery.md).
+
 The read-only `SubmitReviewFinding` tool turns model findings into durable `review_finding` items
 with a workspace-relative path, tight line range, priority, and optional exact replacement.
 `review/apply` accepts one bounded list of finding ids, resolves the original payloads from the

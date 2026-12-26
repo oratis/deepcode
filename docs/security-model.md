@@ -433,6 +433,13 @@ etc.) as **untrusted**. We:
     submodule, or took a bare repository apart
   - ordinary Git commands still work in both, and with a thousand worktrees
   - the file tools refuse the same paths, however they are spelled
+- **Commits, pushes and pull requests** (macOS and Linux CI, `packages/core/src/changes/*.test.ts`
+  and `workspace-diff.test.ts`):
+  - hooks, filters, signing, credential and transport programs, a maintenance hook and the
+    `uploadpack` of a partial clone, all planted in a repository's configuration
+  - branch names, paths and messages with options, quotes, line breaks and shell syntax
+  - a file, commit, branch or remote address that changes after the user looked
+  - remotes that are a folder or a command, a `gh` inside the checkout, and tokens in messages
 - **selective net allowlist e2e** (Linux CI, `netns-integration.test.ts`):
   - an allowlisted domain returns HTTP 200; a non-allowlisted domain NXDOMAINs
   - the sandbox resolv.conf points at the slirp gateway
@@ -498,9 +505,9 @@ worktrees DeepCode's own `EnterWorktree` tool and [workspaces](workspaces.md)
 create. The main repository's `.git` is therefore writable from every worktree,
 as it already is from the main checkout, except for its hooks, its configuration
 and the other [Git control files](#git-control-files). DeepCode's own Git calls
-for workspaces also ignore repository hooks and `core.fsmonitor`, find a
-workspace's git directory through the main repository rather than its `.git` file,
-and don't look into submodules, which matters for the routes listed there as still
+for workspaces also ignore repository hooks, `core.fsmonitor` and Git's automatic
+maintenance, find a workspace's git directory through the main repository rather than
+its `.git` file, and don't look into submodules, which matters for the routes listed there as still
 open.
 
 ### Workspace setup scripts and copied files
@@ -674,3 +681,28 @@ such back reference: list its git directory in `filesystem.allowWrite`.
 On Linux, missing `hooks` and `config.worktree` entries are created empty so that
 they can be protected; Git ignores them. If one of the protected names is a link
 that leads out of the workspace, the whole git directory becomes read-only.
+
+### Commits, pushes and pull requests
+
+The desktop app reads the diff, commits, pushes and opens pull requests with Git and `gh`
+outside the sandbox. A sandboxed command can't change the configuration of your repository,
+but it can create a repository of its own, for example in a folder that was none, with any
+configuration. So for these calls DeepCode does not trust what the repository configures:
+
+- **Always off**: hooks, `core.fsmonitor`, filters defined by the repository, external diff
+  programs, the maintenance Git starts after a commit, and fetching what a partial clone lacks.
+- **Refused if the repository sets it**: programs that sign, `core.sshCommand`,
+  `credential.helper`, `remote.*.receivepack`, `http.*` and the like. Your own `~/.gitconfig`
+  is used as it is.
+- **Refused as a destination**: folders and `ext::` commands, and remotes with several addresses.
+
+Only the user starts these. The agent has no tool for them, and a request names what the user saw:
+the branch, the commit, the version of each file and the address. If one has changed, nothing
+happens. A push is never forced.
+
+Because hooks are off, a `pre-commit` or `pre-push` check does **not** run. The form names the ones
+that were skipped. Repositories with Git LFS can't be pushed from the app.
+
+DeepCode stores no GitHub token. It uses the `gh` you signed in to, never one found inside the
+checkout. A check's log is handed to the agent as quoted text that says it comes from a program, but
+like everything the agent reads, it can still contain instructions meant to mislead it.

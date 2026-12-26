@@ -79,9 +79,9 @@ export async function serveStdio(
     };
     const threadId = request.params?.threadId;
     const earlier = settling.get(threadId);
-    // A checkout, a removal and the end of an interrupted turn can take a while.
+    // A checkout, a push and the end of an interrupted turn can take a while.
     // Other sessions must not wait behind them. Write failures surface in flush.
-    if (request.method.startsWith('workspaces/')) {
+    if (/^(?:workspaces|changes)\//.test(request.method)) {
       const task = answer().catch(() => undefined);
       background.add(task);
       void task.then(() => background.delete(task));

@@ -460,6 +460,26 @@ describe('messages written while a turn runs', () => {
     expect(texts()).toEqual(['three']);
   });
 
+  it('hold what a panel hands over, without touching the composer', async () => {
+    await store.open('A');
+    const { key } = store.active()!;
+    store.edit(key, { draft: 'half a thought' });
+    expect(store.handOver(key, 'my review')).toBe(true);
+    await settle();
+    expect(inputs()).toEqual(['my review']);
+    store.handOver(key, 'a failed check');
+    await settle();
+    expect(texts()).toEqual(['a failed check']);
+    expect(store.byThread('A')!.draft).toBe('half a thought');
+    // It waits like the rest while the queue does.
+    server.end('A', 'interrupted');
+    store.handOver(key, 'another');
+    await settle();
+    expect(inputs()).toEqual(['my review']);
+    expect(texts()).toEqual(['a failed check', 'another']);
+    expect(store.handOver('gone', 'x')).toBe(false);
+  });
+
   it('can be taken back or dropped', async () => {
     const { key } = await run('A', 'one');
     for (const text of ['two', 'three']) await store.submit(key, text);
@@ -795,6 +815,7 @@ describe('the mode a session reopens in', () => {
       mode: 'default',
     });
     store.edit(store.active()!.key, { mode: 'plan' });
+    stored.set('deepcode.review.A', '[]');
     store.remove('A');
     expect(stored.size).toBe(0);
   });

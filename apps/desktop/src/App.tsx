@@ -8,6 +8,7 @@ import { isBlocking, type WorkspaceCreateParams, type WorkspaceRecord } from '@d
 import { contextWindowFor } from '@deepcode/core/dist/providers/model-metadata.js';
 import { AttentionPanel } from './components/AttentionPanel.js';
 import { ChangesPanel } from './components/ChangesPanel.js';
+import { DeliverySection } from './components/DeliverySection.js';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette.js';
 import { FilePanel } from './components/FilePanel.js';
 import { InspectorPanel } from './components/InspectorPanel.js';
@@ -28,7 +29,10 @@ import type { DesktopAgentEvent } from './lib/protocol-agent.js';
 import { isUntouched, SessionStore } from './lib/session-store.js';
 import { relaunchNow, updater } from './lib/updater.js';
 import { changesBadge } from './lib/changes-reducer.js';
+import { placeComment, reviewMessage } from './lib/review-comments.js';
 import { useChanges } from './lib/use-changes.js';
+import { useDelivery } from './lib/use-delivery.js';
+import { useReview } from './lib/use-review.js';
 import { useFilePanel } from './lib/use-file-panel.js';
 import { useAttention, useCapabilities, useWorkspaces } from './lib/use-host.js';
 import { useMedia } from './lib/use-media.js';
@@ -226,10 +230,25 @@ export function App(): JSX.Element {
     setChangesOpen((open) => !open);
   }, []);
   // Load while open rather than on mount: the diff is a Git call, and an
-  // unopened panel shouldn't pay for it. Another session is another tree.
+  // unopened panel shouldn't pay for it. Another session is another tree, and a
+  // turn that ended has changed this one.
   useEffect(() => {
     if (changesOpen) void changes.refresh();
-  }, [changesOpen, changes.refresh, activeKey]);
+  }, [changesOpen, changes.refresh, activeKey, revision]);
+  const review = useReview(activeSessionId);
+  const delivery = useDelivery(changesOpen && capabilities.changes, activeSessionId, revision);
+  /** Say something in the conversation on screen, and show it there. */
+  function tellAgent(message: string): boolean {
+    if (!activeKey || !store.handOver(activeKey, message)) return false;
+    setScreen('repl');
+    if (panelCovers) setChangesOpen(false);
+    return true;
+  }
+  function sendReview(): void {
+    const { files } = changes.state;
+    const placed = review.comments.map((comment) => placeComment(comment, files));
+    if (tellAgent(reviewMessage(placed))) review.clear();
+  }
 
   // Open a specific file (chat tool card / inspector recent files): surface the
   // file panel and step the inspector aside for it.
@@ -570,13 +589,32 @@ export function App(): JSX.Element {
       {changesShowing ? (
         <ChangesPanel
           state={changes.state}
+          review={review}
           actionsDisabled={lockReason !== null || conversation.busy}
           width={fp.state.width}
-          onRefresh={() => void changes.refresh()}
+          delivery={
+            capabilities.changes && (
+              <DeliverySection
+                key={activeSessionId}
+                delivery={delivery}
+                uncommitted={changes.state.uncommitted}
+                busy={conversation.busy}
+                onChanged={() => void changes.refresh()}
+                onHandOver={tellAgent}
+              />
+            )
+          }
+          onRefresh={() => {
+            void changes.refresh();
+            void delivery.refresh();
+          }}
+          onView={changes.setView}
           onToggleFile={changes.toggleFile}
+          onLoadFile={(path) => void changes.loadFile(path)}
           onApply={(findings) => void runReview(() => changes.apply(findings))}
           onRevert={(actionId) => void runReview(() => changes.revert(actionId))}
           onOpenFile={openFile}
+          onSendReview={sendReview}
           onResizeStart={onFilePanelResizeStart}
         />
       ) : filesVisible ? (

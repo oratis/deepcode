@@ -5,6 +5,7 @@
 //
 //   /preview-app.html                     a server without the optional features
 //   /preview-app.html?scenario=parallel   three workspaces and a needs-me queue
+//   /preview-app.html?capabilities=changes  a branch to commit, push and open
 //   …&capabilities=attention              only some of them (`none` for neither)
 //   …&update=0.7.0                        a newer version is there to install
 
@@ -29,6 +30,7 @@ import {
   RUNNING_WORDS,
   previewWorkspace,
 } from './preview-parallel.js';
+import { PreviewChanges } from './preview-changes.js';
 import { applyTheme } from './lib/appearance.js';
 import { applyLanguage } from './lib/i18n.js';
 import { loadPreferences } from './lib/preferences.js';
@@ -170,11 +172,13 @@ const MOCK_MESSAGES = [
 const query = new URLSearchParams(window.location.search);
 const parallel = query.get('scenario') === 'parallel';
 const offered =
-  query.get('capabilities')?.split(',') ?? (parallel ? ['workspaces', 'attention'] : []);
+  query.get('capabilities')?.split(',') ?? (parallel ? ['workspaces', 'attention', 'changes'] : []);
 const capabilities = {
   workspaces: offered.includes('workspaces'),
   attention: offered.includes('attention'),
+  changes: offered.includes('changes'),
 };
+const changes = new PreviewChanges(query.get('checks') ?? '');
 
 const PROJECT = '/Users/oratis/Projects/DeepCode/test';
 let nextThread = 1;
@@ -579,47 +583,21 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       await attentionChanged();
       break;
     case 'workspace/diff':
-      await respond({
-        repository: true,
-        base: 'HEAD',
-        truncated: false,
-        files: [
-          {
-            path: 'src/boss.ts',
-            status: 'modified',
-            additions: 2,
-            deletions: 1,
-            binary: false,
-            truncated: false,
-            hunks: [
-              {
-                header: '@@ -12,3 +12,4 @@',
-                lines: [
-                  {
-                    kind: 'context',
-                    text: 'export function spawnBoss() {',
-                    oldLine: 12,
-                    newLine: 12,
-                  },
-                  { kind: 'deletion', text: '  return new Boss(1);', oldLine: 13 },
-                  { kind: 'addition', text: '  const phase = readPhase();', newLine: 13 },
-                  { kind: 'addition', text: '  return new Boss(phase);', newLine: 14 },
-                ],
-              },
-            ],
-          },
-          {
-            path: 'assets/boss.png',
-            status: 'added',
-            additions: 0,
-            deletions: 0,
-            binary: true,
-            truncated: false,
-            hunks: [],
-          },
-        ],
-      });
+      await respond(changes.diff(request.params));
       break;
+    case 'changes/status':
+      await respond(changes.status());
+      break;
+    case 'changes/commit':
+    case 'changes/push':
+    case 'changes/github':
+    case 'changes/pull-request':
+    case 'changes/check-log': {
+      const answer = changes.answer(request);
+      if (answer instanceof Error) await refuse('invalid_request', answer.message);
+      else await respond(answer);
+      break;
+    }
     case 'review/apply': {
       const findingIds = (request.params.findingIds ?? []) as string[];
       const turn = newTurn('review', threadId);
@@ -1028,6 +1006,10 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
       const turn = runningTurn(threadId);
       if (!turn) throw new Error(`No active fixture turn in ${threadId}`);
       await endTurn(turn, status);
+    },
+    /** The agent, or anybody else, writes to a file. */
+    editFile(path: string) {
+      changes.edit(path);
     },
     /** A queue notice that arrived late, for a list already replaced. */
     async staleAttention() {

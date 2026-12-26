@@ -236,6 +236,8 @@ export interface InitializeResult {
     attention?: boolean;
     /** `usage/summary` is served. */
     usage?: boolean;
+    /** `changes/*` is served, and `workspace/diff` knows `base: 'start'`. */
+    changes?: boolean;
   };
 }
 
@@ -319,9 +321,136 @@ export interface WorkspaceDiffFile {
 
 export interface WorkspaceDiffResult {
   repository: boolean;
-  base: 'HEAD' | 'empty' | null;
+  /** `start` is where the work on this branch began. */
+  base: 'HEAD' | 'start' | 'empty' | null;
   files: WorkspaceDiffFile[];
   truncated: boolean;
+  /** The top folder of the checkout, where every path starts. */
+  root?: string;
+  /** What a commit could add now, whatever `base` is. */
+  uncommitted?: UncommittedFile[];
+}
+
+/** What to compare the working tree with, and optionally which files only. */
+export interface WorkspaceDiffParams {
+  threadId: string;
+  /** Default `HEAD`. Where nothing is known about the start, `HEAD` is used too. */
+  base?: 'HEAD' | 'start';
+  /** For the files whose diff was left out of a large result. */
+  paths?: string[];
+}
+
+export interface UncommittedFile {
+  path: string;
+  previousPath?: string;
+  status: WorkspaceFileStatus;
+  /**
+   * Different once the file is; `changes/commit` wants it back. Absent for another
+   * repository inside this one, which can't be committed here.
+   */
+  version?: string;
+}
+
+export interface ChangesRemote {
+  name: string;
+  /** Where a push goes, without credentials. Absent if DeepCode can't push there. */
+  address?: string;
+  host?: string;
+  /** `owner/name`, if the address has that form. */
+  repository?: string;
+  /** This branch there, as last seen. Absent if it was never pushed or fetched. */
+  tip?: string;
+  /** Commits here that are not there, and the other way round. */
+  ahead: number;
+  behind: number;
+  defaultBranch?: string;
+}
+
+export interface ChangesStatusResult {
+  repository: boolean;
+  /** Absent while no branch is checked out. */
+  branch?: string;
+  /** Absent before the first commit. */
+  head?: string;
+  start?: { commit: string; ref?: string };
+  /** Commits since `start`, newest first and at most 50; `ahead` counts them all. */
+  commits: Array<{ id: string; subject: string }>;
+  ahead: number;
+  /** The first one is where the branch belongs. */
+  remotes: ChangesRemote[];
+  /** Hooks of this repository that DeepCode does not run. */
+  skippedHooks: string[];
+  /** Why DeepCode won't do it here. */
+  refused: { commit?: string; push?: string };
+}
+
+// What the user confirms names what the user saw. The server refuses if that is
+// no longer so, which is why none of these fields is optional.
+
+export interface ChangesCommitParams {
+  threadId: string;
+  branch: string;
+  /** The commit it goes on top of; '' for the first one. */
+  head: string;
+  message: string;
+  files: Array<{ path: string; version: string }>;
+}
+
+export interface ChangesCommitResult {
+  commit: string;
+  warning?: string;
+}
+
+export interface ChangesPushParams {
+  threadId: string;
+  branch: string;
+  commit: string;
+  remote: string;
+  address: string;
+}
+
+export interface GitHubPullRequest {
+  number: number;
+  url: string;
+  title: string;
+  state: 'open' | 'closed' | 'merged';
+  draft: boolean;
+  repository: string;
+  base: string;
+}
+
+export interface GitHubCheck {
+  id: string;
+  name: string;
+  state: 'pending' | 'passed' | 'failed' | 'skipped';
+  url?: string;
+  summary?: string;
+  /** Whether `changes/check-log` has something to read. */
+  log: boolean;
+}
+
+export interface ChangesGitHubResult {
+  pullRequest?: GitHubPullRequest;
+  /** Where a pull request can go. A fork's original comes first. */
+  targets: Array<{ repository: string; defaultBranch: string }>;
+  template?: string;
+  /** The commit the checks ran on, and the repository they belong to. */
+  commit?: string;
+  repository: string;
+  checks: GitHubCheck[];
+}
+
+export interface ChangesPullRequestParams {
+  threadId: string;
+  remote: string;
+  branch: string;
+  commit: string;
+  /** One of `targets`, and a branch there. */
+  repository: string;
+  base: string;
+  title: string;
+  body: string;
+  draft: boolean;
 }
 
 export interface ReviewFindingPayload {
@@ -384,7 +513,13 @@ export type ProtocolMethod =
   | 'workspaces/archive'
   | 'attention/list'
   | 'attention/ack'
-  | 'usage/summary';
+  | 'usage/summary'
+  | 'changes/status'
+  | 'changes/commit'
+  | 'changes/push'
+  | 'changes/github'
+  | 'changes/pull-request'
+  | 'changes/check-log';
 
 export interface ProtocolRequest {
   id: string | number;
