@@ -75,8 +75,15 @@ export interface RunAgentOptions {
   session?: { manager: SessionManager; id: string; turnId?: string };
   /** Keep session-backed snapshots while another owner materializes messages. */
   persistSessionMessages?: boolean;
-  /** Optional: snapshot files before/after Edit/Write tool calls. */
+  /** Record what tool calls change, so that it can be undone. On unless false. */
   enableSnapshots?: boolean;
+  /**
+   * Where a run without a session of its own records its changes: a sub-agent
+   * works for a turn of its parent.
+   */
+  changeOwner?: import('./changes/recorder.js').ChangeOwner;
+  /** Who the ledger names. `agent` unless given. */
+  actor?: string;
   /** Optional host-owned per-turn tool ceiling; omitted means the full registry. */
   allowedTools?: string[];
   /** Required dispatch mode. Every tool call goes through the central gate. */
@@ -458,6 +465,10 @@ async function runAgentInner(opts: RunAgentOptions): Promise<RunAgentResult> {
         unattended: opts.unattended,
         onApprovalRequired: opts.onApprovalRequired,
         ledger: opts.ledger,
+        // What a sub-agent changes belongs to the turn that sent it.
+        changeOwner: opts.session ?? opts.changeOwner,
+        enableSnapshots: opts.enableSnapshots,
+        actor: `subagent:${agentType ?? 'general'}`,
         toolDeadlines: opts.toolDeadlines,
         spillStore: opts.spillStore,
         spillThresholdChars: opts.spillThresholdChars,

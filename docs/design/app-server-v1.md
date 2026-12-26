@@ -158,7 +158,9 @@ reserved metadata.
 `review/revert` resolves only a completed Apply action. Its turn exposes only the
 `RestoreReviewAction` mutation tool; unadvertised Edit/Write/Bash calls are rejected by the agent
 loop even if a provider attempts them. Snapshot pairs carry the source turn id, and restoration is
-an all-files compare-and-swap against the Apply post-images before any pre-image is written.
+an all-files compare-and-swap against the Apply post-images before any pre-image is written. Files
+that the turn changed with commands are restored as well. If it isn't known what a command changed,
+nothing is restored ([ADR 0008](../adr/0008-exact-change-records.md)).
 
 ## Storage and security
 

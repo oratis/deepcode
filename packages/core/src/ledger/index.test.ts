@@ -157,7 +157,6 @@ describe('buildToolCallRecord', () => {
     // about a read, and the traffic would bury the mutations.
     for (const tool of ['Read', 'Grep', 'Glob', 'WebFetch']) {
       expect(isRecordableTool(tool)).toBe(false);
-      expect(buildToolCallRecord({ tool, input: {}, cwd })).toBeNull();
     }
   });
 
@@ -202,22 +201,29 @@ describe('buildToolCallRecord', () => {
     expect(record?.turnId).toBe('turn-2');
   });
 
-  it('points the rollback hint at the checkpoint taken for this call', () => {
-    const write = buildToolCallRecord({
-      tool: 'Write',
-      input: { file_path: 'a.ts' },
-      cwd,
-      snapshotSeq: 7,
-    });
-    expect(write?.rollbackHint).toMatchObject({ kind: 'snapshot', ref: '7' });
-
-    const bash = buildToolCallRecord({
+  it('names the files a command changed, and the snapshots that undo it', () => {
+    const record = buildToolCallRecord({
       tool: 'Bash',
       input: { command: 'x' },
       cwd,
-      snapshotSeq: 8,
+      change: { id: 'change-1', seq: 8, paths: ['src/a.ts', 'b.ts'] },
     });
-    expect(bash?.rollbackHint).toMatchObject({ kind: 'git', ref: '8' });
+    expect(record).toMatchObject({
+      paths: ['src/a.ts', 'b.ts'],
+      change: 'change-1',
+      rollbackHint: { kind: 'snapshot', ref: '8' },
+    });
+  });
+
+  it('says when nobody knows what a command changed', () => {
+    const record = buildToolCallRecord({
+      tool: 'Bash',
+      input: { command: 'x' },
+      cwd,
+      change: { id: 'change-1', paths: [], unknown: 'no Git here' },
+    });
+    expect(record.unknown).toBe('no Git here');
+    expect(record.rollbackHint).toBeUndefined();
   });
 
   it('omits the rollback hint when no checkpoint exists, rather than guessing', () => {

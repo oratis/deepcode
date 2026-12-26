@@ -5,6 +5,8 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { ChangeRecorder } from '../changes/recorder.js';
+import { SessionManager } from '../sessions/manager.js';
 import { captureSnapshot, listSnapshots } from '../sessions/snapshots.js';
 import { RestoreReviewActionTool } from './restore-review-action.js';
 
@@ -12,7 +14,8 @@ describe('RestoreReviewActionTool', () => {
   let root: string;
   let cwd: string;
   let sessionsRoot: string;
-  const sessionId = 'thread-1';
+  let manager: SessionManager;
+  let sessionId: string;
   const actionTurnId = 'turn-apply';
 
   beforeEach(async () => {
@@ -20,6 +23,8 @@ describe('RestoreReviewActionTool', () => {
     cwd = join(root, 'workspace');
     sessionsRoot = join(root, 'sessions');
     await fs.mkdir(cwd);
+    manager = new SessionManager({ root: sessionsRoot, journalRoot: sessionsRoot });
+    sessionId = (await manager.create(cwd)).id;
   });
 
   afterEach(async () => {
@@ -109,13 +114,32 @@ describe('RestoreReviewActionTool', () => {
     await expect(fs.access(filePath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('refuses if the action ran a command that nobody watched', async () => {
+    const recorder = new ChangeRecorder(cwd, { manager, id: sessionId, turnId: actionTurnId });
+    // Not a Git repository.
+    await (await recorder.start('Bash', { command: 'make' }))!.finish();
+    const filePath = join(cwd, 'a.txt');
+    await snapshot(filePath, 'pre-Write', 2);
+    await fs.writeFile(filePath, 'after');
+    await snapshot(filePath, 'post-Write', 3);
+
+    const result = await RestoreReviewActionTool.execute(
+      { action_turn_id: actionTurnId },
+      { cwd, sessionDir: join(sessionsRoot, sessionId), turnId: 'turn-revert' },
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("it isn't known what that changed");
+    expect(await fs.readFile(filePath, 'utf8')).toBe('after');
+  });
+
   it('rejects a corrupted snapshot blob before writing', async () => {
     const filePath = join(cwd, 'a.txt');
     await fs.writeFile(filePath, 'before');
-    await snapshot(filePath, 'pre-Edit', 1);
+    const pre = await snapshot(filePath, 'pre-Edit', 1);
     await fs.writeFile(filePath, 'after');
-    const post = await snapshot(filePath, 'post-Edit', 2);
-    await fs.writeFile(post!.blobPath, 'evil!');
+    await snapshot(filePath, 'post-Edit', 2);
+    await fs.writeFile(pre.blobPath, 'evil!');
 
     const result = await RestoreReviewActionTool.execute(
       { action_turn_id: actionTurnId },

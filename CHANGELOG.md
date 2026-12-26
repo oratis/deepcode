@@ -15,8 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Costs in the desktop app can be higher than before: they now include sub-agents and the summaries of long conversations, which were left out.
 - A `Notification` hook in your settings now also runs after a turn in the desktop app, VS Code and other app-server clients, not only in the CLI. As in the CLI, the turn is not over until the hook has ended.
 
+- `/rewind <n> code` in the CLI now undoes that change **and every later one**. It used to restore one file, which is `/rewind <n> file` now.
+- Commands that an earlier version recorded can no longer be undone. What it kept could only be restored together with your own changes. Edits still can be.
+
 ### Added
 
+- The change ledger, `/rewind` and **Revert** in a review know which files a command changed: created, changed and deleted ones, uncommitted files, and commands that failed or were stopped. This needs a Git repository. See [what is covered](docs/change-ledger.md#what-a-command-changed).
+- The changes of sub-agents are recorded and can be undone. The ledger names the sub-agent.
+- `deepcode ledger rollback --and-later` also undoes what came after a change, and `--skip-conflicts` leaves out files that are in the way. A rollback can be rolled back.
 - Desktop: **Always allow** in an approval. It stores one narrow rule for this project and shows that rule before you agree: this exact command, this file, this host, or this MCP tool. It is not offered for payments, in a directory you have not trusted, or when an `ask` rule, the file contract or a hook is what asked.
 - Desktop: **Settings → Models** stores keys for Kimi and GLM, and replaces the DeepSeek key or address. Before, those two worked only with an environment variable, which an app opened from the Finder usually does not have. The model list says which models have no stored key.
 - Desktop: answers show tables, links, nested and task lists, quotes, emphasis and strikethrough, and code blocks have a copy button. Links open in your browser, only for `http` and `https`, and always name the host they lead to. Images are links; nothing is loaded.
@@ -39,11 +45,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A sandboxed command could get a program run outside the sandbox by the next command.** Before each command DeepCode took a checkpoint with `git stash create`, and Git ran what the repository's configuration names, such as `core.fsmonitor`. A command can create a repository with such a configuration in a folder that has none.
 - **Opening the Changes panel, in the desktop app or VS Code, could run a program outside the sandbox.** In a folder that was not a Git repository, a sandboxed command could create one whose configuration names programs, and reading the diff ran them. They are off now, and so is fetching what a partial clone lacks. See [the security model](docs/security-model.md#commits-pushes-and-pull-requests).
 - Git's automatic maintenance no longer starts from DeepCode's own Git calls for workspaces. It can run a program too.
 
 ### Fixed
 
+- **`deepcode ledger rollback` did not work for sessions since 0.5.0.** It looked for their snapshots in the old folder and said that they were no longer available.
+- **Undoing a change could overwrite your own work.** `/rewind` and `deepcode ledger rollback` now put a file back only if it is as DeepCode left it. Otherwise they change nothing and say which files are in the way.
+- One damaged line in the list of snapshots made every later edit of that session fail.
+- `/rewind … conversation` could leave a tool call without its result, which providers refuse.
 - Desktop: the Changes panel showed empty headers above each part of a diff, could not open files, named wrong paths when the project is a subfolder of the repository, and did not refresh after a turn. Files with conflicts are named as such.
 - **DeepSeek took the model names `deepseek-chat` and `deepseek-reasoner` out of service on 2026-07-24, and the first is DeepCode's default.** They are now sent as `deepseek-flash`, without and with thinking, which is what they stood for. Settings and sessions need no change. Only requests to `api.deepseek.com` are affected; a gateway or a server of your own gets the name you configured.
 - **DeepSeek models that think failed after their first tool call**, because the API wants their earlier thinking back and DeepCode left it out. It is sent back now.

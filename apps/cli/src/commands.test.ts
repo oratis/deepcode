@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { SessionManager, gitSpawnEnv } from '@deepcode/core';
+import { SessionManager, ToolExecutionService, ToolRegistry, gitSpawnEnv } from '@deepcode/core';
 import { CommandRegistry, type SessionContext } from './commands.js';
 
 const exec = promisify(execFile);
@@ -428,40 +428,92 @@ describe('built-in command behavior', () => {
         reason: 'pre-Edit',
         seq: 1,
       });
-      const ctx = makeContext({ sessions: sm, sessionId: meta.id });
+      const ctx = makeContext({ sessions: sm, sessionId: meta.id, cwd: sessRoot });
       const out = await reg.match('/rewind')!.cmd.run([], ctx);
       const joined = out.join('\n');
-      expect(joined).toMatch(/Snapshots \(1\)/);
-      expect(joined).toMatch(/pre-Edit/);
+      expect(joined).toMatch(/Changes \(1\)/);
+      expect(joined).toMatch(/# {2}1 .* Edit +a\.txt/);
       expect(joined).toMatch(/code/);
       expect(joined).toMatch(/conversation/);
       expect(joined).toMatch(/summarize-from/);
       expect(joined).toMatch(/summarize-up-to/);
     });
 
-    it('restores file content with `code` action', async () => {
+    /** Two edits to one file and a new one, the way tools record them. */
+    async function edited() {
       const fs = await import('node:fs/promises');
-      const reg = new CommandRegistry();
-      const sm = new SessionManager({ root: sessRoot });
-      const meta = await sm.create(sessRoot);
-      const file = join(sessRoot, 'a.txt');
+      const sessions = new SessionManager({ root: sessRoot });
+      const cwd = join(sessRoot, 'project');
+      await fs.mkdir(cwd);
+      const file = join(cwd, 'a.txt');
       await fs.writeFile(file, 'original');
-      const snap = await sm.snapshot({
-        sessionId: meta.id,
-        cwd: sessRoot,
-        filePath: file,
-        reason: 'pre-Edit',
-        seq: 1,
+      const { id: sessionId } = await sessions.create(cwd);
+      const tools = new ToolExecutionService({
+        ...{ tools: new ToolRegistry(), cwd, mode: 'bypassPermissions' },
+        session: { manager: sessions, id: sessionId },
       });
-      // Modify the file after snapshot
-      await fs.writeFile(file, 'changed');
-      const ctx = makeContext({ sessions: sm, sessionId: meta.id });
-      const out = await reg
-        .match(`/rewind ${snap!.seq} code`)!
-        .cmd.run([String(snap!.seq), 'code'], ctx);
-      expect(out.join('\n')).toMatch(/Restored/);
-      const after = await fs.readFile(file, 'utf8');
-      expect(after).toBe('original');
+      const write = (file_path: string, content: string) =>
+        tools.run('Write', { file_path, content }, content);
+      await tools.run('Read', { file_path: file }, 'read');
+      await write(file, 'first');
+      await write(file, 'second');
+      await write(join(cwd, 'new.txt'), 'new');
+      await tools.close();
+      const ctx = makeContext({ sessions, sessionId, cwd });
+      const rewind = async (...args: string[]) =>
+        (await new CommandRegistry().match('/rewind')!.cmd.run(args, ctx)).join('\n');
+      return { fs, file, cwd, ctx, rewind };
+    }
+
+    it('undoes a change and every later one with `code`, and can go forward again', async () => {
+      const { fs, file, cwd, rewind } = await edited();
+      expect(await rewind()).toMatch(/Changes \(3\)/);
+      expect(await rewind('3', 'code')).toMatch(/Restored 2 file\(s\) to before #3/);
+      expect(await fs.readFile(file, 'utf8')).toBe('first');
+      await expect(fs.readFile(join(cwd, 'new.txt'))).rejects.toThrow();
+      const out = await rewind('1', 'code');
+      expect(await fs.readFile(file, 'utf8')).toBe('original');
+      const [, seq] = /To undo this: \/rewind (\d+) code/.exec(out)!;
+      await rewind(seq!, 'code');
+      expect(await fs.readFile(file, 'utf8')).toBe('first');
+    });
+
+    it('leaves other files alone with `file`', async () => {
+      const { fs, file, cwd, rewind } = await edited();
+      await rewind('1', 'file');
+      expect(await fs.readFile(file, 'utf8')).toBe('original');
+      expect(await fs.readFile(join(cwd, 'new.txt'), 'utf8')).toBe('new');
+    });
+
+    it('overwrites nothing the user wrote, and then keeps the conversation too', async () => {
+      const { fs, file, cwd, ctx, rewind } = await edited();
+      await fs.writeFile(file, 'by hand');
+      const out = await rewind('1', 'both');
+      expect(out).toMatch(/Nothing was undone. 1 of 2/);
+      expect(out).toMatch(/a\.txt: it has changed since/);
+      expect(ctx.newHistory).toBeUndefined();
+      expect(await fs.readFile(join(cwd, 'new.txt'), 'utf8')).toBe('new');
+      expect(await rewind('1', 'both', '--skip-conflicts')).toMatch(/Left alone:/);
+      expect(await fs.readFile(file, 'utf8')).toBe('by hand');
+      await expect(fs.readFile(join(cwd, 'new.txt'))).rejects.toThrow();
+      expect(ctx.newHistory).toEqual([]);
+    });
+
+    it('does not leave a tool call without a result at the end of the conversation', async () => {
+      const { ctx, rewind } = await edited();
+      const timestamp = new Date(Date.now() - 60_000).toISOString();
+      const user = { role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] };
+      const said = { type: 'text' as const, text: 'I will write it.' };
+      const open = { type: 'tool_use' as const, id: '1', name: 'Write', input: {} };
+      ctx.history = [
+        { ...user, timestamp },
+        { role: 'assistant', content: [said, open], timestamp },
+      ];
+      await rewind('1', 'conversation');
+      expect(ctx.newHistory).toEqual([
+        { ...user, timestamp },
+        { role: 'assistant', content: [said], timestamp },
+      ]);
     });
 
     it('trims conversation with `conversation` action by capture timestamp', async () => {

@@ -47,8 +47,9 @@ constrain arbitrary shell or remote MCP server internals.
 The [implementation report](HARNESS_IMPLEMENTATION_PROGRESS.md) records the actual
 adversarial tests, Node 22 gates, compatibility changes and rollback. macOS isolation
 has been exercised locally; Linux runs the same tests in CI and is not represented
-as a locally verified kernel. Snapshots require a real session, ledger remains
-best-effort, and persistent job/subagent ownership is deferred to H04/H08. Protected
+as a locally verified kernel. Snapshots require a real session and ledger remains
+best-effort. The changes of sub-agents belong to the session that started them; persistent
+job ownership is deferred to H08. Protected
 Cordis composition admission is H03, not an H01 guarantee. Renderer/IDE credential
 isolation and the experimental SDK boundaries from [ADR 0002](adr/0002-multi-model-agent-engine.md)
 remain in effect.
@@ -440,6 +441,11 @@ etc.) as **untrusted**. We:
   - branch names, paths and messages with options, quotes, line breaks and shell syntax
   - a file, commit, branch or remote address that changes after the user looked
   - remotes that are a folder or a command, a `gh` inside the checkout, and tokens in messages
+- **Change records and rollback** (macOS and Linux CI, `packages/core/src/changes/capture.test.ts`,
+  `rollback.test.ts` and `runtime/change-records.test.ts`):
+  - programs that a command planted in a repository's configuration, before the next command
+  - files replaced by links, pipes, folders and hard links, and folders replaced by links
+  - files that change between the plan and the write, and damaged snapshots
 - **selective net allowlist e2e** (Linux CI, `netns-integration.test.ts`):
   - an allowlisted domain returns HTTP 200; a non-allowlisted domain NXDOMAINs
   - the sandbox resolv.conf points at the slirp gateway
@@ -706,3 +712,23 @@ that were skipped. Repositories with Git LFS can't be pushed from the app.
 DeepCode stores no GitHub token. It uses the `gh` you signed in to, never one found inside the
 checkout. A check's log is handed to the agent as quoted text that says it comes from a program, but
 like everything the agent reads, it can still contain instructions meant to mislead it.
+
+### Records of what a command changed
+
+Before and after every command DeepCode asks Git what changed, outside the sandbox. It follows the
+same rules as above: nothing that the repository configures is run. Up to 0.6.1 this was
+`git stash create`, which did run it, so a sandboxed command could get a program of its own started
+outside the sandbox by the next command.
+
+These calls don't write to the repository: they use a copy of the index, kept in the session's
+folder, and create no objects or references. What was in changed files is stored in that folder
+too, with mode 0600. That includes files you never committed, but not those that Git ignores.
+
+A rollback only replaces files that are as DeepCode left them, inside the workspace folder, and
+does not follow links. When the agent does it, for **Revert** in a review, the file contract and `denyWrite`
+apply as they do to `Write`. `deepcode ledger rollback` and `/rewind` are commands of the user, whom
+they tell what they will do or did.
+
+The records describe what happened; they are not a boundary. A command that wants to hide a change
+can make it in a place that is [not covered](change-ledger.md#what-a-command-changed), or from a
+process that outlives it.

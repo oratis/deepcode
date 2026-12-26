@@ -190,6 +190,11 @@ export class SessionJournal {
     assertSessionId(id);
     this.directory = join(root, id);
   }
+  /** Whether the caller is part of what `withWriter` runs, and that isn't over. */
+  held(): boolean {
+    const scope = ownership.getStore();
+    return scope?.active === true && scope.key === resolve(this.directory);
+  }
   async withWriter<T>(operation: () => Promise<T>): Promise<T> {
     const key = resolve(this.directory);
     const held = ownership.getStore();
