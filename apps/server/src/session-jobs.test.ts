@@ -178,17 +178,18 @@ describe('jobs/*', () => {
   it('keeps a command running after its turn, and shows what it writes', async () => {
     const { call, session } = serve();
     const [{ threadId, send, open }, other] = [await session(), await session()];
-    await send('bg echo $$ > pid; echo ready; sleep 60');
+    await send('bg echo $$ > pid; echo ready; echo on http://0.0.0.0:8080; sleep 60');
     const mine = { threadId, jobId: 'command-1' };
     const output = async () => (await call<JobsOutputResult>('jobs/output', mine)).output!.text;
     await vi.waitFor(async () => expect(await output()).toContain('\nready\n'), 5_000);
     const pid = Number(await readFile(join(folder, 'pid'), 'utf8'));
     const running: Job = {
       ...{ threadId, id: 'command-1', kind: 'command', state: 'running', cwd: folder },
-      title: 'echo $$ > pid; echo ready; sleep 60',
+      title: 'echo $$ > pid; echo ready; echo on http://0.0.0.0:8080; sleep 60',
       startedAt: expect.any(String) as string,
     };
-    expect(await open()).toEqual([running]);
+    const url = 'http://localhost:8080/';
+    await vi.waitFor(async () => expect(await open()).toEqual([{ ...running, url }]), 5_000);
     // Every session at once, for a client that wants to say what runs elsewhere.
     expect(await other.open()).toEqual([]);
     await other.send('bg exit 3');

@@ -175,7 +175,8 @@ export const ShellListTool: ToolHandler = {
     );
     const commands = ctx.shells.commands().map(({ id, command, logPath, ...run }) => {
       const how = run.stopped ? 'stopped' : `exit ${run.exitCode ?? 'unknown'}`;
-      return `${id}  [${run.endedAt ? how : 'running'}]  ${command}  log: ${logPath}`;
+      const url = run.url ? `  ${run.url}` : '';
+      return `${id}  [${run.endedAt ? how : 'running'}]  ${command}${url}  log: ${logPath}`;
     });
     return Promise.resolve({
       content: [

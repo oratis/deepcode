@@ -15,6 +15,7 @@ mod file_preview;
 mod notices;
 mod settings;
 mod snapshots;
+mod terminal;
 mod voice;
 
 use app_server::{
@@ -31,6 +32,7 @@ use file_preview::tool_read;
 use notices::{set_waiting_count, show_notice};
 use snapshots::session_snapshots;
 use tauri::Manager;
+use terminal::open_terminal;
 use voice::{voice_cancel, voice_start, voice_status, voice_stop, VoiceState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -66,6 +68,7 @@ pub fn run() {
             list_skills,
             cli_path,
             open_url,
+            open_terminal,
             show_notice,
             set_waiting_count,
             set_window_theme,

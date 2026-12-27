@@ -13,6 +13,7 @@ import { dirname } from 'node:path';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
 import { wrapBashCommand } from '../sandbox/index.js';
 import { WATCH_PARENT } from '../util/watch-parent.js';
+import { localAddress } from './address.js';
 import { endGroup, groupSize } from './process-group.js';
 
 export interface BackgroundCommandOptions {
@@ -26,6 +27,8 @@ export interface BackgroundCommandOptions {
   logPath: string;
   /** Goes to the log first. */
   note?: string;
+  /** It says where it can be reached. See {@link BackgroundCommand.url}. */
+  onUrl?: () => void;
 }
 
 /** The end of what a job wrote. */
@@ -40,6 +43,8 @@ const KEPT_BYTES = 64 * 1024;
 const CLOSE_GRACE_MS = 1_000;
 /** How often to look whether what a command left behind still runs. */
 const LEFT_BEHIND_MS = 1_000;
+/** How long until its output is searched for an address again, at most. */
+const LOOK_AGAIN_MS = 5_000;
 
 export class BackgroundCommand {
   readonly startedAt = Date.now();
@@ -48,6 +53,8 @@ export class BackgroundCommand {
   exitCode: number | null = null;
   /** Somebody ended it, not the command itself. */
   stopped = false;
+  /** The first address on this computer that it wrote, which may be where it can be reached. */
+  url?: string;
   #log: FileHandle | undefined;
   #last: JobOutput = { text: '', cut: false };
   #closing: Promise<void> | undefined;
@@ -56,8 +63,12 @@ export class BackgroundCommand {
   private constructor(
     private readonly child: ChildProcess,
     log: FileHandle,
+    /** Where what it wrote itself begins. */
+    begin: number,
+    onUrl?: () => void,
   ) {
     this.#log = log;
+    void this.#lookForUrl(begin, onUrl);
     child.on('error', () => {});
     const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
     this.#ended = exited.then(async (code) => {
@@ -82,7 +93,8 @@ export class BackgroundCommand {
     await mkdir(dirname(opts.logPath), { recursive: true });
     const log = await open(opts.logPath, 'ax+', 0o600);
     try {
-      await log.appendFile(`${opts.note ?? ''}$ ${opts.command}\n`);
+      const head = `${opts.note ?? ''}$ ${opts.command}\n`;
+      await log.appendFile(head);
       const child = spawn(wrapped.command, wrapped.args, {
         cwd: opts.cwd,
         env: opts.env ?? process.env,
@@ -92,7 +104,7 @@ export class BackgroundCommand {
       child.stdio[3]?.on('error', () => {});
       // Without this, an error such as a missing directory ends DeepCode.
       if (child.pid === undefined) await once(child, 'spawn');
-      return new BackgroundCommand(child, log);
+      return new BackgroundCommand(child, log, Buffer.byteLength(head), opts.onUrl);
     } catch (error) {
       await log.close();
       throw error;
@@ -121,6 +133,20 @@ export class BackgroundCommand {
     return this.#ended;
   }
 
+  /** Often at first: a server is up within seconds, or after a long build. */
+  async #lookForUrl(begin: number, found?: () => void): Promise<void> {
+    for (let wait = 250; ; wait = Math.min(wait * 2, LOOK_AGAIN_MS)) {
+      await new Promise((done) => setTimeout(done, wait).unref());
+      if (!this.#log || this.#closing) return;
+      // Reading may fail because it has just ended.
+      const { text } = await tail(this.#log, begin).catch(() => ({ text: '' }));
+      this.url = localAddress(text);
+      if (this.url === undefined) continue;
+      if (this.endedAt === undefined) found?.();
+      return;
+    }
+  }
+
   async #finish(): Promise<void> {
     // Ends the one that watches DeepCode.
     this.child.stdio[3]?.destroy();
@@ -140,12 +166,14 @@ export class BackgroundCommand {
   }
 }
 
-async function tail(log: FileHandle): Promise<JobOutput> {
+async function tail(log: FileHandle, begin = 0): Promise<JobOutput> {
   const { size } = await log.stat();
-  const from = Math.max(0, size - KEPT_BYTES);
-  const buffer = Buffer.alloc(size - from);
+  const from = Math.max(begin, size - KEPT_BYTES);
+  const buffer = Buffer.alloc(Math.max(0, size - from));
   const { bytesRead } = await log.read(buffer, 0, buffer.length, from);
   const text = buffer.toString('utf8', 0, bytesRead);
   // Not from the middle of a line, or of a character.
-  return from ? { text: text.slice(text.indexOf('\n') + 1), cut: true } : { text, cut: false };
+  return from > begin
+    ? { text: text.slice(text.indexOf('\n') + 1), cut: true }
+    : { text, cut: false };
 }

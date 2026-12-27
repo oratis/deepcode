@@ -159,7 +159,8 @@ A job has a `threadId`, an `id` that is unique in that thread, a `kind` (`shell`
 `done`, `failed` and `stopped` are over and have `endedAt`, and a command that ended by itself has
 its `exitCode`. `idle` is an open shell with no command in it that the agent waits for: something may
 still run there. For a shell, `startedAt` and `endedAt` are those of its last command. `awaited` marks
-a sub-agent that is part of the running turn. Of those that are over, the last 20 of each kind are
+a sub-agent that is part of the running turn. `url` is the first address on this computer that a
+running command wrote, mostly where a development server can be reached. Nobody checked it. Of those that are over, the last 20 of each kind are
 kept, as long as the server runs.
 
 `jobs/output` returns `text`, as it was written, with the control characters of a terminal, and `cut`

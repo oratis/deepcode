@@ -73,6 +73,18 @@ terminal of your own.
 At most 8 run at once. If a command ends and leaves something running, it counts
 as running until that has ended too.
 
+### A development server
+
+When a command in the background says where it can be reached, such as
+`http://localhost:5173`, the desktop app shows that address above the message box
+and under **Jobs**. A click opens it in your browser. It is gone when the command
+ends. Only addresses on this computer are shown, and it is the program that wrote
+it, so look at where it leads.
+
+To run something yourself in the folder of a session, choose **Open in Terminal**
+in the inspector, or **Open the folder in Terminal** with ⌘K. That window is yours:
+the agent sees nothing of it, and its permissions do not apply there.
+
 ## Background tasks
 
 With `TaskCreate` the agent hands part of its work to a sub-agent and goes on. If

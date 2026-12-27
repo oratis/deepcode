@@ -75,6 +75,30 @@ describe('a command in the background', () => {
     expect((await stat(own)).mode & 0o777).toBe(0o600);
   });
 
+  it('tells where it can be reached, once it says so', async () => {
+    let changes = 0;
+    shells = new ShellRegistry({ onChange: () => changes++ });
+    const { id } = await start(
+      'sleep 0.4; echo "Local: http://localhost:5173/ instead of http://localhost:1/"; sleep 60',
+    );
+    expect(info(id).url).toBeUndefined();
+    const before = changes;
+    await until(() => expect(info(id).url).toBe('http://localhost:5173/'));
+    expect(changes).toBe(before + 1);
+    const { content } = await ShellListTool.execute({}, { shells } as never);
+    expect(content).toContain('http://localhost:5173/  log:');
+    // Nothing is there any more.
+    await shells.close(id);
+    expect(info(id).url).toBeUndefined();
+  });
+
+  it('does not take an address in the command for one of its own', async () => {
+    const { id } = await start(': http://localhost:4000/; echo up; sleep 60');
+    await until(async () => expect((await shells.output(id))!.text).toContain('\nup\n'));
+    await new Promise((done) => setTimeout(done, 1_000));
+    expect(info(id).url).toBeUndefined();
+  });
+
   it('is not read to the beginning when it wrote a lot', async () => {
     const { id } = await start('for i in $(seq 1 20000); do echo "line $i"; done');
     await ended(id);

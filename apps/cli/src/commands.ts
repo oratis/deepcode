@@ -1416,6 +1416,7 @@ export const ShellsCommand: SlashCommand = {
             ? 'stopped'
             : `exit ${c.exitCode ?? 'by a signal'}`;
         lines.push(`  ${c.id}  [${state}]  ${c.command}`, `    output: ${c.logPath}`);
+        if (c.url) lines.push(`    address: ${c.url}`);
       }
     }
     if (shells.length > 0 || commands.some((c) => !c.endedAt)) {

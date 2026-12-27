@@ -440,6 +440,17 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 | 计划模式的规则     | 已修正。`deny` 与 `ask` 规则原来对只读工具无效（`packages/core/src/harness/tool-dispatcher.test.ts`） |
 | 真实模型           | 未做                                                                                                  |
 
+### 终端与页面预览
+
+决策见 [ADR 0025](adr/0025-terminal-and-preview.md)，用法见 [A development server](background-work.md#a-development-server)。
+
+| 验收项           | 状态与证据                                                                                                            |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 开发服务器的地址 | 已实现。从后台命令的输出里认出，只认本机，命令结束就消失（`packages/core/src/shell/address.test.ts`、`jobs.spec.ts`） |
+| 在终端中打开     | 已实现。只接受文件夹（`apps/desktop/src-tauri/src/terminal.rs`）；没有在打包后的应用里点过                            |
+| 应用内的终端面板 | 暂缓。需要引入终端模拟器组件，等用户决定                                                                              |
+| 应用内嵌页面     | 不做，理由见 ADR                                                                                                      |
+
 ### 后台任务
 
 决策见 [ADR 0024](adr/0024-background-jobs.md)，用法见 [Work in the background](background-work.md#see-what-is-running)。

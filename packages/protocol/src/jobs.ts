@@ -25,6 +25,11 @@ export interface Job {
   endedAt?: string;
   /** Of a command that has ended by itself. */
   exitCode?: number;
+  /**
+   * Of a running command: an address on this computer that it wrote, mostly where
+   * a development server can be reached. It is what the program says, no more.
+   */
+  url?: string;
   /** The agent does nothing else until this sub-agent is done. */
   awaited?: true;
 }

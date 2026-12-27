@@ -14,8 +14,10 @@ interface FixtureJob {
   exitCode?: number;
   awaited?: true;
   output?: string;
+  url?: string;
 }
 interface Fixture {
+  opened(fail?: boolean): string[];
   job(job: FixtureJob): Promise<void>;
   failNextRequest(method: string): void;
 }
@@ -25,6 +27,12 @@ const fixture = (page: Page) => ({
       (one) =>
         (window as unknown as { __DEEPCODE_FIXTURE__: Fixture }).__DEEPCODE_FIXTURE__.job(one),
       job,
+    ),
+  opened: (fail = false) =>
+    page.evaluate(
+      (no) =>
+        (window as unknown as { __DEEPCODE_FIXTURE__: Fixture }).__DEEPCODE_FIXTURE__.opened(no),
+      fail,
     ),
   failNext: (method: string) =>
     page.evaluate(
@@ -111,6 +119,46 @@ test('follows what a command writes, and tells how it ended', async ({ page }) =
   await fixture(page).job({ id: 'command-1', state: 'failed', exitCode: 1, endedAt });
   await expect(group(page, 'Ended')).toContainText('(exit code 1)');
   await expect(strip(page)).toHaveCount(0);
+});
+
+test('leads to a development server while it runs', async ({ page }) => {
+  await start(page, 'jobs');
+  const dev = { id: 'command-1', title: 'npm run dev' };
+  await fixture(page).job(dev);
+  const link = page.getByRole('button', { name: 'Open localhost:5173 in the browser' });
+  await expect(strip(page)).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await fixture(page).job({ ...dev, state: 'running', url: 'http://localhost:5173/' });
+  await link.click();
+  await expect.poll(() => fixture(page).opened()).toEqual(['http://localhost:5173/']);
+  await strip(page).click();
+  await expect(panel(page).getByRole('listitem')).toContainText('localhost:5173');
+  await expect(link).toHaveCount(2);
+
+  await fixture(page).opened(true);
+  await link.last().click();
+  await expect(panel(page).getByRole('alert')).toContainText('nothing opens here');
+
+  // Whatever the program writes, only an address on this computer is one.
+  const other = { id: 'command-2', title: 'evil' };
+  await fixture(page).job({ ...other, url: 'http://localhost.example.com/' });
+  await expect(panel(page).getByRole('listitem')).toHaveCount(2);
+  await expect(link).toHaveCount(2);
+  await expect(page.getByText('localhost.example.com')).toHaveCount(0);
+
+  await fixture(page).job({ ...dev, state: 'stopped', endedAt: new Date().toISOString() });
+  await expect(link).toHaveCount(0);
+});
+
+test('the folder of the session opens in Terminal', async ({ page }) => {
+  await page.goto('/preview-app.html?scenario=parallel');
+  await page.getByRole('button', { name: /^Inspector/ }).click();
+  const button = page.getByRole('button', { name: 'Open in Terminal' });
+  await button.click();
+  await expect.poll(() => fixture(page).opened()).toEqual([expect.stringMatching(/^\/.*\/test$/)]);
+  await fixture(page).opened(true);
+  await button.click();
+  await expect(page.getByRole('alert')).toContainText('Could not open it: nothing opens here');
 });
 
 test('shows a sub-agent the agent waits for, and what other sessions run', async ({ page }) => {
