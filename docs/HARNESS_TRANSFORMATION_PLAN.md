@@ -90,7 +90,7 @@ H00 阶段只提交设计；用户随后授权先实施 H01/H02，代码、测�
 | `apps/cli/src/repl.ts:buildPluginCapabilities`、`headless.ts:buildPluginCapabilitiesHeadless` | 直接调用 Read/Write/Bash/WebFetch handler，仅传 cwd | 所有插件能力通过强制 executor，继承权限、contract、signal、sandbox、审计      |
 | `plugins/runtime/subprocess.ts:start`                                                         | `process.env` 全量展开，仅清两个 DeepSeek key       | 环境 allowlist；Kimi/GLM/自定义 secret 不得继承；按显式 credential grant 访问 |
 | 同上                                                                                          | 仅 `sandbox.enabled` 为真时包裹 OS sandbox          | 按有效 sandbox mode 统一解析；默认和 mode-only 配置一致，不可静默裸跑         |
-| `apps/server/src/runtime-composition.ts:buildPluginCapabilityBridge`                          | 有 dispatcher，但不是完整 native/SDK 执行语义       | 合并 deadline、snapshot、ledger、spill、审批后路径复核与取消流程              |
+| `packages/core/src/runtime/compose.ts` 的 `binding` 与 `plugins`                              | 有 dispatcher，但不是完整 native/SDK 执行语义       | 合并 deadline、snapshot、ledger、spill、审批后路径复核与取消流程              |
 | `PluginSubprocess` 关闭路径                                                                   | child kill 不等于完整进程树停止                     | 进程组 owner、drain、超时强杀和晚到事件拒绝                                   |
 
 目录前缀未写全的 core 路径均在 `packages/core/src/`。不要把 TypeScript 类型、hash trust 或单独进程当成恶意插件隔离。

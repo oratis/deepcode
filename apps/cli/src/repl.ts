@@ -1,70 +1,39 @@
-import { homedir as runtimeHome } from 'node:os';
-import { loadProfileLayers, type RuntimeProfileId } from '@deepcode/core/runtime';
-import { ToolExecutionBinding, createPluginCapabilityBridge } from '@deepcode/core';
-import { configuredEngine } from '@deepcode/app-server';
 // CLI REPL — readline-based interactive loop.
 // Spec: docs/DEVELOPMENT_PLAN.md §5
 
 import {
-  CredentialsStore,
-  ConfiguredProvider,
   resolveProviderConnection,
-  defaultModel,
   type Provider,
-  HookDispatcher,
-  HookTrustStore,
-  RuntimeHost,
   SessionManager,
   ShellRegistry,
   TaskManager,
-  ToolRegistry,
   type CreateTaskSpec,
   type ProviderUsage,
   type TaskRunHandle,
-  type TurnLimits,
-  applyStyle,
-  buildSkillsDescriptionBlock,
-  expandMcpResourceRefs,
   getMcpPrompt,
   McpConnections,
   MessageInbox,
   resolveMcpPromptInvocation,
-  selectMcpServers,
-  runtimePayments,
   type McpElicitHandler,
   expandCommandBody,
   findCustomCommand,
-  findStyle,
-  loadMemory,
   rememberFact,
-  loadOutputStyles,
-  loadSettings,
-  gateUntrustedSettings,
-  loadSkills,
   loadSlashCommands,
-  makeSkillTool,
   settingsPaths,
-  wirePlugins,
-  withAdditionalWritableDirs,
-  withSandboxMode,
-  type SandboxMode,
-  collectPluginContributions,
   type Effort,
   type Mode,
   type AgentEvent,
   type SessionMeta,
   type StoredMessage,
-  type WireResult,
 } from '@deepcode/core';
+import type { Runtime } from '@deepcode/core/runtime';
 import { createInterface } from 'node:readline/promises';
 import type { Readable, Writable } from 'node:stream';
 import { approvalPrompt } from './approval.js';
 import { CommandRegistry, type SessionContext } from './commands.js';
-import { SessionMcp } from './session-mcp.js';
+import { configureRuntime, type RuntimeFlags } from './cli-runtime.js';
+import { describeProblems, SessionMcp } from './session-mcp.js';
 import { captureVoice } from './voice-capture.js';
-import { resolveEffort } from './parse-args.js';
-import { TrustStore } from './trust.js';
-import { resolveBuiltinSkillsDir } from './builtin-skills.js';
 import {
   ThinkingStream,
   colorEnabled,
@@ -75,33 +44,11 @@ import {
   type Palette,
 } from './render.js';
 
-export interface ReplOpts {
+export interface ReplOpts extends RuntimeFlags {
   input: Readable;
   output: Writable;
-  cwd: string;
-  /** Override $HOME for tests. */
-  home?: string;
-  profileId?: RuntimeProfileId;
-  /** Initial mode (overrides settings). */
-  mode?: string;
-  /** Initial model (overrides settings). */
-  model?: string;
-  /** Initial effort (overrides settings). */
-  effort?: Effort;
-  // M3c CLI flag wiring
-  /** Replace the default system prompt entirely. */
-  systemPromptOverride?: string;
-  /** Append text to the system prompt. */
-  appendSystemPrompt?: string;
-  /** Path to a file whose contents are appended to system prompt. */
-  appendSystemPromptFile?: string;
-  /** Whitelist of tool names — only these are loaded. */
-  allowedTools?: string[];
-  /** Blacklist of tool names — these are removed. */
-  disallowedTools?: string[];
   /** Cap on agent loop turns. */
   maxTurns?: number;
-  tokenBudget?: number;
   // Session resume (--resume / --continue / --fork-session)
   /** `--resume` with no id → pick a session interactively. */
   resume?: boolean;
@@ -113,19 +60,11 @@ export interface ReplOpts {
   forkSession?: boolean;
   /** `--bare` → suppress the startup banner (scripting / minimal output). */
   bare?: boolean;
-  /** `--no-plugins` → skip discovering + wiring installed plugins. */
-  noPlugins?: boolean;
-  /** `--settings <file>` → a settings file that wins over discovered layers. */
-  settingsPath?: string;
   /** `--no-color` → force plain output even on a TTY (NO_COLOR is honoured too). */
   noColor?: boolean;
   /** `--no-thinking` → don't stream the model's reasoning. */
   hideThinking?: boolean;
-  /** `--sandbox <mode>` → overrides settings.sandbox.mode for this run. */
-  sandbox?: SandboxMode;
 }
-
-const DEFAULT_SYSTEM_PROMPT = `You are DeepCode, an AI coding assistant powered by DeepSeek. Help the user with their codebase using the available tools (Read, Write, Edit, Bash, Grep, Glob). Be concise and accurate. When you modify files, briefly explain what you changed and why.`;
 
 export interface SessionResolution {
   session: SessionMeta;
@@ -250,7 +189,8 @@ export async function startRepl(opts: ReplOpts): Promise<number> {
   } finally {
     // Already done, unless the session threw. Its error is the one to report.
     await owned.tasks?.stopAll().catch(() => undefined);
-    await Promise.all([owned.shells.closeAll(), owned.mcp?.close()]);
+    await owned.runtime?.close().catch(() => undefined);
+    await Promise.all([owned.shells.closeAll(), owned.connections?.close()]);
   }
 }
 
@@ -258,49 +198,17 @@ export async function startRepl(opts: ReplOpts): Promise<number> {
 interface SessionWork {
   shells: ShellRegistry;
   tasks?: TaskManager;
-  mcp?: SessionMcp;
+  runtime?: Runtime;
+  connections?: McpConnections;
 }
 
 async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<number> {
   const { shells } = owned;
   const { output, cwd } = opts;
 
-  // Load config + creds. Trust-gate first: in an untrusted directory, project
-  // /local hooks·mcpServers·apiKeyHelper·statusLine are stripped (the user-global
-  // layer is always trusted) so a freshly-cloned repo can't run code on launch.
-  const loaded = await loadSettings({ cwd, home: opts.home, settingsPath: opts.settingsPath });
-  const trustStore = new TrustStore({ home: opts.home });
-  const trustStatus = await trustStore.statusFor(cwd);
-  const profileId = opts.profileId ?? 'interactive';
-  const profileLayers = await loadProfileLayers({
-    profileId,
-    cwd,
-    home: opts.home,
-    workspaceTrusted: trustStatus === 'trusted',
-  });
-  const gate = gateUntrustedSettings(loaded, trustStatus);
-  let settings = gate.settings;
-  const gated = gate.gated;
-  if (gated.length > 0) {
-    output.write(
-      `  ⚠ Untrusted directory — ignoring project ${gated.join(', ')} (can execute code).\n` +
-        `    Run \`deepcode trust\` here to enable them.\n`,
-    );
-  }
-  const hookReview = await new HookTrustStore({ home: opts.home }).review(
-    cwd,
-    loaded,
-    settings.hooks,
-  );
-  settings = { ...settings, hooks: hookReview.hooks };
-  const pendingHooks = hookReview.reviews.filter((review) => !review.trusted);
-  if (pendingHooks.length > 0) {
-    output.write(
-      `  ⚠ ${pendingHooks.length} project command hook(s) disabled; review with \`deepcode hooks list\`.\n`,
-    );
-  }
-  const credsStore = new CredentialsStore({ home: opts.home });
-  const model = opts.model ?? defaultModel(settings);
+  const configured = await configureRuntime(opts, 'interactive');
+  const { config, settings, store: credsStore, provider, mode, model, effort, limits } = configured;
+  for (const { message } of config.diagnostics) output.write(`  ⚠ ${message}\n`);
   let connection;
   try {
     connection = await resolveProviderConnection({ settings, store: credsStore }, model);
@@ -309,16 +217,6 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
     return 1;
   }
   const creds = { apiKey: connection.apiKey, baseURL: connection.baseURL };
-
-  const mode = (opts.mode ?? settings.permissions?.defaultMode ?? 'default') as Mode;
-  // Precedence: --effort flag → DEEPCODE_EFFORT_LEVEL env → settings.effortLevel → default.
-  // Spec: docs/DEVELOPMENT_PLAN.md §3.13c. (/effort runtime switch and skill
-  // frontmatter override happen later in the loop, not at construction time.)
-  const effort = resolveEffort({
-    cliFlag: opts.effort,
-    envVar: process.env.DEEPCODE_EFFORT_LEVEL,
-    settingsLevel: settings.effortLevel,
-  });
 
   const sessions = new SessionManager({
     root: opts.home ? `${opts.home}/.deepcode/sessions` : undefined,
@@ -337,164 +235,30 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
   const session = resolved.session;
   if (resolved.notice) output.write(`  ${resolved.notice}\n`);
 
-  const provider = new ConfiguredProvider({ settings, store: credsStore });
-  // M3c: --allowedTools / --disallowedTools filtering BEFORE registry construction
-  let tools: ToolRegistry;
-  if (opts.allowedTools || opts.disallowedTools) {
-    const { BUILTIN_TOOLS } = await import('@deepcode/core');
-    const allowSet = opts.allowedTools ? new Set(opts.allowedTools) : null;
-    const denySet = new Set(opts.disallowedTools ?? []);
-    const filtered = BUILTIN_TOOLS.filter((t) => {
-      if (denySet.has(t.name)) return false;
-      if (allowSet && !allowSet.has(t.name)) return false;
-      return true;
-    });
-    tools = new ToolRegistry(filtered);
-  } else {
-    tools = new ToolRegistry();
-  }
-  const commands = new CommandRegistry();
-  // Trusted+enabled plugins contribute skills / sub-agents / commands (their
-  // dirs) + MCP servers. Hooks are merged separately by wirePlugins.
-  // `--no-plugins` skips discovery entirely (faster start / bypass a bad plugin).
-  const emptyContrib: Awaited<ReturnType<typeof collectPluginContributions>> = {
-    dirs: [],
-    mcpServers: {},
-  };
-  const pluginContrib = opts.noPlugins
-    ? emptyContrib
-    : await collectPluginContributions({
-        home: opts.home,
-        disabled: settings.disabledPlugins,
-      });
-  // Custom prompt-template commands from plugin + user + project commands dirs.
-  const customCommands = await loadSlashCommands({
-    cwd,
-    home: opts.home,
-    pluginDirs: pluginContrib.dirs,
-  });
-
-  // M5: load memory, skills, output style — assemble final system prompt
-  const memory = await loadMemory({
-    cwd,
-    home: opts.home,
-    maxBytes: (settings.memoryLoadCapKB ?? 100) * 1024,
-  });
-  // Locate built-in skills dir (packaged with @deepcode/core)
-  const builtinSkillsDir = await resolveBuiltinSkillsDir();
-  const skills = await loadSkills({
-    cwd,
-    home: opts.home,
-    builtinDir: builtinSkillsDir,
-    pluginDirs: pluginContrib.dirs,
-    overrides: settings.skillOverrides,
-  });
-  const styles = await loadOutputStyles({ cwd, home: opts.home });
-  const activeStyle = findStyle(styles, settings.outputStyle ?? 'default');
-
-  // Register Skill tool (M5)
-  if (skills.length > 0) {
-    tools.register(makeSkillTool(skills));
-  }
-
   // Asks the user for what an MCP server wants to know, once there is a readline
   // interface (below). Until then nothing can be asked.
   const elicitHolder: { fn?: McpElicitHandler } = {};
   const elicit: McpElicitHandler = (req) =>
     elicitHolder.fn ? elicitHolder.fn(req) : Promise.resolve({ action: 'cancel' });
-  const mcp = new SessionMcp(
-    tools,
-    // The user's settings win over a plugin with the same name.
-    selectMcpServers(settings, pluginContrib.mcpServers),
-    new McpConnections({ cwd, home: opts.home, elicit }),
-  );
-  owned.mcp = mcp;
-  for (const problem of await mcp.refresh()) output.write(`  ⚠ ${problem}\n`);
+  owned.connections = new McpConnections({ cwd, home: opts.home, elicit });
+  const { runtime, problems } = await configured.open({
+    mcp: owned.connections,
+    log: (line) => output.write(`${line}\n`),
+  });
+  owned.runtime = runtime;
+  const { host, hooks, systemPrompt } = runtime;
+  const mcp = new SessionMcp(runtime.mcp);
+  for (const problem of describeProblems(problems)) output.write(`  ⚠ ${problem}\n`);
   for (const line of mcp.summary()) output.write(`  ⊞ ${line}\n`);
 
-  // Build the composite system prompt
-  // M3c: honor --system-prompt (replaces default) + --append-system-prompt /
-  // --append-system-prompt-file (appended after memory/skills/style).
-  let systemPrompt = opts.systemPromptOverride ?? DEFAULT_SYSTEM_PROMPT;
-  if (memory.text) systemPrompt += '\n\n' + memory.text;
-  const skillsBlock = buildSkillsDescriptionBlock(skills);
-  if (skillsBlock) systemPrompt += '\n\n' + skillsBlock;
-  systemPrompt = applyStyle(systemPrompt, activeStyle);
-  if (opts.appendSystemPrompt) systemPrompt += '\n\n' + opts.appendSystemPrompt;
-  if (opts.appendSystemPromptFile) {
-    try {
-      const { readFile } = await import('node:fs/promises');
-      systemPrompt += '\n\n' + (await readFile(opts.appendSystemPromptFile, 'utf8'));
-    } catch (err) {
-      output.write(`⚠ Could not read --append-system-prompt-file: ${(err as Error).message}\n`);
-    }
-  }
-
-  // Hook dispatcher (M3 + M3c-ext)
-  const hooks = new HookDispatcher({
-    hooks: settings.hooks,
-    disableAllHooks: settings.disableAllHooks,
-    allowedHttpHookUrls: settings.allowedHttpHookUrls,
-  });
-
-  // M5.2: wire installed plugins (discover + spawn + merge contributed hooks).
-  // `--no-plugins` skips this entirely.
-  const toolExecutionBinding = new ToolExecutionBinding();
-  let pluginsWire: WireResult | null = null;
-  if (!opts.noPlugins) {
-    try {
-      pluginsWire = await wirePlugins({
-        home: opts.home,
-        disabled: settings.disabledPlugins,
-        hooks,
-        capabilities: createPluginCapabilityBridge(toolExecutionBinding),
-        sandbox: withAdditionalWritableDirs(
-          withSandboxMode(settings.sandbox, opts.sandbox),
-          settings.permissions?.additionalDirectories,
-          cwd,
-        ),
-        log: (s) => output.write(s + '\n'),
-      });
-    } catch (err) {
-      output.write(`  ⊞ Plugins: wire-up failed — ${(err as Error).message}\n`);
-    }
-  }
-
-  let history: StoredMessage[] = resolved.seededHistory;
-  const limits: TurnLimits = {
-    ...settings.limits,
-    ...(opts.tokenBudget && { tokenBudget: opts.tokenBudget }),
-  };
-  const runtime = new RuntimeHost({
-    profileId,
-    profileLayers,
-    profileStateDirectory: `${opts.home ?? runtimeHome()}/.deepcode/runtime-generations`,
-    toolExecutionBinding,
-    engine: configuredEngine(settings, credsStore),
-    provider,
-    tools,
+  const commands = new CommandRegistry();
+  // Custom prompt-template commands from plugin + user + project commands dirs.
+  const customCommands = await loadSlashCommands({
     cwd,
-    mode,
-    permissions: settings.permissions,
-    hooks,
-    pluginDirs: pluginContrib.dirs,
-    autoMode: settings.autoMode,
-    sandboxConfig: withAdditionalWritableDirs(
-      withSandboxMode(settings.sandbox, opts.sandbox),
-      settings.permissions?.additionalDirectories,
-      cwd,
-    ),
     home: opts.home,
-    limits,
-    payments: runtimePayments(loaded, `${opts.home ?? runtimeHome()}/.deepcode`),
+    pluginDirs: runtime.pluginDirs,
   });
-  await runtime.bootstrap.start();
-  // Surfaced at startup rather than on first refusal: a read `deny` running with
-  // the sandbox off looks like protection and is not, and the user should learn
-  // that before they rely on it.
-  for (const warning of await runtime.contractWarnings(cwd)) {
-    output.write(`Warning: ${warning}\n`);
-  }
+  let history: StoredMessage[] = resolved.seededHistory;
   const ctx: SessionContext = {
     cwd,
     model,
@@ -509,15 +273,14 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
     sessions,
     usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cacheReadTokens: 0 },
     mcp,
-    wiredPlugins: pluginsWire?.plugins.map((p) => ({
+    wiredPlugins: runtime.plugins.map((p) => ({
       name: p.plugin.manifest.name,
       version: p.plugin.manifest.version,
       contributedHookEvents: p.contributedHookEvents,
     })),
-    pluginWarnings: [
-      ...(pluginsWire?.hashMismatches ?? []),
-      ...(pluginsWire?.spawnFailures.map((n) => `${n}: failed to start`) ?? []),
-    ],
+    pluginWarnings: runtime.diagnostics
+      .filter(({ source }) => source === 'plugin')
+      .map(({ message }) => message),
     initFlow: () =>
       runInitFlow({
         cwd,
@@ -546,7 +309,7 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
   owned.tasks = tasks;
   function startTask(spec: CreateTaskSpec): TaskRunHandle {
     const ac = new AbortController();
-    const done = runtime
+    const done = host
       .run({
         systemPrompt,
         userMessage: spec.prompt,
@@ -781,13 +544,13 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
 
     // Expand `@server:scheme://path` MCP resource references — read each resource
     // and append its content as a tagged block the model can use.
+    const turnController = new AbortController();
+    activeTurn = turnController;
+    const { signal } = turnController;
     const withResources = async (message: string): Promise<string> => {
-      if (mcp.handles.length === 0) return message;
-      const { text, resolved, errors } = await expandMcpResourceRefs(message, mcp.handles);
+      const { text, resolved, diagnostics } = await runtime.withResources(message, signal);
       for (const r of resolved) output.write(`  ⊞ resource @${r.server}:${r.uri}\n`);
-      for (const e of errors) {
-        output.write(`  ⚠ resource @${e.ref.server}:${e.ref.uri} — ${e.error}\n`);
-      }
+      for (const { message: problem } of diagnostics) output.write(`  ⚠ ${problem}\n`);
       return text;
     };
     userInput = await withResources(userInput);
@@ -797,12 +560,10 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
     const thinking = opts.hideThinking ? null : new ThinkingStream(palette);
 
     // Otherwise: send to agent (with mode/permission/hooks gating from M3b)
-    const turnController = new AbortController();
-    activeTurn = turnController;
     takesInput = true;
-    const result = await runtime
+    const result = await host
       .run({
-        signal: turnController.signal,
+        signal,
         systemPrompt,
         userMessage: userInput,
         history,
@@ -950,10 +711,9 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
   await tasks.stopAll().catch((error: Error) => output.write(`  ⚠ ${error.message}\n`));
   await fireLifecycle('SessionEnd', { sessionId: session.id });
   rl.close();
-  await mcp.close().catch((error: Error) => output.write(`  ⚠ ${error.message}\n`));
-  // Shut down plugin subprocesses
+  // Shut down plugin subprocesses, then the MCP servers
   await runtime.close();
-  if (pluginsWire) await pluginsWire.shutdown();
+  await owned.connections.close().catch((error: Error) => output.write(`  ⚠ ${error.message}\n`));
   return 0;
 }
 

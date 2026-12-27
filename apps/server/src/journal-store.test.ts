@@ -330,7 +330,10 @@ it.each(['after-result', 'during-tool'])(
       expect(resumed.error).toBeUndefined();
       await server.waitForIdle();
       expect(resumedHistory.slice(0, 3)).toEqual(transcript);
-      expect(resumedHistory[3]?.content[0]).toEqual({ type: 'text', text: 'continue safely' });
+      expect(resumedHistory[3]?.content[0]).toEqual({
+        type: 'text',
+        text: expect.stringMatching(/^<system-reminder>[^]*\n\ncontinue safely$/),
+      });
       expect(toolCalls).toBe(1);
       expect(await readFile(join(root, 'target'), 'utf8')).toBe('effect 1');
     } finally {

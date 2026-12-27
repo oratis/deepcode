@@ -1,32 +1,35 @@
 import { homedir } from 'node:os';
-import { configuredEngine } from './engines/claude-sdk.js';
-import { CredentialsStore } from '@deepcode/core/credentials';
+import { join } from 'node:path';
+
 import {
-  appendAllowMatcher,
-  DirectoryTrustStore,
-  gateUntrustedSettings,
-  HookTrustStore,
-  loadSettings,
-  settingsPaths,
-} from '@deepcode/core/config';
-import {
+  BUILTIN_TOOLS,
   ConfiguredProvider,
   defaultModel,
+  RestoreReviewActionTool,
   type LoadedSettings,
   type RuntimePayments,
   type McpConnections,
   type ShellRegistry,
 } from '@deepcode/core';
+import { appendAllowMatcher, settingsPaths } from '@deepcode/core/config';
+import { CredentialsStore } from '@deepcode/core/credentials';
 import {
-  RuntimeHost,
-  effectivePermissions,
-  loadProfileLayers,
+  DEFAULT_SYSTEM_PROMPT,
+  loadWorkspaceConfig,
+  openRuntime,
+  resolveEffort,
   type RuntimeProfileId,
 } from '@deepcode/core/runtime';
 import { SessionManager } from '@deepcode/core/sessions';
 
+import { configuredEngine } from './engines/claude-sdk.js';
 import { RuntimeHostExecutor } from './runtime-executor.js';
-import { composeRuntime, resolveComposedMode } from './runtime-composition.js';
+import { withWorkspaceVariables, workspacePrompt } from './workspace-tools.js';
+
+/** Clients of the app-server show findings next to the lines they are about. */
+const REVIEW_PROMPT =
+  'For code review, call SubmitReviewFinding once for each actionable issue, using a precise ' +
+  'workspace-relative path and line range.';
 
 /**
  * `runtimePayments`, from a host that pays. A parameter and not an import,
@@ -49,12 +52,13 @@ export function createDefaultTurnExecutor(
     shells?: (threadId: string) => ShellRegistry;
     /** The same for the MCP servers of a session. */
     mcp?: (threadId: string, cwd: string) => McpConnections;
+    /** The folder with the skills that ship with DeepCode, if this host has it. */
+    builtinSkills?: string;
   } = {},
 ): RuntimeHostExecutor {
-  const trustStore = new DirectoryTrustStore({ directory: home });
-  const hookTrustStore = new HookTrustStore({ directory: home });
+  const directory = home ?? join(homedir(), '.deepcode');
   const sessionManager = new SessionManager({
-    root: home ? `${home}/sessions` : undefined,
+    root: join(directory, 'sessions'),
   });
   // One at a time: sessions that run side by side can add to the same file.
   let saving: Promise<unknown> = Promise.resolve();
@@ -66,82 +70,47 @@ export function createDefaultTurnExecutor(
   return new RuntimeHostExecutor({
     shells: options.shells,
     createHost: async (cwd, mode, context) => {
-      const loaded = await loadSettings({ cwd, directory: home });
-      const trustStatus = await trustStore.statusFor(cwd);
       const profileId = options.profileId ?? 'app-server';
-      const profileLayers = await loadProfileLayers({
-        profileId,
-        cwd,
+      const config = await loadWorkspaceConfig({ cwd, directory: home, profileId });
+      const { settings, loaded } = config;
+      const store = new CredentialsStore({
         directory: home,
-        workspaceTrusted: trustStatus === 'trusted',
+        forceFile: options.forceFileCredentials,
       });
-      const gate = gateUntrustedSettings(loaded, trustStatus);
-      const hookReview = await hookTrustStore.review(cwd, loaded, gate.settings.hooks);
-      const settings = { ...gate.settings, hooks: hookReview.hooks };
-      const effectiveMode = resolveComposedMode(mode, context.modeExplicit, settings);
-      const provider = new ConfiguredProvider({
-        settings,
-        store: new CredentialsStore({ directory: home, forceFile: options.forceFileCredentials }),
-      });
-      const composition = await composeRuntime({
-        cwd,
-        directory: home,
-        settings,
-        mode: effectiveMode,
-        provider,
-        requestApproval: context.requestApproval,
-        signal: context.signal,
+      const provider = new ConfiguredProvider({ settings, store });
+      const variables = await options.workspaceVariables?.(cwd);
+      const tools = variables
+        ? withWorkspaceVariables(BUILTIN_TOOLS, variables, settings.sandbox?.excludedCommands)
+        : BUILTIN_TOOLS;
+      const runtime = await openRuntime({
+        ...{ cwd, directory: home, config, provider },
+        engine: configuredEngine(settings, store),
+        mode: context.modeExplicit ? mode : (settings.permissions?.defaultMode ?? mode),
+        tools:
+          context.reviewAction?.kind === 'revert' ? [...tools, RestoreReviewActionTool] : tools,
+        prompt: [
+          `${DEFAULT_SYSTEM_PROMPT} ${REVIEW_PROMPT}`,
+          ...(variables ? [workspacePrompt(variables)] : []),
+        ].join('\n\n'),
+        builtinSkills: options.builtinSkills,
         mcp: options.mcp?.(context.threadId, cwd),
-        includeReviewRestore: context.reviewAction?.kind === 'revert',
-        workspaceVariables: await options.workspaceVariables?.(cwd),
+        payments: options.payments?.(loaded, directory),
+        signal: context.signal,
       });
-      let host: RuntimeHost;
-      try {
-        host = new RuntimeHost({
-          profileId,
-          profileLayers,
-          profileStateDirectory: `${home ?? `${homedir()}/.deepcode`}/runtime-generations`,
-          toolExecutionBinding: composition.toolExecutionBinding,
-          engine: configuredEngine(
-            settings,
-            new CredentialsStore({ directory: home, forceFile: options.forceFileCredentials }),
-          ),
-          provider,
-          tools: composition.tools,
-          cwd,
-          mode: effectiveMode,
-          permissions: effectivePermissions(settings.permissions),
-          hooks: composition.hooks,
-          autoMode: settings.autoMode,
-          sandboxConfig: withAdditionalWritableDirs(
-            settings.sandbox,
-            settings.permissions?.additionalDirectories,
-            cwd,
-          ),
-          pluginDirs: composition.pluginDirs,
-          limits: settings.limits,
-          payments: options.payments?.(loaded, home ?? `${homedir()}/.deepcode`),
-        });
-        await host.bootstrap.start();
-      } catch (error) {
-        // Its plugins and MCP servers run already.
-        await composition.close();
-        throw error;
-      }
       return {
-        host,
-        systemPrompt: composition.systemPrompt,
+        host: runtime.host,
+        systemPrompt: runtime.systemPrompt,
         model: defaultModel(settings),
-        effort: composition.effort,
+        effort: resolveEffort(settings),
         parameters: (model, effort) => provider.parameters(model, effort),
         contextWindow: (model) => provider.contextWindow(model),
-        diagnostics: composition.diagnostics,
-        prepareUserMessage: composition.prepareUserMessage,
+        diagnostics: runtime.diagnostics,
+        prepareUserMessage: runtime.withResources,
         // The rules of a directory that isn't trusted are not read, and a rule
         // for all projects would let that directory decide what a command does.
         // As the CLI does: the turn is over and it is up to the user again.
         turnEnded: async (stopReason, signal) => {
-          await composition.hooks.dispatch({
+          await runtime.hooks.dispatch({
             event: 'Notification',
             cwd,
             signal,
@@ -152,17 +121,10 @@ export function createDefaultTurnExecutor(
             },
           });
         },
-        saveAllowRule: trustStatus === 'trusted' ? (rule) => saveAllowRule(cwd, rule) : undefined,
-        close: async () => {
-          try {
-            await host.close();
-          } finally {
-            await composition.close();
-          }
-        },
+        saveAllowRule: config.trusted ? (rule) => saveAllowRule(cwd, rule) : undefined,
+        close: runtime.close,
       };
     },
     sessionManager,
   });
 }
-import { withAdditionalWritableDirs } from '@deepcode/core';

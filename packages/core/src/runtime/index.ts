@@ -29,6 +29,20 @@ export {
   type PreparedToolCall,
 } from './tool-execution.js';
 
+export {
+  DEFAULT_SYSTEM_PROMPT,
+  openRuntime,
+  resolveEffort,
+  type Runtime,
+  type RuntimeOptions,
+} from './compose.js';
+export type { RuntimeDiagnostic } from './diagnostic.js';
+export { RuntimeMcp } from './mcp.js';
+export {
+  loadWorkspaceConfig,
+  type WorkspaceConfig,
+  type WorkspaceConfigOptions,
+} from './workspace-config.js';
 export { AppBootstrap } from './bootstrap.js';
 export {
   resolveProfile,

@@ -6,15 +6,9 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  DirectoryTrustStore,
-  gateUntrustedSettings,
-  loadSettings,
-  RuntimeHost,
-  type DeepCodeSettings,
-  type Provider,
-} from '@deepcode/core';
+import { withoutReminders, type DeepCodeSettings, type Provider } from '@deepcode/core';
 import { computeSourceHash } from '@deepcode/core/plugins';
+import { loadWorkspaceConfig, openRuntime } from '@deepcode/core/runtime';
 import type {
   InitializeResult,
   McpListResult,
@@ -29,7 +23,6 @@ import {
   fakeServers,
   type FakeServers,
 } from '../../../packages/core/src/mcp/fake-server.test-util.js';
-import { composeRuntime } from './runtime-composition.js';
 import { RuntimeHostExecutor } from './runtime-executor.js';
 import { AppServer } from './server.js';
 import { SessionMcp } from './session-mcp.js';
@@ -52,9 +45,10 @@ const provider: Provider = {
     const usage = { inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0 };
     const [block] = messages.at(-1)!.content;
     if (block?.type === 'tool_result') answer = JSON.stringify(block.content);
-    if (block?.type !== 'text' || !block.text.startsWith('mcp__'))
+    const text = block?.type === 'text' ? withoutReminders(block.text) : '';
+    if (!text.startsWith('mcp__'))
       return { content: [{ type: 'text', text: 'done' }], stopReason: 'end_turn', usage };
-    const [, name, input] = /^(\S+) ?(.*)$/s.exec(block.text)!;
+    const [, name, input] = /^(\S+) ?(.*)$/s.exec(text)!;
     return {
       content: [{ type: 'tool_use', id: 'call', name: name!, input: JSON.parse(input || '{}') }],
       ...{ stopReason: 'tool_use', usage },
@@ -75,18 +69,15 @@ beforeEach(async () => {
     ...{ store, mcp },
     executor: new RuntimeHostExecutor({
       createHost: async (cwd, _mode, { threadId, signal }) => {
-        const loaded = await loadSettings({ cwd, directory: home });
-        const trust = await new DirectoryTrustStore({ directory: home }).statusFor(cwd);
-        const { settings } = gateUntrustedSettings(loaded, trust);
-        const composed = await composeRuntime({
-          ...{ cwd, directory: home, settings, signal, mode: 'bypassPermissions' },
+        const config = await loadWorkspaceConfig({
+          ...{ cwd, home: root, directory: home, profileId: 'app-server' },
+        });
+        const runtime = await openRuntime({
+          ...{ cwd, home: root, directory: home, config, provider, signal },
+          ...{ mode: 'bypassPermissions', sandbox: 'danger-full-access' },
           mcp: mcp.of(threadId, cwd),
         });
-        const host = new RuntimeHost({
-          ...{ provider, cwd, tools: composed.tools, mode: 'bypassPermissions' as const },
-          ...{ disableLedger: true, sandboxDefaultMode: 'danger-full-access' as const },
-        });
-        return { host, diagnostics: composed.diagnostics, close: () => composed.close() };
+        return { ...runtime, prepareUserMessage: runtime.withResources };
       },
       model: 'fake',
     }),

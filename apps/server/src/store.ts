@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { isDeepStrictEqual } from 'node:util';
 
-import { type StoredMessage } from '@deepcode/core';
+import { withoutReminders, type StoredMessage } from '@deepcode/core';
 import {
   SessionManager,
   recoverToolResults,
@@ -241,25 +241,22 @@ function reconcileTerminalMessages(thread: ThreadSnapshot, events: readonly Jour
     if (turn.status === 'in_progress') continue;
     const turnEvents = events.filter((event) => event.turnId === turn.id);
     const observed = turnEvents.filter((event) => event.type === 'message.observed');
-    const input =
-      turnEvents.find((event) => event.type === 'input.accepted')?.payload.text ??
-      turn.items.find((item) => item.type === 'user_message')?.payload.text;
     // Consume matches one-for-one: two identical model messages are two facts.
     // Restrict matches to this turn, including on an idempotent recovery retry.
     const unmatched = turn.items.filter((item) => item.payload.message);
     for (const [index, event] of observed.entries()) {
       const message = event.payload.message as unknown as StoredMessage;
-      if (
-        index === 0 &&
-        message.role === 'user' &&
-        message.content.length === 1 &&
-        message.content[0]?.type === 'text' &&
-        message.content[0].text === input
-      )
-        continue;
       const match = unmatched.findIndex((item) => isDeepStrictEqual(item.payload.message, message));
       if (match !== -1) {
         unmatched.splice(match, 1);
+        continue;
+      }
+      const input = turn.items.find((item) => item.type === 'user_message');
+      if (index === 0 && message.role === 'user' && input && !input.payload.message) {
+        // The model got more than the user wrote: reminders, resources, what a
+        // hook added. The next request has to begin with the same again.
+        if (textOf(message) !== input.payload.text)
+          input.payload.message = message as unknown as Record<string, unknown>;
         continue;
       }
       turn.items.push({
@@ -278,6 +275,12 @@ function reconcileTerminalMessages(thread: ThreadSnapshot, events: readonly Jour
         completedAt: turn.completedAt ?? new Date().toISOString(),
       });
   }
+}
+
+/** The text of a message that is nothing else. */
+function textOf({ content }: StoredMessage): string | undefined {
+  const [only] = content;
+  return content.length === 1 && only?.type === 'text' ? only.text : undefined;
 }
 
 function metaFromThread(thread: ThreadSnapshot): SessionMeta {
@@ -335,17 +338,18 @@ function threadFromSession(meta: SessionMeta, messages: StoredMessage[]): Thread
 }
 
 function itemFromMessage(message: StoredMessage, meta: SessionMeta, index: number) {
-  const only = message.content.length === 1 ? message.content[0] : undefined;
-  const simpleUserText = message.role === 'user' && only?.type === 'text' ? only.text : undefined;
+  const text = message.role === 'user' ? textOf(message) : undefined;
+  // What DeepCode itself told the model is not something the user said.
+  const said = text && withoutReminders(text);
   return {
     id: `legacy-item-${index + 1}`,
     type:
       message.role === 'assistant'
         ? ('assistant_message' as const)
-        : simpleUserText !== undefined
+        : said !== undefined
           ? ('user_message' as const)
           : ('tool_result' as const),
-    payload: simpleUserText !== undefined ? { text: simpleUserText } : { message },
+    payload: said === undefined ? { message } : { text: said, ...(said !== text && { message }) },
     completedAt: message.timestamp ?? meta.updatedAt,
   };
 }

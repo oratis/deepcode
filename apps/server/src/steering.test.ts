@@ -7,7 +7,13 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RuntimeHost, ToolRegistry, type Provider, type ProviderResult } from '@deepcode/core';
+import {
+  RuntimeHost,
+  ToolRegistry,
+  withoutReminders,
+  type Provider,
+  type ProviderResult,
+} from '@deepcode/core';
 import type {
   InitializeResult,
   ProtocolEvent,
@@ -55,7 +61,9 @@ function serve(
     runTurn: async ({ messages }) =>
       answer(
         messages.flatMap(({ role, content }) =>
-          content.flatMap((block) => (role === 'user' && block.type === 'text' ? block.text : [])),
+          content.flatMap((block) =>
+            role === 'user' && block.type === 'text' ? withoutReminders(block.text) : [],
+          ),
         ),
       ),
   };

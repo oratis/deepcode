@@ -241,7 +241,7 @@ describe('RuntimeHostExecutor', () => {
       priorAssistant,
       expect.objectContaining({
         role: 'user',
-        content: [{ type: 'text', text: 'current question' }],
+        content: [{ type: 'text', text: expect.stringMatching(/\n\ncurrent question$/) }],
       }),
     ]);
     expect(deltas).toEqual(['new ', 'answer']);
@@ -315,7 +315,7 @@ describe('RuntimeHostExecutor', () => {
     expect(provider.seenMessages.at(-1)).toEqual(
       expect.objectContaining({
         role: 'user',
-        content: [{ type: 'text', text: 'composed user message' }],
+        content: [{ type: 'text', text: expect.stringMatching(/\n\ncomposed user message$/) }],
       }),
     );
     expect(result.items.filter((item) => item.type === 'error')).toHaveLength(2);

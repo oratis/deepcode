@@ -196,6 +196,13 @@ export function noTestYetReminder(ctx: ReminderContext): string | null {
   );
 }
 
+const BLOCKS = /^(<system-reminder>[\s\S]*?<\/system-reminder>\s*)+/;
+
+/** What the user said, without the reminders before it. */
+export function withoutReminders(text: string): string {
+  return text.replace(BLOCKS, '');
+}
+
 /**
  * Convenience: format reminders to be appended to the front of the user
  * message text. Returns the original text unchanged if no reminders fire.

@@ -21,6 +21,9 @@ move anything to try it:
 A project's `.claude/settings.json` is **not** read: project settings pass
 through the directory-trust gate, and that boundary is not widened implicitly.
 
+The CLI reads these. The desktop app and the editor extensions have DeepCode's own
+settings and skills only.
+
 The copy below is only needed if you want DeepCode to own its own copies.
 
 ```bash

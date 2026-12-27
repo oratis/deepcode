@@ -67,7 +67,7 @@ describe('deepcode requests', () => {
     expect(request).toMatchObject({
       model: 'deepseek-chat',
       systemPrompt: 'be useful',
-      messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      messages: [{ role: 'user', content: [{ text: expect.stringMatching(/\n\nhello$/) }] }],
     });
     expect(request.tools.map(({ name }) => name)).toContain('Read');
   });

@@ -654,6 +654,7 @@ export {
   type ReminderContext,
   type ReminderOptions,
   type ReminderType,
+  withoutReminders,
 } from './reminders/index.js';
 
 // Sub-agents (M4 — .deepcode/agents/*.md)

@@ -88,7 +88,7 @@ describe('actual Cordis 4.1.0 adapter', () => {
           },
         },
       ]),
-    ).rejects.toThrow();
+    ).rejects.toThrow('activation failed');
     expect(dispose).toHaveBeenCalledOnce();
     await expect(createKernel([{ id: 'liar', provides: ['absent'], apply() {} }])).rejects.toThrow(
       /did not provide/,
