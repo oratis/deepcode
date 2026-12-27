@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { wrapBashCommand } from '../../sandbox/index.js';
 import type { InstalledPlugin } from '../manifest.js';
 import { pluginSpawnPlan } from './isolation.js';
@@ -351,6 +351,35 @@ describe('plugin isolation and revocation regressions', () => {
       })
       .toBe(false);
     expect(child.isAlive).toBe(false);
+  });
+  it('has stopped if only the first try to stop it was refused', async () => {
+    const { child } = await make(rpc('return {};'));
+    // What macOS says while a program has ended but nobody has taken note of it.
+    const refused = Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+    const kill = vi.spyOn(process, 'kill').mockImplementationOnce(() => {
+      throw refused;
+    });
+    try {
+      await child.stop();
+      expect(kill.mock.calls.map(([, signal]) => signal)).toContain('SIGKILL');
+    } finally {
+      kill.mockRestore();
+    }
+  });
+  it('says so if it can not be stopped', async () => {
+    const { child } = await make(rpc('return {};'));
+    const real = process.kill.bind(process);
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+    });
+    const stopped = child.stop();
+    const refused = expect(stopped).rejects.toThrow('cleanup_incomplete');
+    // It ends by itself, so that nothing is left over.
+    real(kill.mock.calls[0]![0], 'SIGKILL');
+    await refused;
+    kill.mockRestore();
+    // It would say so again.
+    children.splice(children.indexOf(child), 1);
   });
   it('revokes and drains inbound capability work before stop resolves', async () => {
     let began!: () => void;
