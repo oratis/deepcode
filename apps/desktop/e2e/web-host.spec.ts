@@ -100,6 +100,58 @@ test('a reload in the middle of a turn loses nothing', async ({ page: window }) 
   await expect(window.getByText('Decided: deny')).toBeVisible();
 });
 
+test('the card of a tool is there live and after a reload, as text', async ({ page: window }) => {
+  const card = {
+    title: 'Coverage <b>',
+    status: 'warn',
+    rows: [{ label: 'src/a.ts', value: '41%', status: 'bad' }],
+  };
+  const call = { id: 'call', name: 'plugin__coverage-card__report', input: {} };
+  await window.goto(
+    await serve(async ({ publishToolStarted, publishToolCompleted, requestUserInput }) => {
+      publishToolStarted(call.id, call.name, call.input);
+      await requestUserInput({ question: 'Ready?', options: [] });
+      const result = { content: 'src/a.ts 41%', isError: false, data: { card } };
+      publishToolCompleted(call.id, result);
+      await requestUserInput({ question: 'Go on?', options: [] });
+      const block = { type: 'tool_result', tool_use_id: call.id, content: result.content, card };
+      return {
+        items: [
+          {
+            type: 'assistant_message',
+            payload: {
+              message: { role: 'assistant', content: [{ type: 'tool_use', ...call }] },
+            },
+          },
+          {
+            type: 'tool_result',
+            payload: { message: { role: 'user', content: [block] } },
+          },
+        ],
+      };
+    }),
+  );
+  await ask(window);
+  const shown = window.getByRole('table', { name: 'Coverage <b>' });
+  const row = shown.getByRole('row', { name: 'src/a.ts 41% Bad' });
+  await window.locator('.entry.tool summary').click();
+  await expect(window.getByText('Still running')).toBeVisible();
+  await window.getByLabel('Your own answer').fill('yes');
+  await window.getByRole('button', { name: 'Answer' }).click();
+  await expect(row).toBeVisible();
+  // It was open, and stays so.
+  await expect(window.locator('.entry.tool pre').last()).toHaveText('src/a.ts 41%');
+  await expect(window.getByText('Go on?')).toBeVisible();
+  await window.getByLabel('Your own answer').fill('yes');
+  await window.getByRole('button', { name: 'Answer' }).click();
+  await expect(window.getByRole('button', { name: 'Send' })).toBeEnabled();
+  await window.reload();
+  await expect(row).toBeVisible();
+  await expect(window.locator('.entry.tool pre').last()).toBeHidden();
+  await window.locator('.entry.tool summary').click();
+  await expect(window.locator('.entry.tool pre').last()).toHaveText('src/a.ts 41%');
+});
+
 test('a second window watches, and answers only after it took over', async ({ browser }) => {
   const address = await serve(careful);
   const [desk, phone] = [

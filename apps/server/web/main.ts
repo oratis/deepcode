@@ -4,6 +4,7 @@
 //
 // Whatever comes from the host is set as text, never as HTML.
 
+import type { ResultCard } from '@deepcode/core/dist/tools/presentation.js';
 import {
   isBlocking,
   ProtocolClient,
@@ -202,6 +203,9 @@ function h<K extends keyof HTMLElementTagNameMap>(
 const button = (text: string, onclick: () => void, className = ''): HTMLButtonElement =>
   h('button', { type: 'button', className, onclick }, text);
 
+const detailsOf = (element: HTMLElement): HTMLDetailsElement | null =>
+  element instanceof HTMLDetailsElement ? element : element.querySelector('details');
+
 /** Replaces only what changed, so that open details and a selection survive. */
 function sync<T>(parent: HTMLElement, items: readonly T[], draw: (item: T) => HTMLElement): void {
   const drawn = parent as HTMLElement & { items?: readonly T[] };
@@ -212,8 +216,8 @@ function sync<T>(parent: HTMLElement, items: readonly T[], draw: (item: T) => HT
     if (old && before[index] === item) return;
     const next = draw(item);
     if (!old) return void parent.append(next);
-    if (old instanceof HTMLDetailsElement && next instanceof HTMLDetailsElement)
-      next.open = old.open;
+    const [closed, was] = [detailsOf(next), detailsOf(old)];
+    if (closed && was) closed.open = was.open;
     old.replaceWith(next);
   });
   drawn.items = items;
@@ -489,9 +493,10 @@ function drawEntry(entry: Entry): HTMLElement {
       );
     case 'tool': {
       const { name, input, result } = entry;
-      return h(
+      const className = `entry tool${result?.isError ? ' failed' : ''}`;
+      const details = h(
         'details',
-        { className: `entry tool${result?.isError ? ' failed' : ''}` },
+        {},
         h(
           'summary',
           {},
@@ -504,6 +509,7 @@ function drawEntry(entry: Entry): HTMLElement {
         h('p', { className: 'muted' }, t(result ? 'Result' : 'Still running')),
         result && h('pre', {}, result.content),
       );
+      return h('div', { className }, result?.card && drawCard(result.card), details);
     }
     case 'other':
       return h(
@@ -513,6 +519,34 @@ function drawEntry(entry: Entry): HTMLElement {
         h('pre', {}, JSON.stringify(entry.value, null, 2)),
       );
   }
+}
+
+const MARKS = { ok: ['✓', 'Good'], warn: ['!', 'Not quite good'], bad: ['✕', 'Bad'] } as const;
+
+/** Above the call that it came from, so that nobody takes it for a part of the page. */
+function drawCard({ title, status, rows }: ResultCard): HTMLElement {
+  const mark = (of?: ResultCard['status']): HTMLElement | undefined => {
+    if (!of) return undefined;
+    const [sign, word] = MARKS[of];
+    return h('span', { className: `mark ${of}`, role: 'img', label: t(word) }, sign);
+  };
+  return h(
+    'table',
+    { className: 'card' },
+    h('caption', {}, mark(status), ' ', title),
+    h(
+      'tbody',
+      {},
+      ...rows.map((row) =>
+        h(
+          'tr',
+          {},
+          h('th', { scope: 'row' }, row.label),
+          h('td', {}, row.value, ' ', mark(row.status)),
+        ),
+      ),
+    ),
+  );
 }
 
 function drawRequest(item: AttentionItem): HTMLElement {
