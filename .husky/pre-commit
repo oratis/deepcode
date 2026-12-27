@@ -20,6 +20,6 @@ echo "▎ pre-commit: tests"
 # Git tells a hook where its repository is. A test that runs `git init` in a
 # folder of its own would change this repository instead: it became bare once.
 unset $(git rev-parse --local-env-vars)
-pnpm -r test
+pnpm test
 
 echo "✓ pre-commit checks passed"
