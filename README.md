@@ -72,7 +72,7 @@ deepcode --mode plan
 | [docs/attempts.md](docs/attempts.md)                                     | 同一任务做几遍，比较后留下一个                              |
 | [docs/goals.md](docs/goals.md)                                           | 定好目标和预算，让智能体一轮接一轮地做                      |
 | [docs/session-messages.md](docs/session-messages.md)                     | 让一个会话问另一个会话，或告诉它一件事                      |
-| [docs/web.md](docs/web.md)                                               | 在本机浏览器里使用会话、处理审批（`deepcode web`）          |
+| [docs/web.md](docs/web.md)                                               | 在本机浏览器里使用会话，在手机上处理审批（`deepcode web`）  |
 | [docs/acp.md](docs/acp.md)                                               | 在 Zed、JetBrains 等编辑器里使用 DeepCode（`deepcode acp`） |
 | [docs/sdk.md](docs/sdk.md)                                               | 在自己的 Node 程序里调用 DeepCode（`@oratis/deepcode/sdk`） |
 | [docs/plugins.md](docs/plugins.md)                                       | 安装、更新、回退插件；`plugin.json` 的写法                  |

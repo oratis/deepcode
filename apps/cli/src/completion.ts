@@ -26,6 +26,7 @@ const FLAGS = [
   '--model',
   '--profile',
   '--port',
+  '--remote',
   '--effort',
   '--max-turns',
   '--token-budget',

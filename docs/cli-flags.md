@@ -14,6 +14,8 @@ deepcode upgrade                        # CLI self-update
 deepcode workspace <cmd>                # parallel workspaces, see workspaces.md
 deepcode plugins <cmd>                  # inspect, install, update, see plugins.md
 deepcode web [--port <n>]               # your sessions in a browser, see web.md
+deepcode web --port <n> --remote <name> # also let paired phones answer, through your tunnel
+deepcode web pair | devices | forget <id>|all   # pair a phone, list them, take access back
 deepcode acp                            # an agent for editors, see acp.md
 ```
 

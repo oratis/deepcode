@@ -156,6 +156,8 @@ export interface ApprovalRequestedEvent {
    * decision: `always` without the same rule allows this one call only.
    */
   rule?: string;
+  /** The permission mode that the agent was in. Absent from earlier servers. */
+  mode?: string;
 }
 
 export interface UserInputRequestedEvent {

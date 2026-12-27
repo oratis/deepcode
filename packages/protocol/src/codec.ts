@@ -63,6 +63,9 @@ const protocolMethods = {
   'plugins/uninstall': true,
 } satisfies Record<ProtocolMethod, true>;
 
+/** Every method there is, whether or not a server serves it. */
+export const PROTOCOL_METHODS = Object.keys(protocolMethods) as readonly ProtocolMethod[];
+
 export function encodeProtocolMessage(
   message: ProtocolRequest | ProtocolResponse | ProtocolNotification,
 ): string {

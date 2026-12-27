@@ -56,7 +56,8 @@ export type ApprovalDecision = boolean | 'always';
 export type ApprovalCallback = (
   toolName: string,
   toolInput: Record<string, unknown>,
-  verdict: DispatchVerdict,
+  /** With the mode the agent is in at this moment. */
+  verdict: DispatchVerdict & { mode?: Mode },
   /** Of the tool call, as in the event that announced it. */
   callId?: string,
 ) => Promise<ApprovalDecision> | ApprovalDecision;

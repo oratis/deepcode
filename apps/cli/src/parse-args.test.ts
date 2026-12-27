@@ -165,6 +165,32 @@ describe('parseArgs', () => {
   });
 });
 
+describe('deepcode web --remote', () => {
+  it.each([
+    ['my-mac.example.com', 'my-mac.example.com'],
+    ['https://My-Mac.example.com/', 'my-mac.example.com'],
+    ['my-mac.example.com:8443', 'my-mac.example.com:8443'],
+    ['https://my-mac.example.com:443', 'my-mac.example.com'],
+  ])('takes %s', (given, remote) => {
+    const args = parseArgs(['web', '--port', '4000', '--remote', given]);
+    expect(args).toMatchObject({ remote, port: 4000, unknownFlags: [] });
+  });
+
+  it.each([
+    'http://my-mac.example.com',
+    'https://my-mac.example.com/path',
+    'https://me:secret@my-mac.example.com',
+    'my-mac.example.com/?a',
+    'two words',
+    '',
+  ])('refuses "%s"', (given) => {
+    const args = parseArgs(['web', '--remote', given]);
+    expect(args.remote).toBeUndefined();
+    expect(args.unknownFlags.join()).toContain('--remote');
+    expect(args.unknownFlags.join()).not.toContain('secret');
+  });
+});
+
 describe('flags that parse but do nothing', () => {
   it('reports each inert flag instead of silently ignoring it', () => {
     const p = parseArgs([

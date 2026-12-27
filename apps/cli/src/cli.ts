@@ -174,6 +174,8 @@ async function main(): Promise<number> {
       home: process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode'),
       cwd: process.cwd(),
       port: args.port,
+      remote: args.remote,
+      command: args.positional.slice(1),
       signal: untilInterrupted(),
       output: process.stdout,
       errOutput: process.stderr,

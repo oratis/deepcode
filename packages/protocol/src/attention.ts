@@ -25,6 +25,7 @@ export type AttentionItem =
       reason: string;
       /** As in the `approval.requested` event. */
       rule?: string;
+      mode?: string;
     })
   | (AttentionBase & {
       kind: 'question';
