@@ -516,6 +516,27 @@ maintenance, find a workspace's git directory through the main repository rather
 its `.git` file, and don't look into submodules, which matters for the routes listed there as still
 open.
 
+### What goes on after a turn
+
+Shells stay open between the turns of a session in the CLI and the desktop app
+([what ends them](background-work.md#open-shells)). A shell keeps the sandbox it was
+opened in, so before each turn DeepCode closes those whose sandbox settings or
+workspace differ from the ones that apply now. Tightening the sandbox therefore
+also ends what still ran under the old one, at the next turn.
+
+- Stopping a turn is over only when its sub-agents, its background tasks and the
+  shells it used have ended. If something does not end, the session says
+  `cleanup_incomplete` rather than that it stopped.
+- If DeepCode is killed, a small process next to each shell notices and ends the
+  shell with all it runs. Programs that leave their process group escape this.
+- What a background task reports is given to the model as a report, not as
+  something you said. It can still contain instructions that somebody planted in a
+  file; the same rules apply to what the model does with it as to any tool result.
+- `limits` is read from user settings only, so a repository cannot raise your token
+  budget. It is a limit on cost, not a security boundary.
+- Scheduled jobs are taken under a lock in `~/.deepcode/cron-lock`. Whoever can
+  write `~/.deepcode/cron.json` can schedule anything as you, as before.
+
 ### Workspace setup scripts and copied files
 
 `workspaces.setup` and `.worktreeinclude` come from the repository, so both are

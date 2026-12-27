@@ -255,6 +255,8 @@ function settleHistoricalTools(msgs: Msg[]): Msg[] {
   );
 }
 
+const REMINDERS = /^(<system-reminder>[\s\S]*?<\/system-reminder>\s*)+/;
+
 /**
  * Fold one stored message into the transcript.
  *
@@ -292,7 +294,9 @@ export function appendStoredLine(input: Msg[], m: StoredLine): Msg[] {
       const texts: string[] = [];
       for (const b of m.content) {
         if (b.type === 'text' && typeof b.text === 'string') {
-          texts.push(b.text);
+          // What DeepCode itself told the model is not something the user said.
+          const said = b.text.replace(REMINDERS, '');
+          if (said) texts.push(said);
         } else if (b.type === 'tool_result') {
           const id = String(b.tool_use_id ?? '');
           const content = typeof b.content === 'string' ? b.content : '';

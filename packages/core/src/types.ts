@@ -172,7 +172,7 @@ export interface ToolContext {
    * Run a sub-agent (the Task tool). Supplied by the agent loop when sub-agent
    * recursion depth allows; absent in the renderer or at max depth (so a
    * sub-agent can't spawn further sub-agents). Resolves to the sub-agent's
-   * final assistant text.
+   * final assistant text, and why there is no more of it if it did not finish.
    */
   runSubAgent?: (opts: {
     prompt: string;
@@ -180,7 +180,7 @@ export interface ToolContext {
     description?: string;
     /** Per-call abort (used by background tasks so TaskStop can cancel one). */
     signal?: AbortSignal;
-  }) => Promise<{ text: string; turnsUsed: number; agentType: string }>;
+  }) => Promise<{ text: string; turnsUsed: number; agentType: string; unfinished?: string }>;
   /**
    * Active git worktree the agent has entered via EnterWorktree. While set,
    * `cwd` points into the worktree; ExitWorktree reads this to remove the
@@ -218,6 +218,21 @@ export interface ToolHandler {
 // Agent loop events — streamed to UI / persisted to session
 // ──────────────────────────────────────────────────────────────────────────
 
+/**
+ * Why a run ended. `blocked`: an unattended run needed an approval while
+ * configured with `onApprovalRequired: 'abort'`. `budget`: its token budget is
+ * used up.
+ */
+export type StopReason =
+  | 'end_turn'
+  | 'stop_sequence'
+  | 'max_tokens'
+  | 'max_turns'
+  | 'budget'
+  | 'aborted'
+  | 'error'
+  | 'blocked';
+
 export type AgentEvent =
   | { type: 'text_delta'; text: string }
   | { type: 'thinking_delta'; text: string }
@@ -228,8 +243,7 @@ export type AgentEvent =
   /** The whole user turn reached one terminal state. Emitted exactly once. */
   | {
       type: 'turn_complete';
-      stopReason:
-        'end_turn' | 'stop_sequence' | 'max_tokens' | 'max_turns' | 'aborted' | 'error' | 'blocked';
+      stopReason: StopReason;
       message?: StoredMessage;
     }
   | {
@@ -243,6 +257,8 @@ export type AgentEvent =
       /** A summary or a sub-agent: it costs, but says nothing about the size of the context. */
       aside?: true;
     }
+  /** The model is done, and the turn waits for background tasks it started. */
+  | { type: 'waiting'; tasks: number }
   | { type: 'error'; error: string };
 
 /**

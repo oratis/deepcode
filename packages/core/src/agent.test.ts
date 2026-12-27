@@ -1669,6 +1669,8 @@ describe('runAgent', () => {
         model: 'deepseek-chat',
         cwd,
         shells,
+        // As the shell above was opened: one with another sandbox is closed.
+        sandboxDefaultMode: 'danger-full-access',
       });
 
       expect(shells.list()).toHaveLength(1);

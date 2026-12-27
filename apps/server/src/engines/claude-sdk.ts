@@ -6,17 +6,20 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { createEngineToolRunner, type AgentEngine } from '@deepcode/core/runtime';
 import {
   PROVIDERS,
+  TokenBudget,
   modelInfo,
   resolveProviderConnection,
   validateEndpoint,
   type DeepCodeSettings,
+  type ProviderUsage,
   type RunAgentOptions,
   type RunAgentResult,
   type StoredMessage,
 } from '@deepcode/core';
 import { CredentialsStore } from '@deepcode/core/credentials';
-import type { Query, Options } from '@anthropic-ai/claude-agent-sdk';
+import type { Query, Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 
+type StreamEvent = Extract<SDKMessage, { type: 'stream_event' }>['event'];
 type Sdk = Pick<typeof import('@anthropic-ai/claude-agent-sdk'), 'query' | 'createSdkMcpServer'>;
 const BRIDGE_TOOLS = new Set([
   'Read',
@@ -31,6 +34,68 @@ const BRIDGE_TOOLS = new Set([
   'SubmitReviewFinding',
   'RestoreReviewAction',
 ]);
+
+const noUsage = (): ProviderUsage => ({
+  inputTokens: 0,
+  outputTokens: 0,
+  reasoningTokens: 0,
+  cacheReadTokens: 0,
+});
+
+/**
+ * What the requests of a query use, one by one. The SDK itself only gives the
+ * sum, and only at the end: too late for a budget, and never if it is stopped.
+ */
+class RequestUsage {
+  readonly total = noUsage();
+  #request = noUsage();
+  #callsTools = false;
+
+  constructor(private readonly budget: TokenBudget) {}
+
+  /** @returns Whether the model wants to go on, and may not. */
+  add(event: StreamEvent): boolean {
+    if (event.type === 'message_start') {
+      this.end();
+      this.#read(event.message.usage);
+    }
+    if (event.type === 'message_delta') {
+      this.#read(event.usage);
+      this.#callsTools = event.delta.stop_reason === 'tool_use';
+    }
+    if (event.type !== 'message_stop') return false;
+    const callsTools = this.#callsTools;
+    this.end();
+    return callsTools && this.budget.exhausted;
+  }
+
+  /** Also for a request that was cut off. */
+  end(): void {
+    this.total.inputTokens += this.#request.inputTokens;
+    this.total.outputTokens += this.#request.outputTokens;
+    this.total.cacheReadTokens += this.#request.cacheReadTokens;
+    this.budget.spend(this.#request);
+    this.#request = noUsage();
+    this.#callsTools = false;
+  }
+
+  /** Every report is about the whole request so far. Not every one has all the numbers. */
+  #read(usage: {
+    input_tokens?: number | null;
+    cache_read_input_tokens?: number | null;
+    cache_creation_input_tokens?: number | null;
+    output_tokens?: number | null;
+  }): void {
+    const input =
+      (usage.input_tokens ?? 0) +
+      (usage.cache_read_input_tokens ?? 0) +
+      (usage.cache_creation_input_tokens ?? 0);
+    const request = this.#request;
+    request.inputTokens = Math.max(request.inputTokens, input);
+    request.outputTokens = Math.max(request.outputTokens, usage.output_tokens ?? 0);
+    request.cacheReadTokens = Math.max(request.cacheReadTokens, usage.cache_read_input_tokens ?? 0);
+  }
+}
 
 /** Optional SDK runtime. The native engine does not import or execute it. */
 export class ClaudeSdkEngine implements AgentEngine {
@@ -142,7 +207,11 @@ export class ClaudeSdkEngine implements AgentEngine {
         options.onEvent?.(event);
       },
     });
-    const usage = { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cacheReadTokens: 0 };
+    const requests = new RequestUsage(
+      options.budget ?? new TokenBudget(options.limits?.tokenBudget),
+    );
+    let outOfBudget = false;
+    let usage = requests.total;
     let query: Query | undefined;
     let mcp: ReturnType<Sdk['createSdkMcpServer']> | undefined;
     let stopReason: RunAgentResult['stopReason'] = 'error';
@@ -247,6 +316,10 @@ export class ClaudeSdkEngine implements AgentEngine {
             break;
           }
           await rename(temporary, bindingPath);
+        } else if (message.type === 'stream_event' && requests.add(message.event)) {
+          outOfBudget = true;
+          abort();
+          break;
         } else if (
           message.type === 'stream_event' &&
           message.event.type === 'content_block_delta'
@@ -266,12 +339,15 @@ export class ClaudeSdkEngine implements AgentEngine {
           if (content.length) history.push({ role: 'assistant', content });
         } else if (message.type === 'result') {
           turnsUsed = message.num_turns;
-          usage.inputTokens =
-            message.usage.input_tokens +
-            (message.usage.cache_read_input_tokens ?? 0) +
-            (message.usage.cache_creation_input_tokens ?? 0);
-          usage.outputTokens = message.usage.output_tokens;
-          usage.cacheReadTokens = message.usage.cache_read_input_tokens ?? 0;
+          usage = {
+            inputTokens:
+              message.usage.input_tokens +
+              (message.usage.cache_read_input_tokens ?? 0) +
+              (message.usage.cache_creation_input_tokens ?? 0),
+            outputTokens: message.usage.output_tokens,
+            reasoningTokens: 0,
+            cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
+          };
           stopReason =
             message.subtype === 'success' && !message.is_error
               ? message.stop_reason === 'max_tokens'
@@ -319,6 +395,8 @@ export class ClaudeSdkEngine implements AgentEngine {
       options.signal?.removeEventListener('abort', abort);
       if (cancelled || options.signal?.aborted) stopReason = 'aborted';
       if (runner.blocked && !options.signal?.aborted) stopReason = 'blocked';
+      if (outOfBudget && !options.signal?.aborted) stopReason = 'budget';
+      requests.end();
       if (!persistent) await rm(directory, { recursive: true, force: true });
     }
     if (cleanupError) throw cleanupError;

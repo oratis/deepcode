@@ -9,13 +9,20 @@ neither of which is a time.
 // ~/.deepcode/cron.json
 {
   "jobs": [
-    { "id": "nightly", "schedule": "0 3 * * *", "prompt": "…", "cwd": "/repo" },
+    {
+      "id": "nightly",
+      "schedule": "0 3 * * *",
+      "prompt": "…",
+      "cwd": "/repo",
+      "enabled": true,
+    },
 
     {
       "id": "release-prep",
       "trigger": { "kind": "ics", "path": "team.ics", "match": "release" },
       "prompt": "Run the release checklist",
       "cwd": "/repo",
+      "enabled": true,
     },
 
     {
@@ -23,10 +30,13 @@ neither of which is a time.
       "trigger": { "kind": "file", "paths": ["schema.json"] },
       "prompt": "Regenerate the client from schema.json",
       "cwd": "/repo",
+      "enabled": true,
     },
   ],
 }
 ```
+
+A job without `"enabled": true` does not run.
 
 `schedule` still works and still means cron. A job written before triggers
 existed needs no migration — a store nobody has to rewrite cannot be rewritten
@@ -41,6 +51,40 @@ and no way for a trigger to fire while nothing is listening.
 The cost is **minute granularity** for all of them, which is the granularity you
 can observe anyway: a trigger resolvable to the second would fire or not
 depending on how promptly launchd got around to it.
+
+## A time that was missed
+
+The computer may be asleep at nine, or another job may still be running. A job
+that was due up to **an hour** ago still runs, once, however often it was due.
+The log says `was due at …`. What is older is skipped, and so is what became due
+while the job itself was still running.
+
+For this DeepCode has to know that nobody looked: it goes by `createdAt` and by
+the last run. A job you write by hand without `createdAt` runs only at its exact
+time until it has run once.
+
+## Two schedulers
+
+launchd, a cron entry and you can all start `deepcode scheduler run`, at the same
+time too. Before a job runs, its scheduler writes into `cron.json` that it has
+taken it; the others see that and leave it alone. So:
+
+- **A job runs once** for each time it is due, whoever is first.
+- **A job never runs twice at the same time.** If it is due again while it still
+  runs, that one is skipped, and the log says so.
+- **A run that was cut off is not repeated**, for instance when the computer was
+  switched off. Nobody knows how far it got. It is recorded as `interrupted`, and
+  the job runs again when it is next due.
+- Jobs you add or delete while others run stay added or deleted.
+
+`deepcode cron list` shows how the last run of each job ended. `deepcode cron
+status` names the jobs that are running, and those that failed, with the reason. A
+run that needed an approval, or used up its steps or its
+[token budget](background-work.md#a-token-budget-for-each-turn), has failed.
+
+This works between DeepCode versions that have it, on one computer. An older
+version does not look at these entries and may overwrite them, so don't let it run
+the same jobs. The reasons are in [ADR 0010](adr/0010-owned-background-work.md).
 
 ## `cron`
 

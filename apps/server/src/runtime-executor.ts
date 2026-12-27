@@ -6,6 +6,7 @@ import {
   type ReviewFinding,
   type RuntimeHost,
   type SessionManager,
+  type ShellRegistry,
   type StoredMessage,
   type TranscriptEntry,
 } from '@deepcode/core';
@@ -24,6 +25,8 @@ export interface RuntimeHostExecutorOptions {
   systemPrompt?: string;
   model?: string;
   sessionManager?: SessionManager;
+  /** The shells a session keeps between turns. Without it they end with the turn. */
+  shells?: (threadId: string) => ShellRegistry;
 }
 
 export interface RuntimeHostCreationContext {
@@ -129,6 +132,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
           ? { manager: this.options.sessionManager, id: args.thread.id, turnId: args.turn.id }
           : undefined,
         persistSessionMessages: false,
+        shells: this.options.shells?.(args.thread.id),
         systemReminders: false,
         approval: async (toolName, input, verdict) => {
           // An allow rule only answers the question the mode asks. One from an
@@ -223,7 +227,10 @@ export class RuntimeHostExecutor implements TurnExecutor {
           type: 'error',
           payload: {
             code: result.stopReason,
-            message: `Run stopped: ${result.stopReason}. Continue the task when ready.`,
+            message:
+              result.stopReason === 'budget'
+                ? 'This turn used up its token budget. Send a message to go on, or change the budget in Settings.'
+                : `Run stopped: ${result.stopReason}. Continue the task when ready.`,
           },
         });
         const error = [...events].reverse().find((event) => event.type === 'error');

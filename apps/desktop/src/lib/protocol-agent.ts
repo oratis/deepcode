@@ -16,6 +16,9 @@ import {
   type RewindPlanResult,
   type RewindResult,
   type RewindUndoParams,
+  type ShellsCloseParams,
+  type ShellsCloseResult,
+  type ShellsListResult,
   type ThreadListResult,
   type ThreadSnapshot,
   type TurnSnapshot,
@@ -54,6 +57,8 @@ export type DesktopAgentEvent =
   | { kind: 'event' | 'turn_done'; threadId: string; turnId: string; [key: string]: unknown }
   /** The needs-me queue moved; re-read it. */
   | { kind: 'attention'; revision: number }
+  /** A shell of this thread was opened, used or closed; read them again. */
+  | { kind: 'shells'; threadId: string }
   /** A server is on the line. `reconnected` means an earlier one went away. */
   | { kind: 'connected'; reconnected: boolean };
 
@@ -62,6 +67,7 @@ export interface OptionalCapabilities {
   attention: boolean;
   changes: boolean;
   rewind: boolean;
+  shells: boolean;
 }
 
 /** `changes/*`: what each request says beside the thread, and what comes back. */
@@ -169,6 +175,7 @@ export class DesktopProtocolAgent {
       attention: capabilities.attention === true,
       changes: capabilities.changes === true,
       rewind: capabilities.rewind === true,
+      shells: capabilities.shells === true,
     };
   }
 
@@ -358,6 +365,16 @@ export class DesktopProtocolAgent {
     return this.transport.request('attention/list', {});
   }
 
+  async shells(threadId: string): Promise<ShellsListResult> {
+    await this.connect();
+    return this.transport.request('shells/list', { threadId });
+  }
+
+  async closeShell(params: ShellsCloseParams): Promise<ShellsCloseResult> {
+    await this.connect();
+    return this.transport.request('shells/close', { ...params });
+  }
+
   async acknowledge(id: string): Promise<void> {
     await this.connect();
     await this.transport.request('attention/ack', { id });
@@ -427,6 +444,10 @@ export class DesktopProtocolAgent {
     if (event.type === 'thread.started') return;
     if (event.type === 'attention.changed') {
       this.emit({ kind: 'attention', revision: event.revision });
+      return;
+    }
+    if (event.type === 'shells.changed') {
+      this.emit({ kind: 'shells', threadId: event.threadId });
       return;
     }
     const turnId = turnIdOf(event);
@@ -585,7 +606,10 @@ export class DesktopProtocolAgent {
   }
 }
 
-type TurnEvent = Exclude<ProtocolEvent, { type: 'thread.started' | 'attention.changed' }>;
+type TurnEvent = Exclude<
+  ProtocolEvent,
+  { type: 'thread.started' | 'attention.changed' | 'shells.changed' }
+>;
 
 function turnIdOf(event: TurnEvent): string {
   return 'turn' in event ? event.turn.id : event.turnId;
@@ -688,6 +712,14 @@ export function listAttention() {
 
 export function acknowledgeAttention(id: string) {
   return defaultAgent.acknowledge(id);
+}
+
+export function listShells(threadId: string) {
+  return defaultAgent.shells(threadId);
+}
+
+export function closeShell(params: ShellsCloseParams) {
+  return defaultAgent.closeShell(params);
 }
 
 export function getUsageSummary() {

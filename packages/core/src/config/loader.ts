@@ -121,8 +121,10 @@ export async function loadSettings(opts: LoadSettingsOpts): Promise<LoadedSettin
   // Spending limits belong to the person, not the repository. Unlike the trust
   // gate this applies to trusted directories too, and it happens before the
   // merge so neither the values nor their provenance can name a project file.
-  delete project?.payments;
-  delete local?.payments;
+  for (const layer of [project, local]) {
+    delete layer?.payments;
+    delete layer?.limits;
+  }
   let merged = deepMerge(
     deepMerge({}, (user ?? {}) as Record<string, unknown>),
     deepMerge((project ?? {}) as Record<string, unknown>, (local ?? {}) as Record<string, unknown>),

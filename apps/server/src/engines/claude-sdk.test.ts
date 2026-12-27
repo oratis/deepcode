@@ -30,6 +30,8 @@ describe('Claude SDK engine boundary', () => {
   let body: (client: Client) => Promise<void>;
   let closed: boolean;
   let stopReason: string;
+  /** What the model streams before the body runs. */
+  let stream: object[];
   let failAfterResult: boolean;
   let failSetup: boolean;
   let failClose: boolean;
@@ -41,6 +43,7 @@ describe('Claude SDK engine boundary', () => {
     failSetup = false;
     failClose = false;
     stopReason = 'end_turn';
+    stream = [];
     body = async () => {};
   });
   afterEach(async () => {
@@ -70,6 +73,7 @@ describe('Claude SDK engine boundary', () => {
                 subtype: 'init',
                 session_id: '12345678-1234-1234-1234-123456789012',
               } as SDKMessage;
+              for (const event of stream) yield { type: 'stream_event', event } as SDKMessage;
               await body(client);
               yield {
                 type: 'assistant',
@@ -105,13 +109,17 @@ describe('Claude SDK engine boundary', () => {
       throw new Error('Native loop must not run');
     },
   };
-  function host(mode: 'default' | 'plan' | 'bypassPermissions' = 'default') {
+  function host(
+    mode: 'default' | 'plan' | 'bypassPermissions' = 'default',
+    limits?: { tokenBudget: number },
+  ) {
     return new RuntimeHost({
       engine: engine(),
       provider,
       tools: new ToolRegistry([WriteTool]),
       cwd,
       mode,
+      limits,
       disableLedger: true,
     });
   }
@@ -344,6 +352,50 @@ describe('Claude SDK engine boundary', () => {
     });
     expect(result.stopReason).toBe('aborted');
     await expect(access(join(cwd, 'late'))).rejects.toThrow();
+  });
+  describe('with a token budget', () => {
+    /** A request of 110 tokens, 60 of them from the cache. */
+    const request = (stop_reason: string) => [
+      {
+        type: 'message_start',
+        message: { usage: { input_tokens: 30, cache_read_input_tokens: 60, output_tokens: 1 } },
+      },
+      {
+        type: 'message_delta',
+        delta: { stop_reason },
+        usage: { input_tokens: null, cache_read_input_tokens: null, output_tokens: 20 },
+      },
+      { type: 'message_stop' },
+    ];
+    beforeEach(() => {
+      body = async (client) => {
+        await client.callTool({ name: 'Write', arguments: { file_path: 'over', content: 'x' } });
+      };
+    });
+    it('stops when it is used up and the model wants to go on', async () => {
+      stream = [...request('tool_use'), ...request('tool_use'), ...request('tool_use')];
+      const result = await host('bypassPermissions', { tokenBudget: 220 }).run(turn);
+      expect(result.stopReason).toBe('budget');
+      // The SDK gave no sum: this is what was counted.
+      expect(result.usage).toMatchObject({
+        inputTokens: 180,
+        outputTokens: 40,
+        cacheReadTokens: 120,
+      });
+      expect(closed).toBe(true);
+      await expect(access(join(cwd, 'over'))).rejects.toThrow();
+    });
+    it('lets a turn end that is over anyway, and takes the sum of the SDK', async () => {
+      stream = request('end_turn');
+      const result = await host('default', { tokenBudget: 10 }).run(turn);
+      expect(result.stopReason).toBe('end_turn');
+      expect(result.usage).toMatchObject({ inputTokens: 5, outputTokens: 2 });
+    });
+    it('does not limit anything unless it is set', async () => {
+      stream = [...request('tool_use'), ...request('tool_use')];
+      expect((await host('bypassPermissions').run(turn)).stopReason).toBe('end_turn');
+      await access(join(cwd, 'over'));
+    });
   });
   it('stops an unattended run when approval policy requires abort', async () => {
     body = async (client) => {

@@ -1,7 +1,9 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { PersistentShell } from './session.js';
 import { ShellRegistry } from './registry.js';
 
@@ -129,7 +131,7 @@ describe('PersistentShell', () => {
     await shell.close();
     await new Promise((r) => setTimeout(r, 300));
     // A shell that leaves its children running is the leak this must not have.
-    expect(() => process.kill(pid, 0)).toThrow();
+    expect(alive(pid)).toBe(false);
   });
 });
 
@@ -184,6 +186,130 @@ describe('ShellRegistry', () => {
     await registry.open({ cwd: tmpdir() });
     await registry.open({ cwd: tmpdir() });
     await registry.closeAll();
+    expect(registry.list()).toEqual([]);
+  });
+});
+
+const run = promisify(execFile);
+/** Not counting one that has ended but that the system hasn't collected yet. */
+const alive = (pid: number): boolean => {
+  const { stdout } = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  return /^[^ZE]+$/.test(stdout.trim());
+};
+const gone = async (pid: number): Promise<boolean> => {
+  for (let i = 0; i < 100 && alive(pid); i++) await new Promise((r) => setTimeout(r, 20));
+  return !alive(pid);
+};
+
+describe('what a shell started', () => {
+  it('goes with it when it exits by itself', async () => {
+    const shell = await open();
+    const pid = Number((await shell.run('sleep 60 >/dev/null 2>&1 & echo "$!"', 10_000)).output);
+    expect(alive(pid)).toBe(true);
+    await shell.run('exit', 10_000);
+    expect(alive(pid)).toBe(false);
+  });
+
+  it('goes even if it does not want to', async () => {
+    const shell = await open();
+    const started = await shell.run(
+      `bash -c 'trap "" TERM HUP INT; while :; do sleep 0.1; done' >/dev/null 2>&1 & echo "$!"`,
+      10_000,
+    );
+    await shell.close();
+    expect(alive(Number(started.output))).toBe(false);
+  });
+
+  it('goes when a command is cancelled, well before the call has to be over', async () => {
+    const shell = await open();
+    const pid = Number((await shell.run('sleep 60 >/dev/null 2>&1 & echo "$!"', 10_000)).output);
+    const controller = new AbortController();
+    const running = shell.run('trap "" TERM; sleep 60', 60_000, controller.signal);
+    await new Promise((r) => setTimeout(r, 200));
+    const started = performance.now();
+    controller.abort();
+    expect(await running).toMatchObject({ discarded: true, timedOut: false, exitCode: null });
+    expect(performance.now() - started).toBeLessThan(1_500);
+    expect(alive(pid)).toBe(false);
+  });
+
+  it('does not include anything of ours', async () => {
+    const shell = await open();
+    expect((await shell.run('jobs; echo "[$!]"; wait; ls /dev/fd', 10_000)).output).toBe(
+      (await run('/bin/bash', ['-c', 'echo "[]"; ls /dev/fd'])).stdout.trimEnd(),
+    );
+  });
+
+  it('goes when DeepCode dies', async () => {
+    // From the source: a build may be older than what is being tested.
+    const hooks = `import { registerHooks } from 'node:module';
+      registerHooks({ resolve(name, context, next) {
+        try { return next(name, context); }
+        catch { return next(name.replace(/\\.js$/, '.ts'), context); }
+      } });`;
+    const script = `
+      const { PersistentShell } = await import(${JSON.stringify(new URL('./session.ts', import.meta.url).href)});
+      const shell = await PersistentShell.open({ cwd: process.cwd() });
+      const { output } = await shell.run('sleep 60 >/dev/null 2>&1 & echo "$!"', 10_000);
+      // The shell itself is busy, so it does not see the end of its input.
+      void shell.run('trap "" TERM; sleep 60', 60_000);
+      setTimeout(() => process.stdout.write(output + '\\n'), 200);`;
+    const load = `data:text/javascript,${encodeURIComponent(hooks)}`;
+    const args = ['--experimental-transform-types', '--import', load, '--input-type=module'];
+    const host = spawn(process.execPath, [...args, '-e', script], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const pid = Number(await new Promise((r) => host.stdout.once('data', (d) => r(String(d)))));
+    expect(alive(pid)).toBe(true);
+    host.kill('SIGKILL');
+    expect(await gone(pid)).toBe(true);
+  });
+});
+
+describe('a registry shared by several runs', () => {
+  const registry = new ShellRegistry();
+  afterEach(() => registry.closeAll());
+
+  it('closes what one of them used', async () => {
+    const cwd = tmpdir();
+    const [before, used] = [await registry.open({ cwd }), await registry.open({ cwd })];
+    await new Promise((r) => setTimeout(r, 5));
+    const start = Date.now();
+    await registry.run(used, 'echo hi', 10_000);
+    const opened = await registry.open({ cwd });
+    await registry.closeUsedSince(start, 'the turn was stopped');
+    expect(registry.list().map(({ id }) => id)).toEqual([before]);
+    await expect(registry.run(opened, 'echo', 10_000)).rejects.toThrow(/the turn was stopped/);
+  });
+
+  it('closes what has another sandbox than there would be now', async () => {
+    const cwd = tmpdir();
+    const policy = { workspace: cwd, sandboxDefaultMode: 'danger-full-access' as const };
+    const id = await registry.open({ cwd, ...policy });
+    await registry.closeUnlike(policy);
+    expect(registry.get(id)).toBeDefined();
+    await registry.closeUnlike({ ...policy, sandboxConfig: { mode: 'read-only' } });
+    await expect(registry.run(id, 'echo', 10_000)).rejects.toThrow(/sandbox settings changed/);
+  });
+
+  it('tells its host what is open', async () => {
+    let changes = 0;
+    const watched = new ShellRegistry({ onChange: () => changes++ });
+    const id = await watched.open({ cwd: tmpdir() });
+    await watched.run(id, '  echo one\necho two', 10_000);
+    expect(watched.list()).toMatchObject([{ id, lastCommand: 'echo one', busy: false }]);
+    const before = changes;
+    await watched.get(id)!.run('exit', 10_000);
+    expect(watched.list()).toEqual([]);
+    expect(changes).toBe(before + 1);
+    await expect(watched.run(id, 'echo', 10_000)).rejects.toThrow(/it exited/);
+  });
+
+  it('leaves no shell behind that was still starting', async () => {
+    const opening = registry.open({ cwd: tmpdir() });
+    const failed = expect(opening).rejects.toThrow(/closed/);
+    await registry.closeAll();
+    await failed;
     expect(registry.list()).toEqual([]);
   });
 });

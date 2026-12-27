@@ -4,6 +4,7 @@ import {
   isTriggerDue,
   resolveTrigger,
   validateTrigger,
+  type TriggerContext,
   type TriggerSource,
 } from './triggers.js';
 
@@ -50,6 +51,58 @@ describe('isTriggerDue — cron', () => {
   });
 });
 
+describe('isTriggerDue — a time that nobody looked at', () => {
+  /** Nine o'clock, every day. */
+  const nine = (_: string, date: Date): boolean => date.toISOString().slice(11, 16) === '09:00';
+  const source: TriggerSource = { kind: 'cron', schedule: '0 9 * * *' };
+  const check = (now: string, job: Partial<TriggerContext>, fires = nine) =>
+    isTriggerDue(source, { now: at(`2026-08-10T${now}Z`), cwd: '/work', ...job }, fires);
+  const yesterday = '2026-08-09T09:00:00.000Z';
+
+  it('still counts for an hour, and says when it was', async () => {
+    expect(await check('09:47:10', { lastRunAt: yesterday })).toEqual({
+      due: true,
+      reason: 'was due at 2026-08-10T09:00:00.000Z',
+    });
+    expect((await check('10:00:59', { lastRunAt: yesterday })).due).toBe(true);
+    expect((await check('10:01:00', { lastRunAt: yesterday })).due).toBe(false);
+  });
+
+  it('is one run, however many were missed', async () => {
+    const verdict = await check('09:47:10', { lastRunAt: yesterday }, alwaysDue);
+    expect(verdict).toEqual({ due: true });
+    // That run is on record now, so there is nothing left of the others.
+    const after = { lastRunAt: at('2026-08-10T09:47:10Z').toISOString() };
+    expect((await check('09:47:50', after, alwaysDue)).due).toBe(false);
+  });
+
+  it.each([
+    ['it ran then', { lastRunAt: '2026-08-10T09:00:20.000Z' }],
+    ['the job is newer', { createdAt: '2026-08-10T09:00:20.000Z' }],
+    [
+      'the run before took until after it',
+      {
+        lastRunAt: '2026-08-10T08:50:00.000Z',
+        lastFinishedAt: '2026-08-10T09:05:00.000Z',
+      },
+    ],
+    ['nothing is known about the job', {}],
+  ])('does not count if %s', async (_, job) => {
+    expect((await check('09:10:00', job)).due).toBe(false);
+  });
+
+  it('counts once in its own minute, also for a new job', async () => {
+    const createdAt = '2026-08-10T09:00:20.000Z';
+    expect((await check('09:00:40', { createdAt })).due).toBe(true);
+    expect((await check('09:00:40', { createdAt, lastRunAt: createdAt })).due).toBe(false);
+  });
+
+  it('is not put off by a last run in the future, after the clock was set back', async () => {
+    const lastRunAt = new Date(Date.now() + 86_400_000).toISOString();
+    expect((await check('09:00:00', { lastRunAt })).due).toBe(true);
+  });
+});
+
 describe('isTriggerDue — ics', () => {
   const ctx = (iso: string, match?: string) => ({
     source: { kind: 'ics' as const, path: 'team.ics', ...(match ? { match } : {}) },
@@ -61,6 +114,15 @@ describe('isTriggerDue — ics', () => {
     const verdict = await isTriggerDue(source, c, neverDue);
     expect(verdict.due).toBe(true);
     expect(verdict.reason).toMatch(/Release meeting/);
+  });
+
+  it('fires late for an event that nobody looked at', async () => {
+    const { source, ctx: c } = ctx('2026-08-10T09:20:00Z');
+    const verdict = await isTriggerDue(source, { ...c, createdAt: '2026-08-01' }, neverDue);
+    expect(verdict.due).toBe(true);
+    expect(verdict.reason).toBe(
+      'calendar event "Release meeting" was due at 2026-08-10T09:00:00.000Z',
+    );
   });
 
   it('stays quiet in between', async () => {

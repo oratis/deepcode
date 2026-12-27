@@ -253,6 +253,23 @@
         }
       }
     },
+    "limits": {
+      "type": "object",
+      "description": "What one turn may use. User settings only.",
+      "additionalProperties": false,
+      "properties": {
+        "tokenBudget": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Tokens one turn may use: sent and received, cached ones and sub-agents included. Default: no limit."
+        },
+        "backgroundTasks": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Background tasks that may run at once. Default: 4."
+        }
+      }
+    },
     "voice": {
       "type": "object",
       "additionalProperties": false,

@@ -336,6 +336,15 @@ export const zh = {
   'Edit queued message {number}': '编辑排队的第 {number} 条消息',
   'Remove queued message {number}': '移除排队的第 {number} 条消息',
 
+  // Open shells
+  'Open shells: {count}': '开着的 shell：{count} 个',
+  'Open shells': '开着的 shell',
+  'What runs in a shell goes on between turns. Closing it ends everything in it. So does stopping a turn that used it, or half an hour without a command.':
+    'shell 里运行的程序在两轮之间不会停。关闭它，里面的程序都会结束；停止用到它的那一轮，或半小时没有新命令，也会这样。',
+  'Running a command': '正在执行命令',
+  Close: '关闭',
+  'Close {shell}': '关闭 {shell}',
+
   // New workspace
   'New workspace': '新建工作区',
   'A separate folder and branch of {project}. Your current files are not touched.':
@@ -688,8 +697,8 @@ export const zh = {
     '模型思考多久、最多写多少。在输入框里改动也会改这里。',
   '{here} here, {there} in the terminal': '这里是{here}，终端里是{there}',
   'How turns run': '每一轮怎样运行',
-  'From the next turn on. A project you trust can bring its own, except for the number of turns.':
-    '从下一轮起生效。你信任的项目可以自带这些设置，同时运行的轮数除外。',
+  'From the next turn on. A project you trust can bring its own, except for the number of turns and tokens.':
+    '从下一轮起生效。你信任的项目可以自带这些设置，同时运行的轮数和 token 上限除外。',
   'Answer style': '回答风格',
   Explanatory: '讲解',
   Learning: '学习',
@@ -706,6 +715,11 @@ export const zh = {
   'Everything: no sandbox': '全部：不用沙箱',
   'Turns at once': '同时运行的轮数',
   'In all sessions together. More of them wait.': '所有会话合计，超出的要等待。',
+  'Tokens per turn': '每轮 token 上限',
+  'Sent and received, sub-agents included. The turn stops when they are used up, and you can go on with a message.':
+    '收发合计，包含子代理。用完时这一轮会停下，再发一条消息即可继续。',
+  'No limit': '不限',
+  '{count} million': '{count} 百万',
   Hooks: '钩子',
   'Run them': '运行',
   Off: '关闭',

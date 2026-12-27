@@ -25,6 +25,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { stat } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
 import { wrapBashCommand } from '../sandbox/index.js';
 
@@ -37,8 +38,8 @@ export interface ShellRunResult {
   /** True when the deadline elapsed before the command finished. */
   timedOut: boolean;
   /**
-   * True when the shell could not be recovered and has been discarded. The
-   * caller must open a new one; this session's id is dead.
+   * True when the shell is gone: it could not be recovered, it exited, or the
+   * call was cancelled. The caller must open a new one.
    */
   discarded: boolean;
 }
@@ -54,6 +55,7 @@ export interface ShellSessionOptions {
   sandboxDefaultMode?: SandboxMode;
   /** Environment for the shell process. Defaults to the parent's. */
   env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
 }
 
 /** How long to wait for the shell to recover after interrupting a command. */
@@ -61,6 +63,21 @@ const RECOVERY_GRACE_MS = 2_000;
 
 /** How long a new shell may take to answer. */
 const START_TIMEOUT_MS = 30_000;
+
+/** How long the processes of a shell have to end by themselves. */
+const CLOSE_GRACE_MS = 1_000;
+/** The same after a cancelled call, which itself has to be over within two seconds. */
+const CANCEL_GRACE_MS = 400;
+
+/**
+ * If DeepCode dies without closing the shell, nobody is left to stop what runs
+ * in it, and a shell that waits for a command does not notice either. So a
+ * process of its own waits for the end of a pipe that only DeepCode holds, and
+ * then ends the group (`kill 0`). It is not a child of the shell, which would
+ * show in `jobs`, `wait` and `$!`.
+ */
+const WATCH_PARENT =
+  '( (read -r _ <&3; trap "" TERM; kill 0; sleep 1; kill -9 0) >/dev/null 2>&1 & ); exec 3<&-';
 
 /** Bytes of output one command may accumulate before older output is dropped. */
 const MAX_OUTPUT_CHARS = 2_000_000;
@@ -80,6 +97,9 @@ export class PersistentShell {
   #waiter: ((line: RegExpMatchArray) => void) | undefined;
   #busy = false;
   #closed = false;
+  /** Set once closing has begun; done when nothing of the shell runs any more. */
+  #closing: Promise<void> | undefined;
+  #onClosed: (() => void) | undefined;
 
   private constructor(cwd: string) {
     this.#cwd = cwd;
@@ -115,7 +135,7 @@ export class PersistentShell {
     const child = spawn(wrapped.command, wrapped.args, {
       cwd: opts.cwd,
       env: opts.env ?? process.env,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
       // Its own process group, so interrupting a command reaches the whole
       // pipeline rather than only the shell.
       detached: process.platform !== 'win32',
@@ -124,19 +144,22 @@ export class PersistentShell {
     child.stdout?.on('data', (c: Buffer) => session.#ingest(c.toString('utf8')));
     child.stderr?.on('data', (c: Buffer) => session.#ingest(c.toString('utf8')));
     const ended = (): void => {
-      session.#closed = true;
+      // `exit` ends the shell, but not the jobs it put in the background.
+      void session.close();
       // Unblock anyone waiting: the sentinel is never arriving.
       session.#waiter?.(['', ''] as unknown as RegExpMatchArray);
     };
     child.on('exit', ended);
     child.on('error', ended);
     child.stdin?.on('error', () => {});
+    child.stdio[3]?.on('error', () => {});
 
     // Where a directory isn't visible, bwrap starts the shell somewhere else.
-    const where = await session.run('pwd -P', START_TIMEOUT_MS);
+    const where = await session.run(`${WATCH_PARENT}\npwd -P`, START_TIMEOUT_MS, opts.signal);
     const actual = await stat(where.output).catch(() => undefined);
     if (where.discarded || actual?.ino !== wanted.ino || actual.dev !== wanted.dev) {
       await session.close();
+      opts.signal?.throwIfAborted();
       throw new Error(
         where.discarded
           ? `The shell did not start. ${where.output}`.trim()
@@ -154,6 +177,12 @@ export class PersistentShell {
   /** True once the shell has exited or been closed. */
   get closed(): boolean {
     return this.#closed;
+  }
+
+  /** Called as soon as it exited by itself or closing it has begun. */
+  onClosed(listener: () => void): void {
+    this.#onClosed = listener;
+    if (this.#closed) listener();
   }
 
   /** True while a command is running. */
@@ -175,9 +204,11 @@ export class PersistentShell {
    *
    * @param command Shell source to run. Multi-line is fine.
    * @param timeoutMs How long to wait before interrupting it.
+   * @param signal Closes the whole shell when it fires: what a cancelled command
+   *   started must not go on, and nobody can tell its processes from older ones.
    * @returns Its output and exit status, or what is known if it timed out.
    */
-  async run(command: string, timeoutMs: number): Promise<ShellRunResult> {
+  async run(command: string, timeoutMs: number, signal?: AbortSignal): Promise<ShellRunResult> {
     if (this.#closed) {
       return { output: '', exitCode: null, timedOut: false, discarded: true };
     }
@@ -186,6 +217,9 @@ export class PersistentShell {
     }
     this.#busy = true;
     this.#buffer = '';
+    const cancel = (): void => void this.close(CANCEL_GRACE_MS);
+    signal?.addEventListener('abort', cancel, { once: true });
+    if (signal?.aborted) cancel();
     try {
       // Braces rather than a subshell: `cd` and `export` must affect the shell
       // itself, which is the reason this class exists.
@@ -194,12 +228,14 @@ export class PersistentShell {
       );
 
       const settled = await this.#await(timeoutMs);
+      await this.#closing;
       if (settled) return this.#harvest(settled, false);
 
       // Deadline hit. Interrupt the whole process group and give the shell a
       // moment to print its sentinel; if it does, the session is still usable.
       this.#interrupt();
       const recovered = await this.#await(RECOVERY_GRACE_MS);
+      await this.#closing;
       if (recovered) return this.#harvest(recovered, true);
 
       // It never came back. A shell in an unknown state is worse than none.
@@ -207,6 +243,7 @@ export class PersistentShell {
       await this.close();
       return { output, exitCode: null, timedOut: true, discarded: true };
     } finally {
+      signal?.removeEventListener('abort', cancel);
       this.#busy = false;
     }
   }
@@ -274,28 +311,38 @@ export class PersistentShell {
     });
   }
 
-  /** Stop the shell and everything it started. */
-  async close(): Promise<void> {
-    if (this.#closed) return;
-    this.#closed = true;
+  /**
+   * Stop the shell and everything it started. Resolves when all of it is gone;
+   * a second caller waits for the same end.
+   */
+  close(graceMs = CLOSE_GRACE_MS): Promise<void> {
+    if (!this.#closing) {
+      this.#closed = true;
+      this.#closing = this.#stop(graceMs);
+      this.#onClosed?.();
+    }
+    return this.#closing;
+  }
+
+  async #stop(graceMs: number): Promise<void> {
     const child = this.#child;
-    if (!child || child.exitCode !== null) return;
-    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
-    try {
-      child.stdin?.end();
-      if (process.platform !== 'win32' && child.pid !== undefined)
-        process.kill(-child.pid, 'SIGTERM');
-      else child.kill('SIGTERM');
-    } catch {
-      // Already gone.
-    }
-    await Promise.race([exited, new Promise<void>((r) => setTimeout(r, 1_000))]);
-    try {
-      if (child.exitCode === null && process.platform !== 'win32' && child.pid !== undefined) {
-        process.kill(-child.pid, 'SIGKILL');
+    if (child?.pid === undefined) return;
+    child.stdin?.end();
+    child.stdio[3]?.destroy();
+    // Its process group may outlive the shell itself, so that is what is watched.
+    const kill = (signal: NodeJS.Signals | 0): boolean => {
+      try {
+        if (process.platform === 'win32') return child.kill(signal);
+        return process.kill(-child.pid!, signal);
+      } catch {
+        return false;
       }
-    } catch {
-      // Already gone.
-    }
+    };
+    const deadline = Date.now() + graceMs;
+    if (!kill('SIGTERM')) return;
+    while (kill(0) && Date.now() < deadline) await delay(20);
+    if (!kill('SIGKILL')) return;
+    // Killed is not yet gone. Nothing can refuse this one, so it is not long.
+    for (const end = Date.now() + 500; kill(0) && Date.now() < end;) await delay(10);
   }
 }

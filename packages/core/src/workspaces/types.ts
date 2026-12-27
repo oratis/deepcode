@@ -5,6 +5,8 @@
 // depend on the protocol package; the app-server boundary type-checks that the
 // two still match.
 
+import type { ProcessId } from '../process-lock.js';
+
 export type WorkspaceState = 'creating' | 'ready' | 'setup-failed' | 'archived' | 'missing';
 export type WorkspaceSetupStatus = 'none' | 'awaiting-trust' | 'running' | 'succeeded' | 'failed';
 
@@ -22,12 +24,6 @@ export interface WorkspaceRecord {
   createdAt: string;
   updatedAt: string;
   error?: string;
-}
-
-/** A process, and when it started: a pid alone is given out again. */
-export interface ProcessId {
-  pid: number;
-  start?: string;
 }
 
 /** What the registry stores: the public record plus who is working on it. */

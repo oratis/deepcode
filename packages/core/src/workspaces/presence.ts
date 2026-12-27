@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 
-import { stillRuns, thisProcess, WorkspaceRegistry } from './registry.js';
+import { stillRuns, thisProcess } from '../process-lock.js';
+import { WorkspaceRegistry } from './registry.js';
 import { WorkspaceError, type WorkspaceRow } from './types.js';
 
 /**

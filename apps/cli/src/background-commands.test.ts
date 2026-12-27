@@ -109,3 +109,34 @@ describe('/tasks', () => {
     expect(out).toMatch(/unavailable/i);
   });
 });
+
+describe('/tasks stop', () => {
+  const stop = async (tasks: TaskManager, ...args: string[]): Promise<string> =>
+    (await reg.match('/tasks')!.cmd.run(['stop', ...args], ctx({ tasks }))).join('\n');
+
+  it('ends a running task, and says so when it has ended', async () => {
+    let ended = false;
+    const tasks = new TaskManager(() => {
+      let end!: (text: string) => void;
+      const done = new Promise<string>((resolve) => (end = resolve));
+      return {
+        done,
+        abort: () =>
+          setTimeout(() => {
+            ended = true;
+            end('');
+          }, 20),
+      };
+    });
+    const { id } = tasks.create({ description: 'long', prompt: 'p' });
+    expect(await stop(tasks, id)).toBe(`Stopped ${id}.`);
+    expect(ended).toBe(true);
+    expect(tasks.get(id)?.status).toBe('stopped');
+    expect(await stop(tasks, id)).toMatch(/No running task/);
+  });
+
+  it('says what it needs', async () => {
+    expect(await stop(stubManager())).toMatch(/Usage: \/tasks stop <id>/);
+    expect(await stop(stubManager(), 'task-9')).toMatch(/No running task "task-9"/);
+  });
+});

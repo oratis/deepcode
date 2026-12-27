@@ -566,6 +566,7 @@ export function App(): JSX.Element {
             projectPath={projectPath}
             workspace={workspace}
             canRewind={capabilities.rewind}
+            keepsShells={capabilities.shells}
             focusComposer={activeKey === focusKey}
             onNavigate={setScreen}
             onClear={() => showDraft(projectPath, { fresh: true })}

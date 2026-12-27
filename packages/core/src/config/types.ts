@@ -268,6 +268,9 @@ export interface DeepCodeSettings {
   // Parallel workspaces
   workspaces?: WorkspacesConfig;
 
+  // What one turn may use (user layer only)
+  limits?: import('../budget.js').TurnLimits;
+
   // x402 payments (user layer only)
   payments?: PaymentsConfig;
 

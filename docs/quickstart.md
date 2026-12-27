@@ -73,6 +73,12 @@ deepcode -p "summarize the architecture" --output-format json
 For long-lived CI tokens, run `deepcode setup-token` once and store the printed
 token as `DEEPSEEK_AUTH_TOKEN` in your CI secrets.
 
+### Long runs
+
+Set how many tokens a turn may use with `--token-budget <n>` or under **Settings →
+General** in the desktop app. Shells that stay open, background tasks and what
+stops them are described in [work in the background](background-work.md).
+
 ### Scheduled jobs
 
 `CronCreate` (or `deepcode cron`) schedules a prompt to run headlessly on a cron

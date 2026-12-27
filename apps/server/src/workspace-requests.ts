@@ -13,7 +13,11 @@ export interface WorkspaceService {
   list(): Promise<WorkspaceRecord[]>;
   create(params: WorkspaceCreateParams): Promise<WorkspaceRecord>;
   status(workspaceId: string): Promise<WorkspaceStatusResult>;
-  archive(workspaceId: string): Promise<WorkspaceArchiveResult>;
+  /** `release` stops what still runs in the folder. */
+  archive(
+    workspaceId: string,
+    release?: (folder: string) => Promise<void>,
+  ): Promise<WorkspaceArchiveResult>;
   close(): Promise<void>;
 }
 
@@ -24,7 +28,10 @@ export interface WorkspaceService {
 export class WorkspaceRequests {
   constructor(private readonly service: WorkspaceService) {}
 
-  async handle({ method, params }: ProtocolRequest): Promise<unknown> {
+  async handle(
+    { method, params }: ProtocolRequest,
+    release?: (folder: string) => Promise<void>,
+  ): Promise<unknown> {
     if (method === 'workspaces/list') return { workspaces: await this.service.list() };
     if (method === 'workspaces/create')
       return this.service.create({
@@ -36,7 +43,7 @@ export class WorkspaceRequests {
     const workspaceId = requiredId(params, 'workspaceId');
     return method === 'workspaces/status'
       ? this.service.status(workspaceId)
-      : this.service.archive(workspaceId);
+      : this.service.archive(workspaceId, release);
   }
 
   close(): Promise<void> {

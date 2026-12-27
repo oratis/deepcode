@@ -46,13 +46,49 @@ describe('task tools', () => {
   });
 
   it('TaskStop cancels a running task', async () => {
-    const mgr = new TaskManager(() => ({ done: new Promise<string>(() => {}), abort: () => {} }));
+    let end!: (text: string) => void;
+    let ended = false;
+    const mgr = new TaskManager(() => ({
+      done: new Promise<string>((resolve) => (end = resolve)).finally(() => (ended = true)),
+      abort: () => setTimeout(() => end('late'), 20),
+    }));
     const ctx = ctxWith(mgr);
     const { data } = await TaskCreateTool.execute({ prompt: 'long' }, ctx);
     const id = (data as { id: string }).id;
     const stop = await TaskStopTool.execute({ id }, ctx);
     expect(stop.content).toMatch(/Stopped task/);
-    expect(mgr.get(id)?.status).toBe('stopped');
+    // Not before the work is over.
+    expect(ended).toBe(true);
+    expect(mgr.get(id)).toMatchObject({ status: 'stopped', output: '' });
+    expect((await TaskStopTool.execute({ id }, ctx)).isError).toBe(true);
+  });
+
+  it('TaskStop says so when a task does not end', async () => {
+    const mgr = new TaskManager(
+      () => ({ done: new Promise<string>(() => {}), abort: () => undefined }),
+      { stopMs: 20 },
+    );
+    const ctx = ctxWith(mgr);
+    const { data } = await TaskCreateTool.execute({ prompt: 'long' }, ctx);
+    const { id } = data as { id: string };
+    expect(await TaskStopTool.execute({ id }, ctx)).toMatchObject({
+      content: expect.stringContaining('has not ended yet'),
+      isError: true,
+    });
+    await expect(mgr.stopAll()).rejects.toThrow(/cleanup_incomplete: task-0 did not stop/);
+  });
+
+  it('Monitor stops waiting when the call is stopped', async () => {
+    const mgr = new TaskManager(() => ({ done: new Promise<string>(() => {}), abort: () => {} }));
+    const controller = new AbortController();
+    const ctx = { ...ctxWith(mgr), signal: controller.signal };
+    const { data } = await TaskCreateTool.execute({ prompt: 'long' }, ctx);
+    const waiting = MonitorTool.execute({ id: (data as { id: string }).id }, ctx);
+    controller.abort();
+    expect(await waiting).toMatchObject({
+      content: expect.stringContaining('still running'),
+      isError: true,
+    });
   });
 
   it('tools error gracefully without a task manager (e.g. sub-agent)', async () => {

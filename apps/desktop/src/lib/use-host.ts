@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type {
+  SessionShell,
   WorkspaceArchiveResult,
   WorkspaceCreateParams,
   WorkspaceRecord,
@@ -19,6 +20,7 @@ const NONE: OptionalCapabilities = {
   attention: false,
   changes: false,
   rewind: false,
+  shells: false,
 };
 
 export function useCapabilities(): OptionalCapabilities {
@@ -71,6 +73,46 @@ export function useAttention(enabled: boolean): Attention {
     [queue],
   );
   return { ...state, refresh, clear };
+}
+
+export interface Shells {
+  list: SessionShell[];
+  close: (shellId: string) => Promise<void>;
+}
+
+/** The shells the agent left open in a session. */
+export function useShells(enabled: boolean, threadId: string | null): Shells {
+  const [list, setList] = useState<SessionShell[]>([]);
+  useEffect(() => {
+    if (!enabled || !threadId) return;
+    let latest = 0;
+    const read = (): void => {
+      const mine = ++latest;
+      window.deepcode.shells.list({ threadId }).then(
+        (shells) => mine === latest && setList(shells),
+        // The next change or connection asks again.
+        () => undefined,
+      );
+    };
+    read();
+    const off = window.deepcode.agent.onEvent((raw) => {
+      const event = raw as DesktopAgentEvent;
+      const mine = event.kind === 'shells' && event.threadId === threadId;
+      if (mine || event.kind === 'connected') read();
+    });
+    return () => {
+      latest = -1;
+      off();
+      setList([]);
+    };
+  }, [enabled, threadId]);
+  const close = useCallback(
+    async (shellId: string) => {
+      if (threadId) await window.deepcode.shells.close({ threadId, shellId });
+    },
+    [threadId],
+  );
+  return { list, close };
 }
 
 export interface Workspaces {

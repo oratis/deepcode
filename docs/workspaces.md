@@ -125,8 +125,9 @@ It is refused, and nothing changes, while
 - a turn or an open CLI session is running in it, or another DeepCode process is
   running its setup script.
 
-A setup script started by the same DeepCode process is stopped, but only once
-nothing else stands in the way.
+A setup script started by the same DeepCode process is stopped, and so are the
+[shells](background-work.md#open-shells) that sessions left open in the folder, but
+only once nothing else stands in the way.
 
 If you renamed the branch, the renamed one is kept. `list` shows the original name
 until you archive.

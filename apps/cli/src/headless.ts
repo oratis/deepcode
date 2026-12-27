@@ -15,7 +15,7 @@ import { configuredEngine } from '@deepcode/app-server';
 //   1  generic error (uncaught)
 //   2  bad input (handled in cli.ts before reaching here)
 //   3  API / provider error (network, auth)
-//   4  max turns reached without completion
+//   4  max turns or token budget used up without completion
 //   5  aborted by signal (SIGINT / SIGTERM)
 //   6  unattended run stopped: a call needed approval and onApprovalRequired='abort'
 
@@ -82,6 +82,7 @@ export interface HeadlessOpts {
   allowedTools?: string[];
   disallowedTools?: string[];
   maxTurns?: number;
+  tokenBudget?: number;
   /** `--settings <file>` → a settings file that wins over discovered layers. */
   settingsPath?: string;
   /** Path to a JSON schema file. Final output (text in `text` mode, JSON
@@ -355,6 +356,7 @@ export async function runHeadless(opts: HeadlessOpts): Promise<number> {
         settings.permissions?.additionalDirectories,
         cwd,
       ),
+      limits: { ...settings.limits, ...(opts.tokenBudget && { tokenBudget: opts.tokenBudget }) },
       // Nobody can approve here, so nothing is ever paid; this only makes a 402
       // say why.
       payments: runtimePayments(loaded, `${opts.home ?? runtimeHome()}/.deepcode`),
@@ -388,7 +390,7 @@ export async function runHeadless(opts: HeadlessOpts): Promise<number> {
 
     if (aborted) {
       exitCode = 5;
-    } else if (result.stopReason === 'max_turns' || result.stopReason === 'max_tokens') {
+    } else if (['max_turns', 'max_tokens', 'budget'].includes(result.stopReason)) {
       exitCode = 4;
     } else if (result.stopReason === 'error') {
       exitCode = 3;

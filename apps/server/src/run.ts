@@ -2,7 +2,7 @@ import type { RuntimeProfileId } from '@deepcode/core/runtime';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
-import type { ProtocolNotification } from '@deepcode/protocol';
+import type { ProtocolEvent, ProtocolNotification } from '@deepcode/protocol';
 import { enterWorkspace, workspaceVariables } from '@deepcode/core';
 import { diagnoseSettings, DirectoryTrustStore, loadSettings } from '@deepcode/core/config';
 import { SessionManager } from '@deepcode/core/sessions';
@@ -10,6 +10,7 @@ import { SessionManager } from '@deepcode/core/sessions';
 import type { AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
 import type { RewindRequests } from './rewind-requests.js';
+import type { SessionShells } from './session-shells.js';
 import type { usageSummary } from './usage-summary.js';
 import { capabilitiesFor } from './capabilities.js';
 import { createDefaultTurnExecutor, type PaymentsFactory } from './default-runtime.js';
@@ -37,6 +38,11 @@ export interface RunAppServerOptions {
   changes?: ChangeRequests;
   /** Pass `RewindRequests` to serve `rewind/*`. */
   rewind?: typeof RewindRequests;
+  /**
+   * Pass `SessionShells` to keep shells open between turns, and to serve
+   * `shells/*`. Only for a host that shows them: nothing may run on unseen.
+   */
+  shells?: typeof SessionShells;
   /** Pass `AttentionQueue` to serve `attention/*`. Editors have no screen for it either. */
   attention?: typeof AttentionQueue;
   /** Pass `usageSummary` to serve `usage/summary`. */
@@ -58,6 +64,14 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
   const sessions = join(options.home, 'sessions');
   const store = new CanonicalThreadStore(join(options.home, 'threads-v1'), sessions);
   const summarize = options.usage;
+  const publish = (event: ProtocolEvent): void => {
+    logger.recordProtocolEvent(event);
+    const notification: ProtocolNotification = { method: 'event', params: event };
+    void writer.enqueue(notification);
+  };
+  const shells =
+    options.shells &&
+    new options.shells((threadId) => publish({ type: 'shells.changed', threadId }));
   const server = new AppServer({
     executor:
       options.executor ??
@@ -66,6 +80,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
         profileId: options.profileId,
         workspaceVariables: (cwd) => workspaceVariables(options.home, cwd),
         payments: options.payments,
+        shells: shells && ((threadId) => shells.of(threadId)),
       }),
     store,
     configDiagnostics: diagnosticsFor,
@@ -83,6 +98,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
     workspaces: options.workspaces,
     changes: options.changes,
     rewind: options.rewind && new options.rewind(store, new SessionManager({ root: sessions })),
+    shells,
     attention: options.attention,
     usage: summarize && (async () => summarize(await store.recorded())),
     enterWorkspace: (cwd) => enterWorkspace(options.home, cwd),
@@ -96,11 +112,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
         record.status === 'error' || record.status === 'failed' ? 'error' : 'info',
       );
     },
-    onEvent: (event) => {
-      logger.recordProtocolEvent(event);
-      const notification: ProtocolNotification = { method: 'event', params: event };
-      void writer.enqueue(notification);
-    },
+    onEvent: publish,
   });
   try {
     await serveStdio(server, options.input, writer);

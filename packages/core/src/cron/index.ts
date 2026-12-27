@@ -2,8 +2,15 @@
 // 5-field cron expressions. The CronCreate/CronList/CronDelete tools CRUD the
 // store; a separate `deepcode scheduler run` (CLI) executes due jobs.
 // Spec: docs/DEVELOPMENT_PLAN.md §3.15.4 / §0.1 (CronCreate family)
+//
+// Several schedulers may look at the same time, so none runs a job that it has
+// not claimed in the store, and nobody writes the store without its lock.
+// Decision: docs/adr/0010-owned-background-work.md
 
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import { stillRuns, thisProcess, withLock, type ProcessId } from '../process-lock.js';
+import { replaceFile } from '../sessions/lease.js';
 import type { TriggerProfile } from './profile.js';
 import {
   isTriggerDue,
@@ -43,7 +50,14 @@ export interface CronJob {
   /** Working directory to run in. */
   cwd: string;
   createdAt: string;
+  /** The minute of the last run, or for a file trigger the time to compare with. */
   lastRunAt?: string;
+  /** When that run ended, and how. `interrupted`: its process went away. */
+  lastFinishedAt?: string;
+  lastResult?: 'completed' | 'failed' | 'interrupted';
+  lastError?: string;
+  /** The run that is going on, and whose it is. */
+  running?: ProcessId & { token: string; startedAt: string };
   enabled: boolean;
   /**
    * Unattended approval policy for this job. Absent on jobs created before this
@@ -78,17 +92,41 @@ export async function loadCronStore(home: string = homedir()): Promise<CronStore
   try {
     const raw = await fs.readFile(cronStorePath(home), 'utf8');
     const parsed = JSON.parse(raw) as CronStore;
-    return { jobs: Array.isArray(parsed.jobs) ? parsed.jobs : [] };
+    // What a newer version put next to the jobs has to survive the next write.
+    return { ...parsed, jobs: Array.isArray(parsed.jobs) ? parsed.jobs : [] };
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { jobs: [] };
     throw err;
   }
 }
 
+/** To change what is there, use `updateCronStore`: others change it too. */
 export async function saveCronStore(store: CronStore, home: string = homedir()): Promise<void> {
   const path = cronStorePath(home);
   await fs.mkdir(dirname(path), { recursive: true });
-  await fs.writeFile(path, JSON.stringify(store, null, 2) + '\n', 'utf8');
+  // Not in place of a link to where someone keeps their settings.
+  const target = await fs.realpath(path).catch(() => path);
+  await replaceFile(target, JSON.stringify(store, null, 2) + '\n');
+}
+
+/**
+ * Read, change and write the store while no other process does. Nothing is
+ * written if `change` throws or changes nothing.
+ */
+export function updateCronStore<T>(
+  change: (store: CronStore) => T | Promise<T>,
+  home: string = homedir(),
+): Promise<T> {
+  const work = async (): Promise<T> => {
+    const store = await loadCronStore(home);
+    const before = JSON.stringify(store);
+    const result = await change(store);
+    if (JSON.stringify(store) !== before) await saveCronStore(store, home);
+    return result;
+  };
+  return withLock(join(dirname(cronStorePath(home)), 'cron-lock'), work, {
+    busy: (holder) => new Error(`Scheduled jobs are locked by process ${holder}; try again`),
+  });
 }
 
 let cronSeq = 0;
@@ -108,7 +146,6 @@ export async function addCronJob(
 ): Promise<CronJob> {
   const invalid = validateCronExpr(job.schedule);
   if (invalid) throw new Error(invalid);
-  const store = await loadCronStore(home);
   const created: CronJob = {
     id: newCronId(),
     schedule: job.schedule.trim(),
@@ -119,22 +156,121 @@ export async function addCronJob(
     ...(job.onApprovalRequired ? { onApprovalRequired: job.onApprovalRequired } : {}),
     ...(job.profile ? { profile: job.profile } : {}),
   };
-  store.jobs.push(created);
-  await saveCronStore(store, home);
+  await updateCronStore((store) => void store.jobs.push(created), home);
   return created;
 }
 
 export async function removeCronJob(id: string, home: string = homedir()): Promise<boolean> {
-  const store = await loadCronStore(home);
-  const before = store.jobs.length;
-  store.jobs = store.jobs.filter((j) => j.id !== id);
-  if (store.jobs.length === before) return false;
-  await saveCronStore(store, home);
-  return true;
+  return updateCronStore((store) => {
+    const before = store.jobs.length;
+    store.jobs = store.jobs.filter((j) => j.id !== id);
+    return store.jobs.length < before;
+  }, home);
 }
 
 export async function listCronJobs(home: string = homedir()): Promise<CronJob[]> {
   return (await loadCronStore(home)).jobs;
+}
+
+// ── Runs ────────────────────────────────────────────────────────────────
+
+/** What a scheduler finds when it wakes up. */
+export interface CronTick {
+  /** Jobs to claim, one after the other. */
+  due: DueJob[];
+  /** For its log. */
+  notes: string[];
+}
+
+/** Look at every job, and settle what a scheduler that is gone has left. */
+export function beginCronTick(now: Date, home: string = homedir()): Promise<CronTick> {
+  return updateCronStore(async (store) => {
+    const notes: string[] = [];
+    const ready: CronJob[] = [];
+    for (const job of store.jobs) {
+      const run = job.running;
+      if (run && stillRuns(run)) {
+        const [again] = await dueJobsWithTriggers([job], now);
+        if (again)
+          notes.push(
+            `${job.id}: skipped, it still runs since ${run.startedAt} (process ${run.pid})`,
+          );
+        continue;
+      }
+      if (run) {
+        // Nobody knows how far it got, so nobody but the user may repeat it.
+        endRun(job, 'interrupted', now);
+        notes.push(`${job.id}: the run of ${run.startedAt} was interrupted and is not repeated`);
+      }
+      // A file trigger compares with `lastRunAt`. Without a first one, the job
+      // would stay silent forever while looking configured.
+      if (job.enabled && !job.lastRunAt && resolveTrigger(job).kind === 'file') {
+        job.lastRunAt = now.toISOString();
+        notes.push(`${job.id}: watching from ${job.lastRunAt}`);
+        continue;
+      }
+      ready.push(job);
+    }
+    return { due: await dueJobsWithTriggers(ready, now), notes };
+  }, home);
+}
+
+/**
+ * Take a due job for this process. Nothing if there is nothing to run any more:
+ * another scheduler was faster, or the job was deleted or switched off.
+ */
+export function claimCronJob(
+  id: string,
+  now: Date,
+  home: string = homedir(),
+): Promise<CronJob | undefined> {
+  return updateCronStore(async (store) => {
+    const job = store.jobs.find((candidate) => candidate.id === id);
+    if (!job || job.running) return undefined;
+    if ((await dueJobsWithTriggers([job], now)).length === 0) return undefined;
+    // Before it starts: a run that is not on record could happen twice.
+    job.lastRunAt = now.toISOString();
+    job.running = { ...thisProcess(), token: randomUUID(), startedAt: new Date().toISOString() };
+    return structuredClone(job);
+  }, home);
+}
+
+/** Record how the run of a claimed job ended. The job may be gone by now. */
+export function finishCronJob(
+  claimed: CronJob,
+  now: Date,
+  error?: string,
+  home: string = homedir(),
+): Promise<void> {
+  return updateCronStore((store) => {
+    const job = store.jobs.find(({ id }) => id === claimed.id);
+    if (!job?.running || job.running.token !== claimed.running?.token) return;
+    endRun(job, error === undefined ? 'completed' : 'failed', now, error);
+  }, home);
+}
+
+function endRun(
+  job: CronJob,
+  result: NonNullable<CronJob['lastResult']>,
+  now: Date,
+  error?: string,
+): void {
+  delete job.running;
+  delete job.lastError;
+  job.lastFinishedAt = now.toISOString();
+  job.lastResult = result;
+  if (error !== undefined) job.lastError = error;
+}
+
+/** The last run of a job in a few words, or the one that is going on. */
+export function describeLastRun(job: CronJob): string | undefined {
+  if (job.running)
+    return stillRuns(job.running)
+      ? `running since ${job.running.startedAt} (process ${job.running.pid})`
+      : `interrupted, started ${job.running.startedAt}`;
+  if (!job.lastRunAt || (!job.lastResult && resolveTrigger(job).kind === 'file')) return undefined;
+  const result = job.lastResult ? ` ${job.lastResult}` : '';
+  return `${job.lastRunAt}${result}${job.lastError ? `: ${job.lastError}` : ''}`;
 }
 
 // ── Cron expression matching ────────────────────────────────────────────
@@ -251,7 +387,13 @@ export async function dueJobsWithTriggers(jobs: CronJob[], now: Date): Promise<D
     if (!job.enabled) continue;
     const verdict = await isTriggerDue(
       resolveTrigger(job),
-      { now, cwd: job.cwd, lastRunAt: job.lastRunAt },
+      {
+        now,
+        cwd: job.cwd,
+        lastRunAt: job.lastRunAt,
+        lastFinishedAt: job.lastFinishedAt,
+        createdAt: job.createdAt,
+      },
       isCronDue,
     );
     if (verdict.due) out.push({ job, verdict });

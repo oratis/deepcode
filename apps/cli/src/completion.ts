@@ -27,6 +27,7 @@ const FLAGS = [
   '--profile',
   '--effort',
   '--max-turns',
+  '--token-budget',
   '--bare',
   '-C',
   '--cd',

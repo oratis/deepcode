@@ -1,10 +1,16 @@
-import { addCronJob, launchdPlistPath } from '@deepcode/core';
+import {
+  addCronJob,
+  launchdPlistPath,
+  listCronJobs,
+  removeCronJob,
+  updateCronStore,
+} from '@deepcode/core';
 import { promises as fs } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runCronCommand, runSchedulerRun } from './scheduler.js';
 
 /** Writable that collects everything into a string. */
@@ -28,6 +34,7 @@ describe('runSchedulerRun', () => {
     home = await mkdtemp(join(tmpdir(), 'dc-sched-'));
   });
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await rm(home, { recursive: true, force: true });
   });
 
@@ -80,6 +87,77 @@ describe('runSchedulerRun', () => {
     });
     expect(result.ran).toEqual([good.id]);
     expect(out.text()).toContain('kaboom');
+    expect((await listCronJobs(home)).map(({ lastResult }) => lastResult)).toEqual([
+      'failed',
+      'completed',
+    ]);
+    const status = sink();
+    await runCronCommand(['status'], { home, output: status.stream });
+    expect(status.text()).toContain(`${bad.id}: ${monday0930.toISOString()} failed: kaboom`);
+    expect(status.text()).not.toContain(good.id);
+  });
+
+  it('shares the jobs with a second scheduler, and neither runs one twice', async () => {
+    for (const prompt of ['a', 'b', 'c'])
+      await addCronJob({ schedule: '30 9 * * *', prompt, cwd: '/p' }, home);
+    const ran: string[] = [];
+    const tick = () =>
+      runSchedulerRun({
+        now: monday0930,
+        home,
+        output: sink().stream,
+        runJob: async ({ prompt }) => {
+          ran.push(prompt);
+          await new Promise((done) => setTimeout(done, 100));
+        },
+      });
+    const both = await Promise.all([tick(), tick()]);
+    expect(ran.sort()).toEqual(['a', 'b', 'c']);
+    expect(both.flatMap((result) => result.ran)).toHaveLength(3);
+    expect((await tick()).ran).toEqual([]);
+  });
+
+  it('keeps what others change in the store while a job runs', async () => {
+    const long = await addCronJob({ schedule: '30 9 * * *', prompt: 'long', cwd: '/p' }, home);
+    const gone = await addCronJob({ schedule: '0 0 * * *', prompt: 'gone', cwd: '/p' }, home);
+    await runSchedulerRun({
+      now: monday0930,
+      home,
+      output: sink().stream,
+      runJob: async () => {
+        expect((await listCronJobs(home))[0]!.running).toBeDefined();
+        await addCronJob({ schedule: '0 1 * * *', prompt: 'new', cwd: '/p' }, home);
+        await removeCronJob(gone.id, home);
+      },
+    });
+    const jobs = await listCronJobs(home);
+    expect(jobs.map(({ prompt }) => prompt)).toEqual(['long', 'new']);
+    expect(jobs[0]).toMatchObject({ id: long.id, lastResult: 'completed' });
+    expect(jobs[0]!.running).toBeUndefined();
+  });
+
+  it('makes up for a run that was missed, and says so', async () => {
+    const { id } = await addCronJob({ schedule: '0 9 * * *', prompt: 'x', cwd: '/p' }, home);
+    await updateCronStore(({ jobs }) => {
+      jobs[0]!.createdAt = new Date(2026, 2, 1).toISOString();
+    }, home);
+    const out = sink();
+    const tick = () =>
+      runSchedulerRun({ now: monday0930, home, output: out.stream, runJob: async () => {} });
+    expect((await tick()).ran).toEqual([id]);
+    expect(out.text()).toContain(`was due at ${new Date(2026, 2, 9, 9).toISOString()}`);
+    expect((await tick()).ran).toEqual([]);
+  });
+
+  it('records a run as failed when the agent did not get to the end', async () => {
+    // No key for the model: the headless run ends with exit code 3.
+    for (const name of ['DEEPSEEK_API_KEY', 'DEEPSEEK_AUTH_TOKEN', 'DEEPCODE_API_KEY_HELPER'])
+      vi.stubEnv(name, undefined);
+    const { id } = await addCronJob({ schedule: '30 9 * * *', prompt: 'x', cwd: home }, home);
+    const out = sink();
+    const result = await runSchedulerRun({ now: monday0930, home, output: out.stream });
+    expect(result.ran).toEqual([]);
+    expect(out.text()).toContain(`job ${id} failed: stopped: the request to the model failed`);
   });
 });
 

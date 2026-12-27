@@ -248,6 +248,7 @@ function traceRecordForProtocolEvent(event: ProtocolEvent): AppServerTraceRecord
         status: event.type,
       };
     case 'attention.changed':
+    case 'shells.changed':
       return { event: 'protocol.event', traceId, status: event.type };
     default:
       return {

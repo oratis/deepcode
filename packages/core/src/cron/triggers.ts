@@ -14,7 +14,7 @@
 
 import { promises as fs } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { matchingEvents, occursAt, parseIcs, type IcsCalendar } from './ics.js';
+import { matchingEvents, occursAt, parseIcs, type IcsCalendar, type IcsEvent } from './ics.js';
 
 export type TriggerSource =
   | { kind: 'cron'; schedule: string }
@@ -35,6 +35,9 @@ export interface TriggerContext {
    * changed since anyone cared.
    */
   lastRunAt?: string;
+  /** When that run ended, and when the job was made: neither looks further back. */
+  lastFinishedAt?: string;
+  createdAt?: string;
   /** Injectable for tests; defaults to reading the filesystem. */
   readFile?: (path: string) => Promise<string>;
   statMtimeMs?: (path: string) => Promise<number | null>;
@@ -84,13 +87,42 @@ async function defaultMtime(path: string): Promise<number | null> {
   }
 }
 
+const MINUTE = 60_000;
+/**
+ * How late a run may still start. Nobody looked at the time itself: the computer
+ * was asleep or off, or another job took long. After that, the next one is it.
+ */
+const LATE_MINUTES = 60;
+
+/**
+ * Whether a clock or a calendar fires now, or did while nobody looked. However
+ * often it did, that is one run.
+ */
+function dueAt(ctx: TriggerContext, fires: (minute: Date) => boolean): TriggerVerdict {
+  const minute = Math.floor(ctx.now.getTime() / MINUTE) * MINUTE;
+  const time = (text?: string): number => (text ? Date.parse(text) : Number.NaN);
+  const lastRun = time(ctx.lastRunAt);
+  // One that is still to come is wrong, because someone set the clock. It must
+  // not keep the job from running until then.
+  const ranAlready = lastRun >= minute && lastRun <= Math.max(Date.now(), ctx.now.getTime());
+  if (!ranAlready && fires(ctx.now)) return { due: true };
+  const known = [time(ctx.createdAt), lastRun, time(ctx.lastFinishedAt)].filter(Number.isFinite);
+  if (known.length === 0) return { due: false };
+  const from = Math.max(minute - LATE_MINUTES * MINUTE, Math.max(...known) + 1);
+  for (let at = minute - MINUTE; at >= from; at -= MINUTE) {
+    const missed = new Date(at);
+    if (fires(missed)) return { due: true, reason: `was due at ${missed.toISOString()}` };
+  }
+  return { due: false };
+}
+
 export async function isTriggerDue(
   source: TriggerSource,
   ctx: TriggerContext,
   isCronDue: (schedule: string, date: Date) => boolean,
 ): Promise<TriggerVerdict> {
   if (source.kind === 'cron') {
-    return { due: isCronDue(source.schedule, ctx.now) };
+    return dueAt(ctx, (minute) => isCronDue(source.schedule, minute));
   }
 
   const at = (p: string): string => (isAbsolute(p) ? p : resolve(ctx.cwd, p));
@@ -106,10 +138,16 @@ export async function isTriggerDue(
       return { due: false, reason: `calendar unreadable: ${(error as Error).message}` };
     }
     const events = matchingEvents(calendar, source.match);
-    const hit = events.find((event) => occursAt(event, ctx.now.getTime()));
+    let hit: IcsEvent | undefined;
+    const { due, reason } = dueAt(ctx, (minute) => {
+      hit = events.find((event) => occursAt(event, minute.getTime()));
+      return hit !== undefined;
+    });
     return {
-      due: hit !== undefined,
-      ...(hit ? { reason: `calendar event "${hit.summary || '(untitled)'}" starts now` } : {}),
+      due,
+      ...(hit
+        ? { reason: `calendar event "${hit.summary || '(untitled)'}" ${reason ?? 'starts now'}` }
+        : {}),
       ...(calendar.unsupported.length > 0 ? { diagnostics: calendar.unsupported } : {}),
     };
   }

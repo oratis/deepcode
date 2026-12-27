@@ -21,6 +21,8 @@ import {
   getWorkspaceStatus,
   installProtocolAgentEmitter,
   listAttention,
+  listShells,
+  closeShell,
   listProtocolThreads,
   listWorkspaces,
   protocolThreadActivity,
@@ -161,6 +163,14 @@ export function installTauriShim(): void {
       },
       async ack({ id }) {
         await acknowledgeAttention(id);
+      },
+    },
+    shells: {
+      async list({ threadId }) {
+        return (await listShells(threadId)).shells;
+      },
+      async close(params) {
+        await closeShell(params);
       },
     },
     usage: getUsageSummary,

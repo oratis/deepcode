@@ -9,6 +9,7 @@ import {
   type RunAgentOptions,
   type RunAgentResult,
 } from '../agent.js';
+import { limitErrors, type TurnLimits } from '../budget.js';
 import type {
   AutoModeConfig,
   PermissionRules,
@@ -64,6 +65,8 @@ export interface RuntimeHostOptions {
   ledger?: LedgerSink;
   /** Turn off change recording entirely. */
   disableLedger?: boolean;
+  /** What one turn may use: `limits` of the loaded settings. */
+  limits?: TurnLimits;
   /** From `runtimePayments(loaded, directory)`. Absent means no payments. */
   payments?: RuntimePayments;
 }
@@ -82,6 +85,8 @@ type HostBoundOption =
   | 'pluginDirs'
   | 'contract'
   | 'ledger'
+  | 'limits'
+  | 'budget'
   | 'payments';
 
 export type RuntimeTurnOptions = Omit<RunAgentOptions, HostBoundOption | 'cwd'> & {
@@ -105,6 +110,8 @@ export class RuntimeHost {
   private readonly ledgers = new Map<string, LedgerSink>();
 
   constructor(private readonly options: RuntimeHostOptions) {
+    const [wrong] = limitErrors(options.limits);
+    if (wrong) throw new Error(`Settings: ${wrong}`);
     this.bootstrap = new AppBootstrap({
       provider: options.provider,
       profileId: options.profileId,
@@ -298,6 +305,7 @@ export class RuntimeHost {
       sandboxDefaultMode: this.options.sandboxDefaultMode ?? 'workspace-write',
       pluginDirs: this.options.pluginDirs,
       payments: this.options.payments,
+      limits: this.options.limits,
     };
     await bindSessionEngine(options, this.options.engine?.name ?? 'native');
     const execution = new ToolExecutionService(options);

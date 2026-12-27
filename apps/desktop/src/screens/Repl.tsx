@@ -38,6 +38,7 @@ import {
 import { ApprovalPrompt, QuestionPrompt } from '../components/InteractionPrompt.js';
 import { MessageContent } from '../components/MessageContent.js';
 import { MessageQueue } from '../components/MessageQueue.js';
+import { OpenShells } from '../components/OpenShells.js';
 import { RewoundNotice, UserMessage, type RewindControls } from '../components/Rewind.js';
 import { ToolCard } from '../components/ToolCard.js';
 import { ToolBody } from '../components/ToolBody.js';
@@ -49,6 +50,7 @@ import { insertTranscript } from '../lib/voice.js';
 import { conversationActivity, currentInteraction } from '../lib/conversation.js';
 import type { SessionStore } from '../lib/session-store.js';
 import { useConversation } from '../lib/use-sessions.js';
+import { useShells } from '../lib/use-host.js';
 import { isUsable, workspaceNotice } from '../lib/workspaces.js';
 import { effortOptions, modeLabel, modeOptions, modelOptions } from '../lib/choices.js';
 import { cachedShare, costText } from '../lib/spend.js';
@@ -72,6 +74,8 @@ interface ReplScreenProps {
   workspace?: WorkspaceRecord;
   /** The server can go back to before a message. */
   canRewind?: boolean;
+  /** The server keeps shells open between turns. */
+  keepsShells?: boolean;
   /** Put the cursor in the composer on arrival. */
   focusComposer?: boolean;
   /** Route to a settings-family screen — `/settings`, `/mcp`, `/about`, … */
@@ -95,6 +99,7 @@ export function ReplScreen({
   projectPath,
   workspace,
   canRewind = false,
+  keepsShells = false,
   focusComposer = false,
   onNavigate,
   onClear,
@@ -104,6 +109,7 @@ export function ReplScreen({
   const { messages, busy, cancelling, activeTurnId, contextTokens, spent, model, mode, effort } =
     conversation;
   const { rewinding, rewound } = conversation;
+  const shells = useShells(keepsShells, conversation.threadId);
   const [rewindTo, setRewindTo] = useState<string | null>(null);
   const interaction = currentInteraction(conversation);
   const interactionBusy = interaction?.responding ?? false;
@@ -634,6 +640,7 @@ export function ReplScreen({
             onAnswer={(answer) => void store.answer(key, interaction.requestId, answer)}
           />
         )}
+        <OpenShells shells={shells.list} onClose={shells.close} />
         <MessageQueue
           queue={conversation.queue}
           paused={conversation.queuePaused}
