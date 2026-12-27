@@ -17,7 +17,8 @@
 | H07     | 已实现；领域插件形式随 H05/H06     | MCP 连接归会话、重连与收尾、真实状态、同名优先级、hook 与 `mcp serve` 的取消                  |
 | H08     | 已实现；VS Code 仍不跨轮保留 shell | 变更账本与冲突安全回滚、跨轮 shell、后台任务的归属与停止、token 预算、调度器防重              |
 | H09     | 已实现；core facade 收缩留给 H14   | CLI 会话、`-p` 与 app-server 共用一份组装，请求逐字节一致                                     |
-| H10–H14 | 待推进                             | 客户端与默认 backend 切换继续按方案验收                                                       |
+| H10     | 已实现；界面插槽等 H12             | 本机网页端、令牌认证、断线续传、回合归属与接管、`WebConnection` 客户端                        |
+| H11–H14 | 待推进                             | 客户端与默认 backend 切换继续按方案验收                                                       |
 
 H01/H02 的 Linux 内核测试与 Linux 打包结果待 CI；CI 已添加同一原型门禁。本机为 macOS arm64，未启动 Docker daemon，也没有把 Linux 参数构造当作内核隔离实测。没有修改 Rust、用户会话文件或执行真实模型付费请求。
 
@@ -325,3 +326,18 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 | SDK 会话与限权桥回归      | 原有测试通过；真实 SDK 进程的 smoke 由 CI 执行                                                                                          |
 | 内置工具改为注册插件      | 决定不做成内核插件，理由见 ADR 0015；`ToolRegistry` 已是登记制                                                                          |
 | 真实模型的 opt-in smoke   | 未做，需要用户的密钥和少量费用                                                                                                          |
+
+## H10：网页端与多客户端协议（2026-12-27）
+
+决策见 [ADR 0016](adr/0016-web-host.md)，用法见 [DeepCode in a browser](web.md)。
+
+| 验收项             | 状态与证据                                                                                               |
+| ------------------ | -------------------------------------------------------------------------------------------------------- |
+| auth Web           | 已实现。错误令牌、其他网站、伪造主机名、超大请求和越权路径均被拒绝（`apps/server/src/web-host.test.ts`） |
+| cursor / reconnect | 已实现。断线后事件不重不漏；日志放不下时明确告知并从运行中的回合重新开始                                 |
+| backpressure       | 已实现。不读数据的窗口不影响别人，也不妨碍宿主退出                                                       |
+| approval owner     | 已实现。只有所有者能作答，其他窗口需明确接管；所有者离线后由下一个作答者接手                             |
+| client SDK         | `ProtocolClient` + `WebConnection`，浏览器与 Node 共用；带类型的 SDK 属于 H11                            |
+| generic fallback   | 已实现。未知条目与事件按原样显示                                                                         |
+| 浏览器 E2E         | 五个场景，经真实宿主运行（`apps/desktop/e2e/web-host.spec.ts`）；npm 包检查会启动安装后的 `deepcode web` |
+| 共享 UI slots      | 未做，理由见 ADR 0016                                                                                    |

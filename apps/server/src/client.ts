@@ -6,6 +6,9 @@ import { createInterface, type Interface as ReadlineInterface } from 'node:readl
 
 import type { ProtocolClientConnection } from '@deepcode/protocol';
 
+export { ProtocolClient, UnauthorizedError, WebConnection } from '@deepcode/protocol';
+export type * from '@deepcode/protocol';
+
 export interface SpawnedAppServerOptions {
   command?: string;
   args?: string[];

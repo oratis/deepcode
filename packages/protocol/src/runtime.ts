@@ -100,6 +100,12 @@ export interface ProtocolRuntimeOptions {
   steering?: boolean;
 }
 
+/** The turn that an event is about, if it is about one. */
+export function turnIdOf(event: ProtocolEvent): string | undefined {
+  if ('turnId' in event) return event.turnId;
+  return 'turn' in event ? event.turn.id : undefined;
+}
+
 /** Title for a thread list row: its first user message, truncated. */
 export function threadTitle(thread: ThreadSnapshot): string | undefined {
   for (const turn of thread.turns) {

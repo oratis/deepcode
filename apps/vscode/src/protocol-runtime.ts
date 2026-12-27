@@ -1,4 +1,5 @@
 import {
+  turnIdOf,
   type ConfigDiagnosticsResult,
   type InitializeResult,
   type ProtocolEvent,
@@ -236,7 +237,7 @@ export class EditorProtocolRuntime {
   }
 
   private route(event: ProtocolEvent): void {
-    const turnId = turnIdFrom(event);
+    const turnId = turnIdOf(event);
     if (!turnId) return;
     const handler = this.handlers.get(turnId);
     if (!handler) {
@@ -265,25 +266,6 @@ export class EditorProtocolRuntime {
       this.queued.delete(turnId);
     }
   }
-}
-
-function turnIdFrom(event: ProtocolEvent): string | undefined {
-  if (
-    event.type === 'thread.started' ||
-    event.type === 'attention.changed' ||
-    event.type === 'shells.changed' ||
-    event.type === 'mcp.changed'
-  )
-    return undefined;
-  if (
-    event.type === 'turn.started' ||
-    event.type === 'turn.completed' ||
-    event.type === 'turn.interrupted' ||
-    event.type === 'turn.failed'
-  ) {
-    return event.turn.id;
-  }
-  return event.turnId;
 }
 
 function isTerminal(

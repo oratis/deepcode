@@ -40,6 +40,7 @@ const result = await build({
   },
 });
 await chmod(join(staging, 'dist/cli.js'), 0o755);
+await cp(join(root, 'apps/server/dist/web'), join(staging, 'dist/web'), { recursive: true });
 await cp(join(root, 'packages/core/skills'), join(staging, 'skills'), { recursive: true });
 await cp(join(root, 'packages/core/schemas'), join(staging, 'schemas'), { recursive: true });
 await Promise.all([

@@ -5,6 +5,7 @@ import {
   ProtocolInvariantError,
   ProtocolRecorder,
   ProtocolRuntime,
+  turnIdOf,
 } from './runtime.js';
 import type { ProtocolEvent } from './types.js';
 
@@ -271,4 +272,12 @@ describe('thread management', () => {
     // A store that cannot delete says so rather than quietly archiving instead.
     await expect(runtime.deleteThread('x')).rejects.toThrow(/cannot delete/);
   });
+});
+
+it('knows the turn an event is about, also in events it has never heard of', () => {
+  const of = (event: object) => turnIdOf(event as ProtocolEvent);
+  expect(of({ type: 'item.delta', turnId: 'a' })).toBe('a');
+  expect(of({ type: 'turn.failed', turn: { id: 'b' } })).toBe('b');
+  expect(of({ type: 'thread.owner', threadId: 't', client: null })).toBeUndefined();
+  expect(of({ type: 'from.the.future' })).toBeUndefined();
 });

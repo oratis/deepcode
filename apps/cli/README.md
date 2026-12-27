@@ -57,6 +57,8 @@ deepcode --model deepseek-v4-pro --effort high
   —— 路径维度的读/写/执行契约，与既有权限规则按"最严者胜"合成，只能收紧。
 - [`deepcode ledger`](https://github.com/oratis/deepcode/blob/main/docs/change-ledger.md)
   —— 变更账本：每次改动配上驱动它的请求和可回滚的检查点。
+- [`deepcode web`](https://github.com/oratis/deepcode/blob/main/docs/web.md)
+  —— 在本机浏览器里查看会话、处理审批、发消息。只监听本机，凭启动时打印的令牌进入。
 - `deepcode doctor` —— 打印运行时能力声明与契约告警。
 
 ## 关于包名

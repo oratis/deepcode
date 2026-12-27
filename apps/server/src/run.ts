@@ -23,9 +23,7 @@ import { StructuredLogger } from './structured-logger.js';
 import { collectWorkspaceDiff } from './workspace-diff.js';
 import type { WorkspaceRequests } from './workspace-requests.js';
 
-export interface RunAppServerOptions {
-  input: Readable;
-  output: Writable;
+export interface AppServerParts {
   home: string;
   profileId?: RuntimeProfileId;
   executor?: TurnExecutor;
@@ -54,8 +52,30 @@ export interface RunAppServerOptions {
   builtinSkills?: string;
 }
 
+export interface RunAppServerOptions extends AppServerParts {
+  input: Readable;
+  output: Writable;
+}
+
+/** The app-server for one client, over standard input and output. */
 export async function runAppServer(options: RunAppServerOptions): Promise<void> {
   const writer = new ProtocolLineWriter(options.output);
+  const { server, flush } = createAppServer(options, (event) => {
+    const notification: ProtocolNotification = { method: 'event', params: event };
+    void writer.enqueue(notification);
+  });
+  try {
+    await serveStdio(server, options.input, writer);
+  } finally {
+    await flush();
+  }
+}
+
+/** The app-server without a way to reach it: `send` gets its events. */
+export function createAppServer(
+  options: AppServerParts,
+  send: (event: ProtocolEvent) => void,
+): { server: AppServer; flush: () => Promise<void> } {
   const trustStore = new DirectoryTrustStore({ directory: options.home });
   const logger = new StructuredLogger({ directory: join(options.home, 'logs') });
   const diagnosticsFor = async (cwd: string) =>
@@ -69,8 +89,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
   const summarize = options.usage;
   const publish = (event: ProtocolEvent): void => {
     logger.recordProtocolEvent(event);
-    const notification: ProtocolNotification = { method: 'event', params: event };
-    void writer.enqueue(notification);
+    send(event);
   };
   const shells =
     options.shells &&
@@ -123,9 +142,5 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
     },
     onEvent: publish,
   });
-  try {
-    await serveStdio(server, options.input, writer);
-  } finally {
-    await logger.flush();
-  }
+  return { server, flush: () => logger.flush() };
 }

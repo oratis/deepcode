@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { SpawnedAppServerConnection } from '@deepcode/app-server/client';
 import {
   ProtocolClient,
+  turnIdOf,
   type ConfigDiagnosticsResult,
   type InitializeResult,
   type ProtocolEvent,
@@ -366,7 +367,7 @@ async function ensureThread(
 }
 
 function routeEvent(event: ProtocolEvent): void {
-  const turnId = turnIdFrom(event);
+  const turnId = turnIdOf(event);
   if (!turnId) {
     state.latestSend?.({ jsonrpc: '2.0', method: 'deepcode/protocolEvent', params: event });
     return;
@@ -397,25 +398,6 @@ function sendProtocolEvent(send: SendFn, event: ProtocolEvent): void {
     state.turnSinks.delete(turnId);
     state.queuedEvents.delete(turnId);
   }
-}
-
-function turnIdFrom(event: ProtocolEvent): string | undefined {
-  if (
-    event.type === 'thread.started' ||
-    event.type === 'attention.changed' ||
-    event.type === 'shells.changed' ||
-    event.type === 'mcp.changed'
-  )
-    return undefined;
-  if (
-    event.type === 'turn.started' ||
-    event.type === 'turn.completed' ||
-    event.type === 'turn.interrupted' ||
-    event.type === 'turn.failed'
-  ) {
-    return event.turn.id;
-  }
-  return event.turnId;
 }
 
 function isTerminal(

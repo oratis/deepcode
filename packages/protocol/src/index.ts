@@ -10,5 +10,7 @@ export * from './rewind.js';
 export * from './mcp.js';
 export * from './steering.js';
 export * from './shells.js';
+export * from './owners.js';
+export * from './web-connection.js';
 
 export type { SessionSnapshotEntry } from './types.js';

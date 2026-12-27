@@ -2,6 +2,7 @@ import type { Rewound } from './rewind.js';
 import type { McpChangedEvent } from './mcp.js';
 import type { TurnSteeredEvent } from './steering.js';
 import type { ShellsChangedEvent } from './shells.js';
+import type { HostInfo, ThreadOwnerEvent } from './owners.js';
 
 export const PROTOCOL_VERSION = 1 as const;
 
@@ -202,6 +203,7 @@ export type TransientProtocolEvent =
   | AttentionChangedEvent
   | ShellsChangedEvent
   | McpChangedEvent
+  | ThreadOwnerEvent
   | TurnSteeredEvent
   | TransientDeltaEvent
   | ReasoningDeltaEvent
@@ -262,7 +264,14 @@ export interface InitializeResult {
     mcp?: boolean;
     /** `turn/steer` is served and `turn.steered` is emitted. */
     steering?: boolean;
+    /**
+     * The host has several clients. A running turn answers to one of them,
+     * `thread/claim` is served and `thread.owner` is emitted.
+     */
+    owners?: boolean;
   };
+  /** With `capabilities.owners`. */
+  host?: HostInfo;
 }
 
 /**
@@ -527,6 +536,7 @@ export type ProtocolMethod =
   | 'thread/fork'
   | 'thread/archive'
   | 'thread/delete'
+  | 'thread/claim'
   | 'turn/start'
   | 'turn/interrupt'
   | 'turn/steer'

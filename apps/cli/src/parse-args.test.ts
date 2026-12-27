@@ -263,5 +263,6 @@ it('parses the composition profile independently of model and rejects unavailabl
     model: 'deepseek-chat',
     unknownFlags: [],
   });
-  expect(parseArgs(['--profile', 'web']).unknownFlags).toEqual(['--profile web']);
+  expect(parseArgs(['--profile', 'web', 'profile', 'inspect']).profile).toBe('web');
+  expect(parseArgs(['--profile', 'phone']).unknownFlags).toEqual(['--profile phone']);
 });
