@@ -41,6 +41,7 @@ by expecting partial deltas to replay.
 | `thread/resume`        | `threadId`                      | resumable snapshot                                                  |
 | `turn/start`           | `threadId`, object `input`      | in-progress turn snapshot                                           |
 | `turn/interrupt`       | `threadId`, `turnId`            | whether interruption won the state race                             |
+| `turn/steer`           | see below                       | whether the running turn will read the message                      |
 | `approval/respond`     | thread, turn, request, decision | whether the pending request accepted the response; optional `rule`  |
 | `user-input/respond`   | thread, turn, request, answer   | whether the pending request accepted the response                   |
 | `runtime/capabilities` | workspace cwd                   | write scope, always-confirmed actions, sandbox and contract posture |
@@ -190,10 +191,21 @@ project. It is absent when the call cannot be allowed for good: see
 [the security model](../security-model.md). A client that offers "always" has to show the rule and
 send it back with the decision. `always` with another rule, or without one, allows this call only.
 
-When a thread comes close to what the model can take, the older part is replaced by a summary for the
-model and a `compaction` item records it: `summary`, `keepFirst` and `keepLast`, the number of
+`turn/steer` gives a running turn another message of the user: `threadId`, `turnId`, `messageId`,
+which the client chooses, and `text` of at most 100,000 characters. `accepted` says that the turn runs
+and is going to read it. Only the event `turn.steered` says that the model gets it now, with the same
+`messageId` and `text`. A turn can end before that, so keep the message until the event comes, and
+send it as a turn of its own if it doesn't. At most 20 messages can wait. `accepted` is false once the
+turn is over, and when its engine takes no messages. The thread keeps what was read as another
+`user_message` item in the turn. If something was added to it for the model, `message` has all of it.
+`initialize` declares this as `steering`.
+
+When a thread comes close to what the model can take, old tool output is left out of what the model
+gets and a `pruning` item records it: `keepLast`, the number of messages at the end that were left
+alone, and `maxChars`, up to which results stayed whole. If that is not enough, the older part is
+replaced by a summary for the model and a `compaction` item records it: `summary`, `keepFirst` and `keepLast`, the number of
 messages kept before and after it as the thread was at that point. The other items stay, so a client
-can go on showing everything and may ignore this one.
+can go on showing everything and may ignore both.
 
 `workspaces/create` returns once the checkout is usable. An approved setup script may still be
 running then (`setup: "running"`); there is no event for its end, so read `workspaces/list` again.

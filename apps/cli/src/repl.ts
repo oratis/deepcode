@@ -27,6 +27,7 @@ import {
   expandMcpResourceRefs,
   getMcpPrompt,
   McpConnections,
+  MessageInbox,
   resolveMcpPromptInvocation,
   selectMcpServers,
   runtimePayments,
@@ -654,11 +655,33 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
   // the user can edit before submitting). Written right after the prompt renders.
   let pendingPrefill: string | undefined;
 
+  // What is typed while a turn runs. readline hands it over here when no question
+  // is waiting for it. A message goes into the turn; a command waits for its end.
+  const inbox = new MessageInbox();
+  /** Messages given to a turn that has not read them. */
+  const unread = new Map<string, string>();
+  /** Typed during a turn, for after it. */
+  let upNext: string[] = [];
+  let takesInput = false;
+  let typed = 0;
+  rl.on('line', (line) => {
+    const text = line.trim();
+    // An answer to a question that isn't there is not something to say.
+    if (!rl.terminal || !takesInput || !text || /^(y|yes|n|no|a|always|\d)$/i.test(text)) return;
+    const id = String(++typed);
+    const later = /^[/#]/.test(text) || !inbox.put({ id, text: line });
+    if (later) upNext.push(line);
+    else unread.set(id, line);
+    output.write(`  ${palette.dim(later ? '↳ after this turn' : '↳ read after this step')}\n`);
+  });
+
   while (true) {
     let userInput: string;
     try {
-      const question = rl.question('› ');
-      if (pendingPrefill !== undefined) {
+      const next = upNext.shift();
+      if (next !== undefined) output.write(`› ${next}\n`);
+      const question = next ?? rl.question('› ');
+      if (next === undefined && pendingPrefill !== undefined) {
         rl.write(pendingPrefill);
         pendingPrefill = undefined;
       }
@@ -758,14 +781,16 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
 
     // Expand `@server:scheme://path` MCP resource references — read each resource
     // and append its content as a tagged block the model can use.
-    if (mcp.handles.length > 0) {
-      const { text, resolved, errors } = await expandMcpResourceRefs(userInput, mcp.handles);
-      userInput = text;
+    const withResources = async (message: string): Promise<string> => {
+      if (mcp.handles.length === 0) return message;
+      const { text, resolved, errors } = await expandMcpResourceRefs(message, mcp.handles);
       for (const r of resolved) output.write(`  ⊞ resource @${r.server}:${r.uri}\n`);
       for (const e of errors) {
         output.write(`  ⚠ resource @${e.ref.server}:${e.ref.uri} — ${e.error}\n`);
       }
-    }
+      return text;
+    };
+    userInput = await withResources(userInput);
 
     // One reasoning stream per turn: it owns the "am I mid-line inside the
     // thinking gutter" state, which must not leak across turns.
@@ -774,12 +799,24 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
     // Otherwise: send to agent (with mode/permission/hooks gating from M3b)
     const turnController = new AbortController();
     activeTurn = turnController;
+    takesInput = true;
     const result = await runtime
       .run({
         signal: turnController.signal,
         systemPrompt,
         userMessage: userInput,
         history,
+        inbox: {
+          arrival: (signal) => inbox.arrival(signal),
+          close: () => inbox.close(),
+          take: () =>
+            Promise.all(
+              inbox.take().map(async (message) => ({
+                ...message,
+                prompt: await withResources(message.text).catch(() => message.text),
+              })),
+            ),
+        },
         model: ctx.model,
         ...provider.parameters(ctx.model, ctx.effort as Effort),
         maxTurns: opts.maxTurns,
@@ -848,6 +885,7 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
           // A summary or a sub-agent has a context of its own.
           if (e.type === 'usage' && !e.aside) ctx.contextTokens = e.inputTokens + e.outputTokens;
           formatEvent(output, e, palette, thinking);
+          if (e.type === 'user_message') unread.delete(e.id);
           // What a task asked may be far up by now, and all waits for the answer.
           if (e.type === 'waiting' && openQuestion) output.write(openQuestion);
         },
@@ -858,8 +896,19 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
       })
       .finally(() => {
         activeTurn = undefined;
+        takesInput = false;
       });
     if (thinking) output.write(thinking.close());
+    // What the turn did not get to read: the next message, or after a turn that
+    // did not work out one to look at again.
+    const notSent = [...unread.values(), ...upNext];
+    inbox.take();
+    unread.clear();
+    upNext = [];
+    if (result?.stopReason === 'end_turn') upNext = notSent;
+    else {
+      if (notSent.length > 0) pendingPrefill = notSent.join(' ');
+    }
     if (!result) continue;
     history = result.history;
     ctx.costModel =
@@ -943,6 +992,10 @@ function formatEvent(
     case 'tool_result':
       closeThinking();
       out.write(renderToolResult(e.result.content, e.result.isError === true, palette));
+      return;
+    case 'user_message':
+      closeThinking();
+      out.write(`\n  ${palette.dim('↳ read:')} ${e.text}\n\n`);
       return;
     case 'waiting':
       closeThinking();

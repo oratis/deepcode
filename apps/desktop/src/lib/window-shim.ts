@@ -31,6 +31,7 @@ import {
   requestRewind,
   resumeProtocolThread,
   startProtocolTurn,
+  steerProtocolTurn,
 } from './protocol-agent.js';
 import {
   credentialStatus,
@@ -235,6 +236,9 @@ export function installTauriShim(): void {
       },
       async abort({ turnId }) {
         return abortProtocolTurn(turnId);
+      },
+      async steer({ turnId, messageId, text }) {
+        return steerProtocolTurn(turnId, messageId, text);
       },
       async approve({ requestId, decision, rule, threadId, turnId }) {
         await approveProtocolRequest(requestId, decision, { threadId, turnId }, rule);

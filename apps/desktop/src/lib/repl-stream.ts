@@ -309,6 +309,9 @@ export function appendStoredLine(input: Msg[], m: StoredLine): Msg[] {
   return msgs;
 }
 
+export const prunedNote = (): string =>
+  t('Old output of tools no longer goes to the model, to make room. Nothing was removed here.');
+
 export const compactedNote = (): string =>
   t(
     'The conversation got long, so the model now gets a summary of its older part. Nothing was removed here.',
@@ -377,6 +380,10 @@ export function threadToMsgs(thread: ThreadLike): Msg[] {
 
         case 'compaction':
           msgs.push({ role: 'system', text: compactedNote() });
+          break;
+
+        case 'pruning':
+          msgs.push({ role: 'system', text: prunedNote() });
           break;
 
         case 'review_finding':

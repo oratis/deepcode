@@ -566,6 +566,7 @@ export function App(): JSX.Element {
             projectPath={projectPath}
             workspace={workspace}
             canRewind={capabilities.rewind}
+            canSteer={capabilities.steering}
             keepsShells={capabilities.shells}
             focusComposer={activeKey === focusKey}
             onNavigate={setScreen}

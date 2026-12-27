@@ -74,6 +74,8 @@ interface ReplScreenProps {
   workspace?: WorkspaceRecord;
   /** The server can go back to before a message. */
   canRewind?: boolean;
+  /** A running turn can be given messages. */
+  canSteer?: boolean;
   /** The server keeps shells open between turns. */
   keepsShells?: boolean;
   /** Put the cursor in the composer on arrival. */
@@ -99,6 +101,7 @@ export function ReplScreen({
   projectPath,
   workspace,
   canRewind = false,
+  canSteer = false,
   keepsShells = false,
   focusComposer = false,
   onNavigate,
@@ -310,7 +313,9 @@ export function ReplScreen({
     if (e.key === 'Enter' && !e.shiftKey) {
       if (!vimEnabled || vimStateRef.current?.mode === 'INSERT') {
         e.preventDefault();
-        void handleSubmit(e as unknown as React.FormEvent);
+        void handleSubmit(e as unknown as React.FormEvent, {
+          steer: steerable && (e.metaKey || e.ctrlKey),
+        });
         return;
       }
     }
@@ -426,7 +431,7 @@ export function ReplScreen({
   }
 
   // ── Send ──
-  async function handleSubmit(e: React.FormEvent): Promise<void> {
+  async function handleSubmit(e: React.SyntheticEvent, { steer = false } = {}): Promise<void> {
     e.preventDefault();
     const text = input.trim();
     if (!text || unavailable) return;
@@ -452,7 +457,7 @@ export function ReplScreen({
     }
     followOutput.current = true;
     setAwayFromBottom(false);
-    await store.submit(key, text);
+    await store.submit(key, text, { steer });
   }
 
   // A workspace whose folder is gone has nowhere to run a turn.
@@ -464,6 +469,7 @@ export function ReplScreen({
 
   // Writing goes on meanwhile: what is sent then waits for the turn to end.
   const waits = busy || interaction !== null || rewinding;
+  const steerable = canSteer && busy && activeTurnId !== null && !cancelling;
 
   const rewind: RewindControls | undefined =
     canRewind && !busy && interaction === null && !unavailable
@@ -646,6 +652,7 @@ export function ReplScreen({
           paused={conversation.queuePaused}
           busy={busy}
           disabled={unavailable}
+          onSteer={steerable ? (id) => void store.steer(key, id) : null}
           onResume={() => store.resumeQueue(key)}
           onEdit={(id) => {
             store.unqueue(key, id, { edit: true });
@@ -836,13 +843,27 @@ export function ReplScreen({
               )}
               {waits ? (
                 input.trim() !== '' && (
-                  <button
-                    type="submit"
-                    className="queue-btn"
-                    title={t('Send after this turn (Enter)')}
-                  >
-                    {t('Queue')}
-                  </button>
+                  <>
+                    {steerable && (
+                      <button
+                        type="button"
+                        className="queue-btn"
+                        title={t(
+                          'Goes into this turn, which reads it after its current step (⌘Enter)',
+                        )}
+                        onClick={(e) => void handleSubmit(e, { steer: true })}
+                      >
+                        {t('Send now')}
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="queue-btn"
+                      title={t('Send after this turn (Enter)')}
+                    >
+                      {t('Queue')}
+                    </button>
+                  </>
                 )
               ) : (
                 <button

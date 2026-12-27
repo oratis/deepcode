@@ -3,6 +3,8 @@
 
 import { TokenBudget, type TurnLimits } from './budget.js';
 import { compact, estimateTokens, shouldCompact, type Compaction } from './compaction/index.js';
+import { prune, type Pruning } from './compaction/prune.js';
+import type { TurnInbox } from './inbox.js';
 import type { PermissionRules } from './config/types.js';
 import type { FileContract } from './config/file-contract.js';
 import type { UnattendedApprovalPolicy } from './cron/index.js';
@@ -64,6 +66,8 @@ export interface RunAgentOptions {
   systemPrompt: string;
   history?: StoredMessage[];
   userMessage?: string;
+  /** What the user writes while this run is under way. It is read between two steps. */
+  inbox?: TurnInbox;
   model: string;
   maxTokens?: number;
   temperature?: number;
@@ -126,8 +130,8 @@ export interface RunAgentOptions {
   sandboxConfig?: import('./config/types.js').SandboxConfig;
   /** Sandbox mode applied when settings name none. Hosts pass workspace-write. */
   sandboxDefaultMode?: import('./config/types.js').SandboxMode;
-  /** M3c: auto-compact when the context approaches contextWindow * threshold.
-   *  When triggered, runs the summarizer call and replaces history mid-loop. */
+  /** When the context approaches contextWindow * threshold, old tool output is
+   *  cut, and if that is not enough a summary replaces the middle of the history. */
   autoCompact?: {
     contextWindow: number;
     threshold?: number; // default 0.8
@@ -197,7 +201,9 @@ const SUBAGENT_TOOL_DENYLIST = new Set([
 /** Default turn cap for a sub-agent run when its frontmatter doesn't set one. */
 const DEFAULT_SUBAGENT_MAX_TURNS = 12;
 
-export type TranscriptEntry = { message: StoredMessage } | { compaction: Compaction };
+export type TranscriptEntry =
+  /** `input` is what the user wrote, if this message came in during the run. */
+  { message: StoredMessage; input?: string } | { compaction: Compaction } | { pruning: Pruning };
 
 export interface RunAgentResult {
   /** Final history: the input and everything appended this run, compacted if it had to be. */
@@ -222,6 +228,15 @@ export interface RunAgentResult {
 }
 
 const DEFAULT_MAX_TURNS = 16;
+
+/** Cutting old output has to bring the context this far below the threshold. */
+const ROOMY = 0.75;
+
+const userSays = (text: string): StoredMessage => ({
+  role: 'user',
+  content: [{ type: 'text', text }],
+  timestamp: new Date().toISOString(),
+});
 
 /**
  * Tools with no side effects whose results don't depend on each other — safe to
@@ -358,9 +373,34 @@ async function runAgentInner(
   const allowedToolNames = opts.allowedTools ? new Set(opts.allowedTools) : undefined;
   let history: StoredMessage[] = [...(opts.history ?? [])];
   const transcript: TranscriptEntry[] = [];
-  const append = (message: StoredMessage): void => {
+  const append = async (message: StoredMessage, input?: string): Promise<void> => {
     history.push(message);
-    transcript.push({ message });
+    transcript.push(input === undefined ? { message } : { message, input });
+    if (!opts.session) return;
+    await opts.session.manager.record(opts.session.id, [
+      {
+        type: opts.persistSessionMessages === false ? 'message.observed' : 'message.appended',
+        turnId: opts.session.turnId,
+        payload: { message },
+      },
+    ]);
+  };
+  /** What a UserPromptSubmit hook adds. A sub-agent's prompt is not one of the user. */
+  const withHookContext = async (prompt: string, text: string): Promise<string> => {
+    if (!opts.hooks || (opts.subAgentDepth ?? 0) !== 0) return text;
+    try {
+      const { json } = await opts.hooks.dispatch({
+        signal: opts.signal,
+        event: 'UserPromptSubmit',
+        cwd: opts.cwd,
+        triggeredAt: new Date().toISOString(),
+        payload: { prompt },
+      });
+      const extra = json?.additionalContext;
+      return typeof extra === 'string' && extra.trim() ? `${text}\n\n${extra}` : text;
+    } catch {
+      return text; // A hook that fails must not lose the prompt.
+    }
   };
   const execution = opts.toolExecution!;
 
@@ -392,39 +432,7 @@ async function runAgentInner(
         /* reminder failures must not abort the agent */
       }
     }
-    // UserPromptSubmit hook — fires before the prompt is processed; any JSON
-    // `additionalContext` it returns is appended to the prompt. Top-level only
-    // (a sub-agent's prompt isn't a user prompt).
-    if (opts.hooks && (opts.subAgentDepth ?? 0) === 0) {
-      try {
-        const r = await opts.hooks.dispatch({
-          signal: opts.signal,
-          event: 'UserPromptSubmit',
-          cwd: opts.cwd,
-          triggeredAt: new Date().toISOString(),
-          payload: { prompt: opts.userMessage },
-        });
-        const extra = r.json?.additionalContext;
-        if (typeof extra === 'string' && extra.trim()) userText = `${userText}\n\n${extra}`;
-      } catch {
-        /* hook failure must not abort the prompt */
-      }
-    }
-    const userMsg: StoredMessage = {
-      role: 'user',
-      content: [{ type: 'text', text: userText }],
-      timestamp: new Date().toISOString(),
-    };
-    append(userMsg);
-    if (opts.session) {
-      await opts.session.manager.record(opts.session.id, [
-        {
-          type: opts.persistSessionMessages === false ? 'message.observed' : 'message.appended',
-          turnId: opts.session.turnId,
-          payload: { message: userMsg },
-        },
-      ]);
-    }
+    await append(userSays(await withHookContext(opts.userMessage, userText)));
   }
 
   // modeSignal is mutable — EnterPlanMode / ExitPlanMode flip these; the agent
@@ -525,6 +533,8 @@ async function runAgentInner(
         temperature: opts.temperature,
         reasoning: opts.reasoning,
         maxTurns: subMaxTurns,
+        // How much another model can take is not known here.
+        autoCompact: model === opts.model ? opts.autoCompact : undefined,
         cwd: opts.cwd,
         // A background task passes its own signal so TaskStop can cancel just
         // that task; foreground sub-agents inherit the main run's signal.
@@ -647,22 +657,22 @@ async function runAgentInner(
   };
 
   /** A message of our own, for the model. */
-  const remind = async (text: string): Promise<void> => {
-    const message: StoredMessage = {
-      role: 'user',
-      content: [{ type: 'text', text }],
-      timestamp: new Date().toISOString(),
-    };
-    append(message);
-    if (opts.session) {
-      await opts.session.manager.record(opts.session.id, [
-        {
-          type: opts.persistSessionMessages === false ? 'message.observed' : 'message.appended',
-          turnId: opts.session.turnId,
-          payload: { message },
-        },
-      ]);
+  const remind = (text: string): Promise<void> => append(userSays(text));
+
+  /** Take in what the user wrote meanwhile. False if there was nothing. */
+  const readInbox = async (): Promise<boolean> => {
+    // Read now, it would get no answer. It is still there for the next turn.
+    if (!opts.inbox || budget.exhausted) return false;
+    const messages = await opts.inbox.take();
+    for (const { id, text, prompt = text } of messages) {
+      const said = await withHookContext(text, prompt);
+      if (opts.signal?.aborted) return false;
+      await append(userSays(said), text);
+      opts.onEvent?.({ type: 'user_message', id, text });
     }
+    // The user asks for something, so doing the same again may be right now.
+    if (messages.length > 0) repeatGuard?.reset();
+    return messages.length > 0;
   };
 
   const finish = async (stopReason: StopReason): Promise<RunAgentResult> => {
@@ -681,7 +691,7 @@ async function runAgentInner(
     if (name === 'PaymentError') opts.onEvent?.({ type: 'error', error: message });
   };
 
-  /** M3c: fold the middle of the history once `used` comes near the model's limit. */
+  /** Make room once `used` comes near the model's limit. */
   const compactNear = async (used: {
     inputTokens: number;
     outputTokens: number;
@@ -689,7 +699,6 @@ async function runAgentInner(
     const { autoCompact } = opts;
     if (
       !autoCompact ||
-      budget.exhausted ||
       !shouldCompact({
         inputTokens: used.inputTokens,
         outputTokens: used.outputTokens,
@@ -698,6 +707,18 @@ async function runAgentInner(
       })
     )
       return;
+    // Old output goes first: that forgets no decision and needs no request.
+    const { contextWindow, threshold = 0.8 } = autoCompact;
+    const pruned = prune(
+      history,
+      used.inputTokens + used.outputTokens - contextWindow * threshold * ROOMY,
+    );
+    if (pruned) {
+      history = pruned.history;
+      transcript.push({ pruning: pruned.pruning });
+      return;
+    }
+    if (budget.exhausted) return;
     const fire = async (event: 'PreCompact' | 'PostCompact') => {
       await opts.hooks?.dispatch({
         signal: opts.signal,
@@ -748,6 +769,8 @@ async function runAgentInner(
       return finish('aborted');
     }
     if (budget.exhausted) return finish('budget');
+    await readInbox();
+    if (opts.signal?.aborted) return finish('aborted');
 
     turnsUsed++;
     let result;
@@ -800,16 +823,7 @@ async function runAgentInner(
       content: result.content,
       timestamp: new Date().toISOString(),
     };
-    append(assistantMsg);
-    if (opts.session) {
-      await opts.session.manager.record(opts.session.id, [
-        {
-          type: opts.persistSessionMessages === false ? 'message.observed' : 'message.appended',
-          turnId: opts.session.turnId,
-          payload: { message: assistantMsg },
-        },
-      ]);
-    }
+    await append(assistantMsg);
 
     opts.onEvent?.({ type: 'model_step_complete', step: turnsUsed, message: assistantMsg });
 
@@ -825,17 +839,31 @@ async function runAgentInner(
       }
     }
 
-    // If no tool calls, we're done — unless tasks of this run are not.
+    // If no tool calls, we're done — unless tasks of this run are not, or the
+    // user has written something else.
     if (result.stopReason !== 'tool_use') {
       const ended = result.stopReason === 'end_turn' || result.stopReason === 'stop_sequence';
-      if (!ended || ownTasks.pending().length === 0) return finish(result.stopReason);
-      // Nobody would be left to hear what they found.
-      if (turn + 1 >= maxTurns) return finish('max_turns');
-      const running = ownTasks.pending().filter(({ status }) => status === 'running');
-      if (running.length > 0) opts.onEvent?.({ type: 'waiting', tasks: running.length });
-      await ownTasks.settled(opts.signal);
+      if (!ended) return finish(result.stopReason);
+      const last = turn + 1 >= maxTurns;
+      if (!last && (await readInbox())) continue;
       if (opts.signal?.aborted) return finish('aborted');
-      const results = ownTasks.pending();
+      const pending = ownTasks.pending();
+      if (pending.length === 0) return finish(result.stopReason);
+      // Nobody would be left to hear what they found.
+      if (last) return finish('max_turns');
+      const running = pending.filter(({ status }) => status === 'running');
+      if (running.length > 0) opts.onEvent?.({ type: 'waiting', tasks: running.length });
+      const waited = new AbortController();
+      const signal = opts.signal ? AbortSignal.any([opts.signal, waited.signal]) : waited.signal;
+      // A user who writes meanwhile does not have to wait for them too.
+      await Promise.race([
+        ownTasks.settled(signal),
+        ...(opts.inbox ? [opts.inbox.arrival(signal)] : []),
+      ]);
+      waited.abort();
+      if (opts.signal?.aborted) return finish('aborted');
+      const results = ownTasks.pending().filter(({ status }) => status !== 'running');
+      if (results.length === 0) continue;
       for (const { id } of results) ownTasks.markSeen(id);
       await remind(taskResults(results));
       opts.onEvent?.({ type: 'text_delta', text: '\n\n' });
@@ -880,16 +908,7 @@ async function runAgentInner(
         content: toolResults as ContentBlock[],
         timestamp: new Date().toISOString(),
       };
-      append(resultMsg);
-      if (opts.session) {
-        await opts.session.manager.record(opts.session.id, [
-          {
-            type: opts.persistSessionMessages === false ? 'message.observed' : 'message.appended',
-            turnId: opts.session.turnId,
-            payload: { message: resultMsg },
-          },
-        ]);
-      }
+      await append(resultMsg);
     };
 
     /**

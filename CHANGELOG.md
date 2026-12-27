@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop: **Rewind** on each of your messages goes back to before it, in the conversation, the files, or both, after a form that lists every file. Files that somebody else changed stay as they are. **Undo** brings it all back until you send the next message. `/rewind` does the same for the last one. See [going back in the desktop app](docs/change-ledger.md#in-the-desktop-app).
 - **A token budget for each turn**, sub-agents included: **Settings → General → Tokens per turn** in the desktop app, `limits.tokenBudget`, or `--token-budget` in the CLI. The turn stops when it is used up, and your next message goes on. Projects cannot change it. See [the budget](docs/background-work.md#a-token-budget-for-each-turn).
 - Desktop: a shell the agent opens stays open in the next turns, as in the CLI, and is listed above the message box with a button to close it. See [what closes it](docs/background-work.md#open-shells).
+- **Say something while a turn runs.** The model reads it after its current step. In the desktop app press **⌘Enter** or **Send now**, also on a queued message; in the CLI just type a line and press Enter. What the turn does not get to read is not lost. See [long turns and long conversations](docs/conversations.md).
+- When a conversation gets close to what the model can take, old output of tools is cut first. The summary, which costs a request and forgets details, is only written if that is not enough. Long sub-agents make room the same way; they used to fail.
 - **MCP servers stay connected for the whole session** in the desktop app and in editors, so an open page or a login is still there with your next message, and the message does not wait for them to start again. See [how long they stay](docs/mcp.md#how-long-they-stay).
 - Desktop: **Settings → MCP servers** shows which servers are connected, how many tools they have, and what a server said before it ended. **Reconnect** tries again at once. In the CLI, `/mcp` shows the same and `/mcp reconnect <name>` reconnects.
 - At most 4 background tasks run at once (`limits.backgroundTasks`). `/tasks stop <id>` in the CLI ends one.
@@ -62,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Stopping a turn did not stop its background tasks.** They went on asking the model and changing files.
+- What you typed in the CLI while a turn ran was thrown away without a word.
 - **Stopping a turn did not stop a running MCP call.** The server was not told, and could go on changing files. A server on this computer that ignores it is ended now.
 - MCP servers started with `npx` or another wrapper stayed behind when DeepCode closed them. Everything they started ends with them now, also after a crash.
 - An MCP server that was lost stayed lost for the rest of a CLI session. It is connected again before the next call. A call that was under way is not repeated.

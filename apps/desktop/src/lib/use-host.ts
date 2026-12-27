@@ -23,6 +23,7 @@ const NONE: OptionalCapabilities = {
   rewind: false,
   shells: false,
   mcp: false,
+  steering: false,
 };
 
 export function useCapabilities(): OptionalCapabilities {

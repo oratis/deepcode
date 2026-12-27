@@ -79,7 +79,7 @@ H00 阶段只提交设计；用户随后授权先实施 H01/H02，代码、测�
 - `SessionManager` 已有旧 core/desktop 格式兼容及 writer 约定；worktree 删除已保留分支并拒绝脏目录。
 - `spill/`、`guard/`、`shell/`、`sessions/search.ts`、`tools/presentation.ts` 均有实现。
 - file contract、ledger/provenance、`/combo`、cron calendar/filesystem trigger 与 ADR 0002 多模型不能在重写中遗失。
-- 旧 DSH §1.7 的模型无关历史结果剪枝**尚未实现**；`compaction/index.ts` 仍是 LLM 摘要，不把 ledger 的 prune 当作上下文剪枝。
+- 旧 DSH §1.7 的模型无关历史结果剪枝**尚未实现**（其后已实现，见 [ADR 0012](adr/0012-steering-and-pruning.md)）；`compaction/index.ts` 仍是 LLM 摘要，不把 ledger 的 prune 当作上下文剪枝。
 
 ### 3.4 应先修复的插件安全缺口
 

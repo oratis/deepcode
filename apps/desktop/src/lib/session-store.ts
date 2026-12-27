@@ -60,6 +60,7 @@ export interface SessionHost {
       effort?: string;
     }): Promise<{ turnId: string }>;
     abort(args: { turnId: string }): Promise<boolean>;
+    steer(args: { turnId: string; messageId: string; text: string }): Promise<boolean>;
     approve(args: {
       requestId: string;
       decision: 'allow' | 'deny' | 'always';
@@ -322,14 +323,51 @@ export class SessionStore {
     }));
   }
 
-  /** Send now or, while a turn runs, once it has completed. */
-  async submit(key: string, text: string): Promise<boolean> {
+  /** Send now or, while a turn runs, once it has completed; or into it, if `steer`. */
+  async submit(key: string, text: string, { steer = false } = {}): Promise<boolean> {
     const conversation = this.state.conversations[key];
     if (!conversation) return false;
     if (isFree(conversation)) return this.send(key, text);
     const message = { id: `q${++this.sequence}`, text };
     this.update(key, (current) => ({ ...current, draft: '', queue: [...current.queue, message] }));
+    if (steer) await this.steer(key, message.id);
     return true;
+  }
+
+  /**
+   * Give a queued message to the turn under way. It stays in the queue until the
+   * turn has read it: one that ends before leaves it to a turn of its own.
+   */
+  async steer(key: string, id: string): Promise<void> {
+    const conversation = this.state.conversations[key];
+    const message = conversation?.queue.find((queued) => queued.id === id);
+    const turnId = conversation?.activeTurnId;
+    if (!message || message.given || !turnId || conversation.cancelling) return;
+    const mark = (given: boolean): void =>
+      this.update(key, (current) => ({
+        ...current,
+        queue: current.queue.map((queued) => (queued.id === id ? { ...queued, given } : queued)),
+      }));
+    mark(true);
+    try {
+      const { text } = message;
+      if (await this.host().agent.steer({ turnId, messageId: id, text })) return;
+      mark(false);
+      // Unless it is just over, and the message on its way as the next one.
+      if (this.state.conversations[key]?.activeTurnId === turnId)
+        this.update(key, (current) =>
+          withNote(current, t('This turn takes no messages. Yours is sent after it.')),
+        );
+    } catch (error) {
+      mark(false);
+      this.update(key, (current) =>
+        withNote(
+          current,
+          `✕ ${t('This turn did not take the message: {reason}', { reason: reasonOf(error) })}`,
+          'error',
+        ),
+      );
+    }
   }
 
   /**
@@ -354,7 +392,7 @@ export class SessionStore {
   unqueue(key: string, id: string, { edit = false } = {}): void {
     this.update(key, (current) => {
       const message = current.queue.find((queued) => queued.id === id);
-      if (!message) return current; // Sent just now.
+      if (!message || message.given) return current; // Sent just now, or with the turn.
       const queue = current.queue.filter((queued) => queued !== message);
       return {
         ...current,
