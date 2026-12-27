@@ -75,6 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hooks and servers of a plugin find their own files with `DEEPCODE_PLUGIN_ROOT`.
 - **Use any server with an OpenAI-compatible endpoint**: a gateway of your company, OpenRouter, or Ollama and LM Studio on your own computer. Add it under **Settings → Models** in the desktop app, or under `providers` in the settings. It gets its own key and never the one of DeepSeek. See [your own providers](docs/multi-model.md#自己的服务商).
 - `/model` without a name lists the models of each provider.
+- `deepcode sessions` reads every session and says whether you can go on with it. `deepcode sessions import <session> --dry-run` shows what taking over a session from DeepCode 0.4 or earlier would bring, and without `--dry-run` does it and compares. See [check your sessions](docs/conversations.md#check-your-sessions).
+- Each release has a bill of materials (CycloneDX) for the CLI, the VS Code extension and the Mac app, and each package contains the licences of everything in it.
 - `deepseek-flash` in the model lists. See [models and thinking](docs/multi-model.md#deepseek).
 
 ### Security
@@ -85,6 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Long sessions in the desktop app and editors got slower with every turn, and used more and more memory.** Everything said so far was written and read again several times in each turn: 20 turns could take 540 MB, and 120 turns more than six minutes of DeepCode's own time. A turn now costs about the same however long the session is. Sessions of 0.5 and later need no change, and those versions still open them.
+- **One damaged session kept the desktop app from listing any.** The others are listed now, and the damaged one is named with the reason.
+- A message sent right after the end of a turn could be refused with "already has an active writer".
 - `deny` and `ask` rules for reading, searching and fetching now also hold in plan mode. Before, plan mode allowed a read that a rule forbids.
 - An update of a plugin left files of the old version in the new one, and an interrupted one left a mix of both.
 - Installing a plugin could write outside the plugin folder, and `plugins uninstall` could delete there.

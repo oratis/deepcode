@@ -36,7 +36,7 @@ export interface ThreadStore {
    * A store without them leaves `threadManagement` off, and the runtime rejects
    * the calls rather than pretending an empty list is the truth.
    */
-  list?(): Promise<ThreadSnapshot[]>;
+  list?(unreadable?: (threadId: string, error: Error) => void): Promise<ThreadSnapshot[]>;
   archive?(threadId: string): Promise<void>;
   /**
    * Optional: irreversibly drop a thread.
@@ -214,8 +214,12 @@ export class ProtocolRuntime {
   async listThreads(): Promise<ThreadListResult> {
     const list = this.options.store.list;
     if (!list) throw new ProtocolInvariantError('This store cannot list threads');
-    const threads = await list.call(this.options.store);
+    const unreadable: NonNullable<ThreadListResult['unreadable']> = [];
+    const threads = await list.call(this.options.store, (id, { message }) =>
+      unreadable.push({ id, reason: message }),
+    );
     return {
+      ...(unreadable.length && { unreadable }),
       threads: threads
         .map((thread) => ({
           id: thread.id,

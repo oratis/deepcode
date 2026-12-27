@@ -42,4 +42,10 @@ export {
   type RecordedStep,
   type StepOutcome,
 } from './requests.js';
-export { importLegacySession } from './importer.js';
+export { importLegacySession, planImport, type ImportPlan } from './importer.js';
+export {
+  inspectSession,
+  inspectSessions,
+  type SessionReport,
+  type SessionState,
+} from './inspect.js';

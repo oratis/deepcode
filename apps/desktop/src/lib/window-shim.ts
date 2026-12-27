@@ -99,12 +99,20 @@ export function installTauriShim(): void {
         // the same directory is what this is working away from, not toward.
         const listed = await listProtocolThreads();
         if (listed) {
-          return listed.threads.map((t) => ({
-            id: t.id,
-            title: t.title,
-            cwd: t.cwd,
-            updatedAt: t.updatedAt,
-          }));
+          return [
+            ...listed.threads.map((t) => ({
+              id: t.id,
+              title: t.title,
+              cwd: t.cwd,
+              updatedAt: t.updatedAt,
+            })),
+            ...(listed.unreadable ?? []).map(({ id, reason }) => ({
+              id,
+              cwd: '',
+              updatedAt: '',
+              problem: reason,
+            })),
+          ];
         }
         const rows = await listSessions();
         return rows.map((r) => ({

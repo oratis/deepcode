@@ -7,11 +7,14 @@ export function useSessionList(
   pollMs?: number,
 ): {
   sessions: SessionListEntry[];
+  /** Those with a `problem`. */
+  unreadable: SessionListEntry[];
   loading: boolean;
   error: string | null;
   reload: () => Promise<void>;
 } {
   const [sessions, setSessions] = useState<SessionListEntry[]>([]);
+  const [unreadable, setUnreadable] = useState<SessionListEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const requestSequence = useRef(0);
@@ -25,7 +28,8 @@ export function useSessionList(
     try {
       const rows = await window.deepcode.sessions.list();
       if (request !== requestSequence.current) return;
-      setSessions(rows);
+      setSessions(rows.filter(({ problem }) => problem === undefined));
+      setUnreadable(rows.filter(({ problem }) => problem !== undefined));
       setError(null);
     } catch (cause) {
       if (request !== requestSequence.current) return;
@@ -54,5 +58,5 @@ export function useSessionList(
     };
   }, [reload, refreshKey, pollMs]);
 
-  return { sessions, loading, error, reload };
+  return { sessions, unreadable, loading, error, reload };
 }

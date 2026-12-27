@@ -17,6 +17,7 @@ import {
 } from './storage.js';
 import { SessionJournal, type JournalEvent, type JournalInput } from './journal.js';
 import { importLegacySession } from './importer.js';
+import { sameRecord, threadEvent, type RecordedThread } from './thread-record.js';
 import { assertSessionId } from './lease.js';
 import {
   captureSnapshot,
@@ -52,6 +53,7 @@ export function recoverToolResults(
       const source = latest.find(
         (event) =>
           ['message.appended', 'message.observed'].includes(event.type) &&
+          !event.payload.copied &&
           (event.payload.message as unknown as StoredMessage).content.some(
             (block) => block.type === 'tool_use' && block.id === id,
           ),
@@ -210,19 +212,47 @@ export class SessionManager {
           type: 'session.meta',
           payload: { meta: { ...meta, title: current.meta?.title ?? meta.title } },
         });
-      // Store a model checkpoint, never truncate the durable history to implement compaction.
-      if (JSON.stringify(current?.messages ?? []) !== JSON.stringify(messages))
+      const known = current?.messages ?? [];
+      const added = messages.slice(known.length);
+      if (!sameRecord(known, messages.slice(0, known.length)))
+        // Store a model checkpoint, never truncate the durable history to implement compaction.
         events.push({ type: 'context.checkpoint', payload: { messages } });
-      if (thread) events.push({ type: 'thread.snapshot', payload: { thread } });
+      // The turn's own events say when each of these came. This is what the model gets next.
+      else
+        for (const message of added)
+          events.push({ type: 'message.appended', payload: { message, copied: true } });
+      if (thread) {
+        const before = current?.thread as unknown as RecordedThread | undefined;
+        events.push(threadEvent(before, thread as unknown as RecordedThread));
+      }
       await this.journal(meta.id).append(events);
     });
   }
-  async list(): Promise<SessionMeta[]> {
-    const metas = new Map((await listSessionsLow(this.root)).map((meta) => [meta.id, meta]));
-    for (const id of await SessionJournal.list(this.resourceRoot)) {
-      const projection = await this.journal(id).projection();
-      if (projection?.deleted) metas.delete(id);
-      else if (projection?.meta) metas.set(id, projection.meta);
+  /** The sessions of before 0.5, and the IDs of those with a journal. */
+  async stored(
+    unreadable?: (id: string, error: Error) => void,
+  ): Promise<{ old: SessionMeta[]; journals: string[] }> {
+    const journals = await SessionJournal.list(this.resourceRoot);
+    // With a journal of its own the old file says nothing any more.
+    const old = await listSessionsLow(this.root, (id, error) => {
+      if (!journals.includes(id)) unreadable?.(id, error);
+    });
+    return { old, journals };
+  }
+  /** One that cannot be read does not hide the others. `unreadable` hears of it. */
+  async list(unreadable?: (id: string, error: Error) => void): Promise<SessionMeta[]> {
+    const { old, journals } = await this.stored(unreadable);
+    const metas = new Map(old.map((meta) => [meta.id, meta]));
+    for (const id of journals) {
+      try {
+        const projection = await this.journal(id).projection();
+        if (projection?.deleted) metas.delete(id);
+        else if (projection?.meta) metas.set(id, projection.meta);
+      } catch (error) {
+        // Not as an older DeepCode left it either: that would be another conversation.
+        metas.delete(id);
+        unreadable?.(id, error as Error);
+      }
     }
     return [...metas.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }

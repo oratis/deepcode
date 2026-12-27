@@ -649,6 +649,9 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
             return { id, cwd, title, createdAt: updatedAt, updatedAt, turnCount: turns.length };
           })
           .sort((x, y) => y.updatedAt.localeCompare(x.updatedAt)),
+        ...(query.has('damaged') && {
+          unreadable: [{ id: '20260712-damaged', reason: 'Journal checksum mismatch at 14' }],
+        }),
       });
       break;
     }

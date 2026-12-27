@@ -41,6 +41,8 @@ export interface SessionListEntry {
   cwd: string;
   updatedAt: string;
   model?: string;
+  /** Why it cannot be read. Such a session can only be named, and not opened. */
+  problem?: string;
 }
 
 export interface SkillRow {

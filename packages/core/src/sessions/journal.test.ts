@@ -49,7 +49,7 @@ async function childWriter(id: string, mode = 'hold') {
   const fixture = join(directory, 'worker');
   await mkdir(fixture, { recursive: true });
   // Transpile the actual implementation, not a separately maintained lock fixture.
-  for (const name of ['journal', 'lease', 'storage']) {
+  for (const name of ['journal', 'lease', 'storage', 'compaction', 'thread-record']) {
     const source = await readFile(new URL(`./${name}.ts`, import.meta.url), 'utf8');
     await writeFile(
       join(fixture, `${name}.mjs`),
@@ -57,8 +57,7 @@ async function childWriter(id: string, mode = 'hold') {
         .transpileModule(source, {
           compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
         })
-        .outputText.replaceAll("'./lease.js'", "'./lease.mjs'")
-        .replaceAll("'./storage.js'", "'./storage.mjs'"),
+        .outputText.replaceAll(/'(\.\/[a-z-]+)\.js'/g, "'$1.mjs'"),
     );
   }
   const script = `import { SessionJournal } from ${JSON.stringify(new URL(`file://${fixture}/journal.mjs`).href)};\nconst journal = new SessionJournal(process.argv[1], process.argv[2]);\ntry { await journal.withWriter(async () => { process.stdout.write('owned\\n'); await new Promise(resolve => ${mode === 'hold' ? 'setInterval(()=>{},1000)' : 'setTimeout(resolve,500)'}); }); } catch(e) { process.stdout.write('blocked\\n'); process.exitCode=7; }`;

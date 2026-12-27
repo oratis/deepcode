@@ -174,7 +174,19 @@ async function verifyBundleBudgets() {
   for (const entry of ['extension/dist/extension.cjs', 'extension/dist/app-server.cjs']) {
     assert(vsixContent.includes(Buffer.from(entry)), `VSIX is missing ${entry}`);
   }
+  assert(
+    vsixContent.includes(Buffer.from('extension/dist/THIRD_PARTY_NOTICES.md')),
+    'VSIX is missing the licences of others',
+  );
+  const notices = await readFile(join(dirname(vsixBundle), 'THIRD_PARTY_NOTICES.md'), 'utf8');
+  const { components } = JSON.parse(
+    await readFile(join(dirname(vsixBundle), 'sbom.cdx.json'), 'utf8'),
+  );
+  assert(components.length > 15, 'the bill of materials of the VSIX is too short');
+  for (const { name, version } of components)
+    assert(notices.includes(`\n- ${name} ${version}: `), `${name} has no notice in the VSIX`);
   return {
+    thirdPartyPackages: components.length,
     extensionBytes: extension.size,
     appServerBytes: appServer.size,
     vsixBytes: vsix.size,

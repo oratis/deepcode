@@ -439,7 +439,18 @@ async function readRecordsFromPath(path: string): Promise<SessionReadResult> {
   return { format, meta, messages, diagnostics };
 }
 
-export async function listSessions(root: string): Promise<SessionMeta[]> {
+/** As `readMeta`. Throws if there is a conversation, and nothing says whose. */
+export async function identify(root: string, sessionId: string): Promise<SessionMeta | null> {
+  const meta = await readMeta(root, sessionId);
+  if (!meta && (await readMessages(root, sessionId)).length > 0)
+    throw new Error('The record of what this session is about is missing');
+  return meta;
+}
+
+export async function listSessions(
+  root: string,
+  unreadable?: (id: string, error: Error) => void,
+): Promise<SessionMeta[]> {
   try {
     await fs.access(root);
   } catch {
@@ -455,8 +466,9 @@ export async function listSessions(root: string): Promise<SessionMeta[]> {
   const metas = await Promise.all(
     [...ids].map(async (id) => {
       try {
-        return await readMeta(root, id);
-      } catch {
+        return await identify(root, id);
+      } catch (error) {
+        unreadable?.(id, error as Error);
         return null;
       }
     }),

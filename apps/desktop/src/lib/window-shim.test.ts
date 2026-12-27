@@ -96,3 +96,14 @@ it('uses the v1 index only when the sidecar lacks thread management', async () =
   expect(await window.deepcode.sessions.list()).toEqual([]);
   expect(listSessions).toHaveBeenCalledOnce();
 });
+it('passes on which sessions cannot be read, with the reason', async () => {
+  const thread = { id: 'good', cwd: '/work', title: 'Fine', createdAt: '', updatedAt: '2026' };
+  vi.mocked(listProtocolThreads).mockResolvedValueOnce({
+    threads: [{ ...thread, turnCount: 1 }],
+    unreadable: [{ id: 'bad', reason: 'checksum mismatch' }],
+  });
+  expect(await window.deepcode.sessions.list()).toEqual([
+    { id: 'good', cwd: '/work', title: 'Fine', updatedAt: '2026' },
+    { id: 'bad', cwd: '', updatedAt: '', problem: 'checksum mismatch' },
+  ]);
+});

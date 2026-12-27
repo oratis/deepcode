@@ -385,3 +385,17 @@ test('keeps the composer and inspector usable at 800px and records visible state
   await page.getByRole('button', { name: 'Inspector', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Message DeepCode' })).toBeVisible();
 });
+
+test('names a session that cannot be read, next to those that can', async ({ page }) => {
+  await page.goto('/preview-app.html?damaged');
+  await expect(page.locator('.app-shell')).toBeVisible();
+  // It is no row to open, here or in the sidebar.
+  await expect(page.getByText('20260712-damaged')).toHaveCount(0);
+  await page.getByRole('button', { name: 'All sessions', exact: false }).click();
+  await expect(page.getByRole('list', { name: 'Saved sessions' })).not.toContainText('damaged');
+  const details = page.locator('.session-browser-unreadable');
+  await expect(details.getByText('Journal checksum mismatch at 14')).toBeHidden();
+  await details.getByText('1 sessions cannot be read').click();
+  await expect(details.getByText('Journal checksum mismatch at 14')).toBeVisible();
+  await expect(details.getByText('20260712-damaged')).toBeVisible();
+});

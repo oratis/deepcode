@@ -104,6 +104,7 @@ const COMMAND_FLAGS: Partial<Record<string, string[]>> = {
   hooks: ['--all'],
   ledger: ['--kind', '--limit', '--out', '--and-later', '--skip-conflicts'],
   plugins: ['--yes', '-y'],
+  sessions: ['--dry-run'],
   trust: ['--plan-only', '--remove', '--list'],
 };
 
@@ -363,6 +364,8 @@ USAGE
   deepcode contract <show|init|check>   Inspect or create the path-axis file contract
   deepcode ledger <cmd>                 What the agent changed: list/show/export/rollback
   deepcode requests [<session>] [<n>]   What was sent to the model: the list, or one in full
+  deepcode sessions [<session>]         Whether each session can be read and continued
+  deepcode sessions import <session>    Take one over from DeepCode 0.4 or earlier (--dry-run)
   deepcode workspace <cmd>              Parallel workspaces: create/list/status/archive/setup
   deepcode payments <status|history>    x402 payment limits and past payments
   deepcode scheduler run                Run due scheduled jobs (invoked by launchd)

@@ -1,6 +1,8 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import type {
   InitializeResult,
@@ -11,7 +13,7 @@ import type {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AppServer, type TurnExecutor } from './server.js';
-import { FileThreadStore } from './store.js';
+import { CanonicalThreadStore, FileThreadStore } from './store.js';
 
 let temporaryRoots: string[] = [];
 
@@ -394,6 +396,49 @@ describe('AppServer', () => {
     expect((await without.handle(request(2, 'usage/summary', {}))).error?.code).toBe(
       'invalid_request',
     );
+  });
+
+  it('goes on with a session as soon as a client knows that its turn is over', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'deepcode-again-'));
+    temporaryRoots.push(root);
+    /** On a slow disk it takes a while from the last event of a turn until the lease is back. */
+    class SlowStore extends CanonicalThreadStore {
+      override withWriter<T>(id: string, run: () => Promise<T>): Promise<T> {
+        return super.withWriter(id, async () => {
+          const result = await run();
+          await sleep(100);
+          return result;
+        });
+      }
+    }
+    const store = new SlowStore(join(root, 'threads'), join(root, 'sessions'));
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    // As a client in another process, and not as a part of the turn that ends.
+    const fromOutside = AsyncLocalStorage.snapshot();
+    let turns = 0;
+    let again: () => Promise<void> = async () => undefined;
+    const server = new AppServer({
+      executor: { execute: async () => ({}) },
+      store,
+      onEvent: ({ type }) =>
+        void (type === 'turn.completed' && fromOutside(() => again().catch(reject))),
+    });
+    const ask = async (method: ProtocolRequest['method'], params: Record<string, unknown>) => {
+      const { error, result } = await server.handle(request(1, method, params));
+      if (error) throw new Error(error.message);
+      return result as { id: string };
+    };
+    const { id: threadId } = await ask('thread/start', { cwd: root });
+    again = async () => {
+      if (++turns === 4) {
+        await ask('thread/rename', { threadId, title: 'Four' });
+        resolve();
+      } else await ask('turn/start', { threadId, input: { text: 'more' } });
+    };
+    await ask('turn/start', { threadId, input: { text: 'begin' } });
+    await promise;
+    await server.shutdown();
+    expect(await store.load(threadId)).toMatchObject({ title: 'Four', turns: { length: 4 } });
   });
 
   it('interrupts the actual executor and emits one terminal event', async () => {
