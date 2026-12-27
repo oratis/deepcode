@@ -150,6 +150,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop: the update bar pushed the sidebar and the conversation out of place.
 - A forked thread is titled `… (fork)`, so it can be told from its original.
 - Desktop: the app no longer asks Google for fonts, which its own content policy blocked.
+- The documentation said that the output of `apiKeyHelper` is kept for five minutes. It runs before each request to the model. `DEEPCODE_API_KEY_HELPER_TTL_MS` and `DEEPCODE_STATUS_LINE_DEBOUNCE_MS` were documented and have no effect.
 
 ## [0.6.1] — 2026-12-25
 

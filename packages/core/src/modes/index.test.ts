@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateMode, modeVerdictReason, type ModeRequest } from './index.js';
+import { evaluateMode, type ModeRequest } from './index.js';
 import type { Mode } from '../types.js';
 
 function req(tool: string, perm: ModeRequest['permissionVerdict']): ModeRequest {
@@ -111,15 +111,6 @@ describe('evaluateMode', () => {
       expect(verdicts('deny')).toEqual(['deny', 'deny', 'deny', 'deny', 'deny', 'allow']);
       // `dontAsk` never asks, and `bypassPermissions` skips the rules.
       expect(verdicts('ask')).toEqual(['ask', 'ask', 'ask', 'ask', 'deny', 'allow']);
-    });
-  });
-
-  describe('modeVerdictReason', () => {
-    it('explains plan-blocked', () => {
-      expect(modeVerdictReason('plan', 'plan-blocked', 'Write')).toMatch(/write tool/);
-    });
-    it('explains deny', () => {
-      expect(modeVerdictReason('default', 'deny', 'Bash')).toMatch(/denied by mode/);
     });
   });
 });

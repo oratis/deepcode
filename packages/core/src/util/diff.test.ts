@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeLineDiff, hasChanges, type DiffLine } from './diff.js';
+import { computeLineDiff, type DiffLine } from './diff.js';
 
 /** Compact a diff to "<sign><text>" rows for readable assertions. */
 function sigs(lines: DiffLine[]): string[] {
@@ -8,10 +8,9 @@ function sigs(lines: DiffLine[]): string[] {
 }
 
 describe('computeLineDiff', () => {
-  it('returns all-context for identical input (and hasChanges is false)', () => {
+  it('returns all-context for identical input', () => {
     const d = computeLineDiff('a\nb\nc', 'a\nb\nc');
     expect(sigs(d)).toEqual([' a', ' b', ' c']);
-    expect(hasChanges(d)).toBe(false);
   });
 
   it('detects a single inserted line with correct line numbers', () => {
@@ -32,7 +31,6 @@ describe('computeLineDiff', () => {
   it('represents a changed line as a delete + add pair', () => {
     const d = computeLineDiff('x = 1', 'x = 2');
     expect(sigs(d)).toEqual(['-x = 1', '+x = 2']);
-    expect(hasChanges(d)).toBe(true);
   });
 
   it('handles empty → content as all adds (new file)', () => {

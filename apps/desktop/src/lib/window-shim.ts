@@ -45,8 +45,6 @@ import {
   loadSettingsFile,
   openUrl,
   saveCredentials,
-  sessionArchive,
-  sessionDelete,
   sessionRead,
 } from './tauri-api.js';
 
@@ -122,22 +120,17 @@ export function installTauriShim(): void {
           updatedAt: new Date(r.updated_at_secs * 1000).toISOString(),
         }));
       },
-      // Archive and delete follow list: the app-server owns thread storage and
-      // is its single writer, so a renderer removing files through Tauri is
-      // reaching around the owner — and for delete that can pull the ground out
-      // from under an open writer. The Tauri command stays as the fallback for a
-      // sidecar too old to serve the method, same as list.
-      async archive({ id }) {
-        if (await archiveProtocolThread(id)) return;
-        await sessionArchive(id);
+      // The app-server owns the sessions and is their only writer. There is no
+      // other way to change one from here.
+      archive({ id }) {
+        return archiveProtocolThread(id);
       },
       async fork({ id }) {
         return { id: await forkProtocolThread(id) };
       },
       rewind: requestRewind,
-      async delete({ id }) {
-        if (await deleteProtocolThread(id)) return;
-        await sessionDelete(id);
+      delete({ id }) {
+        return deleteProtocolThread(id);
       },
       async resume({ id }) {
         // The snapshot carries every completed item — approvals, ask-user

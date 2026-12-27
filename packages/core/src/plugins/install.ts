@@ -226,45 +226,6 @@ export async function uninstallPlugin(
   });
 }
 
-// ── The same without looking at it first, for programs that install their own ──
-
-export type RemoteInstallOpts = PluginInstallOptions;
-export interface InstallOptions extends PluginInstallOptions {
-  sourcePath: string;
-}
-
-export async function installFromSpec(
-  spec: string,
-  options: PluginInstallOptions = {},
-): Promise<InstalledPlugin> {
-  const candidate = await preparePlugin(spec, options);
-  try {
-    return await candidate.install();
-  } finally {
-    await candidate.discard();
-  }
-}
-
-export function installLocal({ sourcePath, ...options }: InstallOptions): Promise<InstalledPlugin> {
-  return installFromSpec(resolve(options.cwd ?? '.', sourcePath), options);
-}
-
-export async function installFromGithub(
-  spec: string,
-  options: RemoteInstallOpts = {},
-): Promise<InstalledPlugin> {
-  if (!spec.startsWith('gh:')) throw new Error(invalidGithub(spec));
-  return installFromSpec(spec, options);
-}
-
-export async function installFromNpm(
-  spec: string,
-  options: RemoteInstallOpts = {},
-): Promise<InstalledPlugin> {
-  if (!spec.endsWith('@npm')) throw new Error(invalidNpm(spec));
-  return installFromSpec(spec, options);
-}
-
 // ── Where the files come from ─────────────────────────────────────────────────
 
 const invalidGithub = (spec: string): string =>

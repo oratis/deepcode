@@ -1,5 +1,5 @@
-// Session storage — canonical v1 JSONL plus read-only legacy compatibility.
-// Spec: docs/DEVELOPMENT_PLAN.md §3.5
+// The session files of before 0.5, in the three formats they had. They are only
+// read: what is said now goes into the journal (journal.ts).
 
 import { promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
@@ -60,7 +60,7 @@ export function defaultSessionsDir(): string {
 export interface SessionFiles {
   /** Read-only core v0 metadata sidecar. */
   metaPath: string;
-  /** Canonical v1 stream used for all new writes. */
+  /** Of 0.2 to 0.4. */
   jsonlPath: string;
   /** Read-only core/desktop v0 stream. */
   legacyJsonlPath: string;
@@ -71,7 +71,7 @@ export interface SessionFiles {
 /**
  * A session id that is safe to interpolate into a path.
  *
- * `deleteSession` removes a whole directory recursively, so the id has to be a
+ * `SessionManager.delete` removes a whole directory recursively, so the id has to be a
  * single path segment and cannot be a traversal. `..` is the one that matters:
  * it is composed entirely of characters an id may legitimately contain, so a
  * character-class check alone lets it through — and `join(root, '..')` is the
@@ -86,40 +86,6 @@ function validSessionId(sessionId: string): boolean {
   );
 }
 
-/**
- * Irreversibly remove every file belonging to one session.
- *
- * Both stream formats, the metadata sidecar, the writer lock and the snapshot
- * directory. Leaving any of them behind is not a tidy half-delete: the listing
- * reads the meta sidecar, so a session whose stream is gone but whose sidecar
- * remains comes back as an empty row that cannot be opened.
- *
- * Missing files are not an error. The caller has already established that the
- * session exists, and a delete that fails partway through because one of five
- * paths was already gone leaves the user unable to finish it.
- *
- * A malformed id *is* an error, and is refused before anything is removed. The
- * callers in-tree all validate first, so this can only fire on a programming
- * mistake — which is exactly when a recursive delete resolved from an untrusted
- * string must not proceed on the strength of somebody else having checked.
- */
-export async function deleteSession(root: string, sessionId: string): Promise<void> {
-  if (!validSessionId(sessionId)) {
-    throw new Error(`Refusing to delete session with invalid id: ${JSON.stringify(sessionId)}`);
-  }
-  const files = sessionFiles(root, sessionId);
-  for (const path of [
-    files.jsonlPath,
-    files.legacyJsonlPath,
-    files.metaPath,
-    files.writerLockPath,
-  ]) {
-    await fs.rm(path, { force: true });
-  }
-  // The per-session directory holds snapshots, background-task logs and todos.
-  await fs.rm(join(root, sessionId), { recursive: true, force: true });
-}
-
 export function sessionFiles(root: string, sessionId: string): SessionFiles {
   if (!validSessionId(sessionId)) throw new Error('Invalid session ID');
   return {
@@ -129,22 +95,6 @@ export function sessionFiles(root: string, sessionId: string): SessionFiles {
     writerLockPath: join(root, `${sessionId}.writer.lock`),
     snapshotsDir: join(root, sessionId, 'snapshots'),
   };
-}
-
-export async function writeMeta(root: string, meta: SessionMeta): Promise<void> {
-  const files = sessionFiles(root, meta.id);
-  await withWriterLock(files, meta.id, async () => {
-    let messages: StoredMessage[] = [];
-    try {
-      const parsed = await readRecordsFromPath(files.jsonlPath);
-      const fatal = parsed.diagnostics.filter((diagnostic) => diagnostic.fatal);
-      if (fatal.length > 0) throw new SessionCorruptionError(meta.id, fatal);
-      messages = parsed.messages;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-    await writeCanonical(files.jsonlPath, meta, messages);
-  });
 }
 
 export async function readMeta(root: string, sessionId: string): Promise<SessionMeta | null> {
@@ -160,44 +110,6 @@ export async function readMeta(root: string, sessionId: string): Promise<Session
     }
     throw err;
   }
-}
-
-export async function appendMessage(
-  root: string,
-  sessionId: string,
-  message: StoredMessage,
-): Promise<void> {
-  const files = sessionFiles(root, sessionId);
-  await withWriterLock(files, sessionId, async () => {
-    await ensureCanonical(sessionId, files);
-    await fs.appendFile(files.jsonlPath, JSON.stringify(messageRecord(message)) + '\n', 'utf8');
-  });
-}
-
-/**
- * Atomically materialize the complete canonical session projection.
- *
- * Protocol stores use this idempotent full rewrite while their richer lifecycle
- * snapshot remains the source of truth. A title written by another compatible
- * client is always preserved; explicit rename continues to use `writeMeta`.
- */
-export async function replaceSession(
-  root: string,
-  meta: SessionMeta,
-  messages: StoredMessage[],
-): Promise<void> {
-  const files = sessionFiles(root, meta.id);
-  await withWriterLock(files, meta.id, async () => {
-    const current = await readMeta(root, meta.id);
-    await writeCanonical(
-      files.jsonlPath,
-      {
-        ...meta,
-        title: current?.title ?? meta.title,
-      },
-      messages,
-    );
-  });
 }
 
 export async function readMessages(root: string, sessionId: string): Promise<StoredMessage[]> {
@@ -235,36 +147,6 @@ function desktopMeta(value: Record<string, unknown>, updatedAt: string): Session
   };
 }
 
-function metaRecord(meta: SessionMeta): Record<string, unknown> {
-  return {
-    type: 'session_meta',
-    schema_version: 1,
-    id: meta.id,
-    cwd: meta.cwd,
-    created_at: meta.createdAt,
-    updated_at: meta.updatedAt,
-    ...(meta.model ? { model: meta.model } : {}),
-    ...(meta.title ? { title: meta.title } : {}),
-  };
-}
-
-function messageRecord(message: StoredMessage): Record<string, unknown> {
-  return { type: 'message', schema_version: 1, ...message };
-}
-
-async function writeCanonical(
-  path: string,
-  meta: SessionMeta,
-  messages: StoredMessage[],
-): Promise<void> {
-  const tempPath = `${path}.${process.pid}.${Date.now()}.tmp`;
-  const body = [metaRecord(meta), ...messages.map(messageRecord)]
-    .map((record) => JSON.stringify(record))
-    .join('\n');
-  await fs.writeFile(tempPath, body + '\n', { encoding: 'utf8', flag: 'wx' });
-  await fs.rename(tempPath, path);
-}
-
 async function withWriterLock<T>(
   files: SessionFiles,
   sessionId: string,
@@ -287,42 +169,6 @@ async function withWriterLock<T>(
     await lock.close();
     await fs.unlink(files.writerLockPath).catch(() => undefined);
   }
-}
-
-async function ensureCanonical(sessionId: string, files: SessionFiles): Promise<void> {
-  try {
-    await fs.access(files.jsonlPath);
-    return;
-  } catch {
-    // Normalize below while holding the writer lock.
-  }
-
-  const legacy = await readRecordsFromPath(files.legacyJsonlPath).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') {
-        return { format: 'empty', meta: null, messages: [], diagnostics: [] } as SessionReadResult;
-      }
-      throw error;
-    },
-  );
-  const fatal = legacy.diagnostics.filter((diagnostic) => diagnostic.fatal);
-  if (fatal.length > 0) throw new SessionCorruptionError(sessionId, fatal);
-
-  let sidecar: SessionMeta | null = null;
-  try {
-    sidecar = JSON.parse(await fs.readFile(files.metaPath, 'utf8')) as SessionMeta;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
-  const now = new Date().toISOString();
-  const meta = legacy.meta ??
-    sidecar ?? {
-      id: sessionId,
-      cwd: '',
-      createdAt: now,
-      updatedAt: now,
-    };
-  await writeCanonical(files.jsonlPath, meta, legacy.messages);
 }
 
 /** Parse both historical JSONL layouts without modifying either one. */

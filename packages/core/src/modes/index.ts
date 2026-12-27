@@ -110,17 +110,3 @@ function interpretPermission(
   if (perm === 'ask') return 'ask';
   return noMatch;
 }
-
-/** Pretty label for a verdict — useful in error messages / UI. */
-export function modeVerdictReason(mode: Mode, verdict: ModeVerdict, tool: string): string {
-  switch (verdict) {
-    case 'allow':
-      return 'allowed';
-    case 'ask':
-      return 'requires approval';
-    case 'deny':
-      return `denied by mode "${mode}"`;
-    case 'plan-blocked':
-      return `blocked: ${tool} is a write tool, mode is plan (read-only)`;
-  }
-}

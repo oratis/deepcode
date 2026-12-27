@@ -129,20 +129,3 @@ prompts for microphone access on first use.
   Try a longer phrase, or check the mic input level in System Settings.
 - **Very slow** — try a smaller model (`base.en` over `small`). On Apple
   Silicon, whisper.cpp uses the GPU automatically; on Intel it's CPU-only.
-
-## API (for plugin authors)
-
-```ts
-import { WhisperCppProvider } from '@deepcode/core';
-
-const provider = new WhisperCppProvider({
-  binPath: '/opt/homebrew/bin/whisper-cli',
-  modelPath: '~/.deepcode/models/whisper-base.en.bin',
-});
-
-const result = await provider.transcribe('/tmp/my-clip.wav', {
-  language: 'en', // optional; whisper auto-detects otherwise
-});
-
-console.log(result.text); // "hello world"
-```

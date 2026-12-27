@@ -149,15 +149,6 @@ pub fn app_server_stop(state: State<'_, AppServerState>) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn app_server_status(state: State<'_, AppServerState>) -> Result<AppServerStatus, String> {
-    let slot = state.child.lock().map_err(|_| "app-server lock poisoned")?;
-    Ok(AppServerStatus {
-        running: slot.is_some(),
-        pid: slot.as_ref().map(|managed| managed.pid),
-    })
-}
-
 fn validate_request_line(message: &str) -> Result<(), String> {
     if message.contains(['\n', '\r']) {
         return Err("app-server request must be one line".to_string());

@@ -14,7 +14,6 @@ import {
   sessionSnapshots,
   appServerSend,
   appServerStart,
-  appServerStatus,
   appServerStop,
   credentialStatus,
   getAppInfo,
@@ -87,8 +86,6 @@ describe('command name + argument contracts', () => {
       message: '{"id":1,"method":"initialize","params":{}}',
     });
 
-    await appServerStatus();
-    expect(invokeMock).toHaveBeenLastCalledWith('app_server_status');
     await appServerStop();
     expect(invokeMock).toHaveBeenLastCalledWith('app_server_stop');
   });
@@ -128,7 +125,7 @@ describe('listSkills', () => {
 
 describe('v2 journal data adapters', () => {
   it('uses host rename and snapshot projections without legacy IPC', async () => {
-    vi.mocked(renameProtocolThread).mockResolvedValueOnce(true);
+    vi.mocked(renameProtocolThread).mockResolvedValueOnce(undefined);
     vi.mocked(protocolSessionSnapshots).mockResolvedValueOnce([]);
     await sessionSetTitle('v2', 'title');
     expect(await sessionSnapshots('v2', '/file')).toEqual([]);
@@ -141,13 +138,10 @@ describe('v2 journal data adapters', () => {
     await expect(sessionSnapshots('v2', '/file')).rejects.toThrow('checksum');
     expect(invokeMock).not.toHaveBeenCalled();
   });
-  it('retains the legacy IPC mapping for an older sidecar', async () => {
-    vi.mocked(renameProtocolThread).mockResolvedValueOnce(false);
+  it('still reads old snapshots by itself if the sidecar cannot', async () => {
     vi.mocked(protocolSessionSnapshots).mockResolvedValueOnce(null);
     invokeMock.mockResolvedValue([]);
-    await sessionSetTitle('old', 'title');
     await sessionSnapshots('old', '/file');
-    expect(invokeMock).toHaveBeenCalledWith('session_set_title', { id: 'old', title: 'title' });
     expect(invokeMock).toHaveBeenCalledWith('session_snapshots', {
       sessionId: 'old',
       filePath: '/file',

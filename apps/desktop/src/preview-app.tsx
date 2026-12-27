@@ -1064,7 +1064,6 @@ mockIPC(
     }
     switch (cmd) {
       case 'app_server_start':
-      case 'app_server_status':
         return { running: true, pid: 4242 };
       case 'app_server_stop':
         return null;
@@ -1134,9 +1133,6 @@ mockIPC(
         settingsFile = structuredClone(payload.value as Record<string, unknown>);
         return null;
       case 'save_credentials':
-      case 'session_set_title':
-      case 'session_archive':
-      case 'session_delete':
         return null;
       case 'plugin:updater|check':
         return query.has('update')

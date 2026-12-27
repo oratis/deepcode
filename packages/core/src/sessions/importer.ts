@@ -232,6 +232,3 @@ export async function importLegacySession(
     });
   });
 }
-export function metadataPayload(meta: SessionMeta): Record<string, unknown> {
-  return { meta };
-}

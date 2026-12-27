@@ -416,9 +416,9 @@ See [Plugins](plugins.md) and [ADR 0019](adr/0019-plugin-installation.md).
 - System notifications carry fixed sentences from the Rust backend. The renderer
   names the kind and cannot supply text, so nothing from a session shows on a lock
   screen.
-- `apiKeyHelper` field can point at an OS keychain wrapper; output is cached
-  for 5 min (`ApiKeyHelperRefresher`, configurable via
-  `DEEPCODE_API_KEY_HELPER_TTL_MS`).
+- `apiKeyHelper` can name a command that prints the key, for example of a password
+  manager. It runs before each request to the model and its output is not kept. A
+  repository can set it only after you trusted the folder.
 - `/doctor` redacts the loaded key in its output (`sk-…` truncated).
 
 ## Hostile-input handling

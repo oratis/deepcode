@@ -51,10 +51,6 @@ export async function appServerStop(): Promise<void> {
   await invoke('app_server_stop');
 }
 
-export async function appServerStatus(): Promise<AppServerStatus> {
-  return invoke('app_server_status');
-}
-
 export interface CredentialStatus {
   /** For DeepSeek. */
   hasKey: boolean;
@@ -133,11 +129,6 @@ export async function loadKeybindings(): Promise<KeybindingsConfigOnDisk> {
   return (await invoke('load_keybindings')) as KeybindingsConfigOnDisk;
 }
 
-/** Write ~/.deepcode/keybindings.json. */
-export async function saveKeybindings(value: KeybindingsConfigOnDisk): Promise<void> {
-  await invoke('save_keybindings', { value });
-}
-
 /** Show native folder-picker dialog. Returns absolute path or null on cancel. */
 export async function pickFolder(
   title = t('Choose a project folder for DeepCode'),
@@ -192,18 +183,7 @@ export async function listSkills(cwd?: string): Promise<SkillInfo[]> {
 /** Set (or clear, with '') a session's manual title. */
 export async function sessionSetTitle(id: string, title: string): Promise<void> {
   const { renameProtocolThread } = await import('./protocol-agent.js');
-  if (await renameProtocolThread(id, title)) return;
-  await invoke('session_set_title', { id, title });
-}
-
-/** Permanently delete a session's JSONL file. */
-export async function sessionDelete(id: string): Promise<void> {
-  await invoke('session_delete', { id });
-}
-
-/** Archive a session (moved to sessions/archived/, hidden from the list). */
-export async function sessionArchive(id: string): Promise<void> {
-  await invoke('session_archive', { id });
+  await renameProtocolThread(id, title);
 }
 
 /** A stored message line as written to a session's JSONL. */
@@ -217,10 +197,6 @@ export interface StoredMessageLine {
 /** Read a session's message lines (meta header + unparseable lines skipped). */
 export async function sessionRead(id: string): Promise<StoredMessageLine[]> {
   return (await invoke('session_read', { id })) as StoredMessageLine[];
-}
-
-export async function cliPath(): Promise<string | null> {
-  return (await invoke('cli_path')) as string | null;
 }
 
 /**

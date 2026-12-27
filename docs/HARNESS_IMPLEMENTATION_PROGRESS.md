@@ -1,7 +1,7 @@
 # Harness 改造实施进度
 
 > 更新：2026-12-28（Asia/Shanghai）。对应 [完整方案](HARNESS_TRANSFORMATION_PLAN.md) 和 [ADR 0003](adr/0003-plugin-composed-harness.md)。
-> 用户已批准按方案推进 H01–H04、独立界面优化及 v0.5.0 的 PR、独立审查、合并和发布。下方历史验收记录保留；发布收敛记录见文末。
+> H01–H04 已随 v0.5.0 发布。H05–H14 已经实现，在 #309–#331 中等待审查与合并，尚未发布。结论见[结案报告](#h14清理与结案2026-12-28)，下方是各工作包当时的验收记录。
 
 ## 工作包状态
 
@@ -16,12 +16,12 @@
 | H06    | 已实现；真实模型验收待做           | 模型目录与服务商改为登记，用户可加自己的服务商；工具沿用已有的登记表                          |
 | H07    | 已实现；领域插件形式随 H05/H06     | MCP 连接归会话、重连与收尾、真实状态、同名优先级、hook 与 `mcp serve` 的取消                  |
 | H08    | 已实现；VS Code 仍不跨轮保留 shell | 变更账本与冲突安全回滚、跨轮 shell、后台任务的归属与停止、token 预算、调度器防重              |
-| H09    | 已实现；core facade 收缩留给 H14   | CLI 会话、`-p` 与 app-server 共用一份组装，请求逐字节一致                                     |
+| H09    | 已实现                             | CLI 会话、`-p` 与 app-server 共用一份组装，请求逐字节一致                                     |
 | H10    | 已实现                             | 本机网页端、令牌认证、断线续传、回合归属与接管、`WebConnection` 客户端                        |
 | H11    | 已实现                             | ACP 适配层、带类型的 SDK、VS Code 的会话恢复                                                  |
 | H12    | 已实现；界面插槽只有卡片           | 安装、升级、回退、移除是一次事务并先列出能力；插件工具、卡片、作者工具、样例、桌面端安装      |
 | H13    | 已实现；真实模型与安装包验收待做   | 许可证与物料清单、性能基线、不再随长度变慢的会话日志、会话检查与导入、升降级演练              |
-| H14    | 待推进                             | 清理重复路径、导入扫描、结案清单                                                              |
+| H14    | 已实现；待发布后观察两个版本       | 删去旧实现、架构检查进入 `pnpm lint`、桌面端不再自己改会话、结案报告                          |
 
 H01/H02 的 Linux 内核测试与 Linux 打包结果待 CI；CI 已添加同一原型门禁。本机为 macOS arm64，未启动 Docker daemon，也没有把 Linux 参数构造当作内核隔离实测。没有修改 Rust、用户会话文件或执行真实模型付费请求。
 
@@ -93,9 +93,9 @@ macOS 使用专门的 deny-default profile：安装目录和 Node runtime 只读
 
 通过 `npm pack --ignore-scripts` 取实际发布 tarball 并计算哈希；包内有 32 个文件及 MIT LICENSE。**发布包不等同研究 commit `39163dd3`**：8 个 src 文件存在差异，包括 ValidationError、注入 metadata 和 dispose 状态更新。这里选择已固定且受测的 registry 产物，不声称包含研究提交中的全部修复。
 
-[生命周期测试](../packages/kernel/src/index.test.ts) 覆盖真实注入与 async 子 scope 释放、缺依赖/循环/重复服务/重复 ID 的启动前拒绝、初始化失败回收、漏 provision、卸载错误上报、候选失败保留旧图、连续 20 代重载不残留 registry/service、isolate 不回退父服务。
+[生命周期测试](../packages/kernel/src/index.test.ts) 覆盖真实注入与 async 子 scope 释放、缺依赖/循环/重复服务/重复 ID 的启动前拒绝、初始化失败回收、漏 provision、卸载错误上报、isolate 不回退父服务。候选失败保留旧图由 `AppBootstrap.reload` 承担，测试在 `runtime/bootstrap.test.ts`。
 
-发布物的 `FiberState` 是被擦除的 const enum；isolated TypeScript/esbuild 无法运行时 import。adapter 使用固定版本的 ACTIVE 数值并测试 uid/服务可见性。Cordis 卸载异常默认写 logger，adapter 收集并以 AggregateError 向宿主报告，避免把日志当成成功卸载。KernelSlot 只验证候选图的原子选择；外部独占资源迁移、配置 schema、可信 root owner 校验、异步启动超时监管仍属于 H03/H08，不能把原型用于第三方任意代码。
+发布物的 `FiberState` 是被擦除的 const enum；isolated TypeScript/esbuild 无法运行时 import。adapter 使用固定版本的 ACTIVE 数值并测试 uid/服务可见性。Cordis 卸载异常默认写 logger，adapter 收集并以 AggregateError 向宿主报告，避免把日志当成成功卸载。原型里的 `KernelSlot` 已在 H14 删去，它的作用由 `AppBootstrap` 取代；外部独占资源迁移、配置 schema、可信 root owner 校验、异步启动超时监管仍属于 H03/H08，不能把原型用于第三方任意代码。
 
 ## 打包与性能证据
 
@@ -192,7 +192,7 @@ H03 是固定第一方 bundle 的组合准入，不开放任意 host plugin 配�
 
 结构化结果见 [H03/H04 验证记录](research/harness-h03-h04-validation.json)。仅记录本机 Node 22.23.4 / pnpm 9.12.0 / macOS arm64 实测；Linux 内核与其他文件系统仍以 CI 为准。没有改 Rust，未重跑 cargo。
 
-## 回滚与下一步
+## 回滚与下一步（写于 v0.5.0）
 
 H03/H04 已接入当前入口；完整插件化 backend 默认切换仍未发生。回滚前停止当前 host，保留 sessions-v2，使用旧 native 文件继续旧版；v2 后续追加不会倒灌。无效 profile 修复或显式恢复 last-good，不自动选择更宽权限。H01 强制执行边界不可通过架构回滚关闭；用户 worktree 不参与存储清理。
 
@@ -313,7 +313,7 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 | slash              | 会话测试沿用；命令本身没有改动                                                                          |
 | 共用 profile       | 已实现。启动配置层由 `loadWorkspaceConfig` 给出，命令行标志只能收紧                                     |
 | 启动失败与关闭     | 已实现。失败时按相反次序收尾并抛出原错误，不留 MCP 进程（`runtime/compose.test.ts`）                    |
-| core facade 收缩   | 未做，留给 H14 与旧组装代码一起清理                                                                     |
+| core facade 收缩   | 已在 H14 完成                                                                                           |
 
 顺带发现：提醒与自定义子代理以变量名动态导入，不在任何发布包里。已改为普通导入，并由 `scripts/bundled-imports.test.ts` 防止再次发生。
 
@@ -415,6 +415,79 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 | release profile、canary | 不做两套 runtime 并存的灰度：旧的执行路径已在 H09 合并，没有可以并行的第二套。改用升降级演练保证可以退回                                                                                    |
 | 真实模型任务            | 未做，需要用户的密钥与费用                                                                                                                                                                  |
 | 打好的 Mac 安装包       | 未做。许可证文件与无系统 Node 的检查已写进 `scripts/verify-mac-runtime.mjs`，在发布流程里执行                                                                                               |
+
+## H14：清理与结案（2026-12-28）
+
+决策见 [ADR 0028](adr/0028-one-path.md)，给改代码的人的说明见 [`@deepcode/core`](core-api.md)。
+
+| 验收项             | 状态与证据                                                                                                                                                     |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 禁止导入扫描       | 已实现。`scripts/check-architecture.mjs` 是 `pnpm lint` 的一部分，提交前与 CI 都执行；每条规则都有一个会让它失败的测试（`scripts/check-architecture.test.ts`） |
+| 重复的组装与执行器 | 已删除。组装只在 `runtime/compose.ts`，工具只由 `runtime/tool-execution.ts` 调用，后者由检查按类型保证                                                         |
+| 旧路径零生产调用   | 已实现。只有测试在用的旧函数删去，core 的导出从 648 个名字减到约 220 个                                                                                        |
+| 只读 adapter 保留  | 保留。0.4.x、桌面端旧格式与 `canonical-v1` 仍可读取和导入；旧格式的写入代码移到测试里。桌面端 Rust 里的改名、归档、删除也已去掉                                |
+| 矩阵签收           | 见下面两张表。没有证据的写明“未做”                                                                                                                             |
+| 用户文档           | 已更新。改正两个写在文档里却不起作用的环境变量，以及 `apiKeyHelper` 的说明；`pnpm docs:check` 现在检查文档之间的每个链接与标题                                 |
+| 观察期             | 未到。方案要求发布后观察两个正式版本，再删除旧格式的读取。目前没有删除计划                                                                                     |
+
+### 每个工作包：PR、证据与没有做的部分
+
+证据所在的测试与命令见各工作包自己的一节。所有 PR 依次叠放，都还没有合并。
+
+| 工作包  | PR                                                                                                                                                                                                                 | 没有做的部分与原因                                            |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| H00–H04 | [#297](https://github.com/oratis/deepcode/pull/297)，已随 v0.5.0 发布                                                                                                                                              | —                                                             |
+| H05     | [#312](https://github.com/oratis/deepcode/pull/312)、[#313](https://github.com/oratis/deepcode/pull/313)                                                                                                           | Claude SDK 引擎的请求不能重建：它的会话是私有的               |
+| H06     | [#315](https://github.com/oratis/deepcode/pull/315)                                                                                                                                                                | 内置工具不做成内核插件（ADR 0015）；真实模型没有实测          |
+| H07     | [#311](https://github.com/oratis/deepcode/pull/311)                                                                                                                                                                | 不以 Cordis 插件承载 MCP、技能与 hook；它们是普通类，边界相同 |
+| H08     | [#309](https://github.com/oratis/deepcode/pull/309)、[#310](https://github.com/oratis/deepcode/pull/310)                                                                                                           | VS Code 不跨轮保留 shell，也没有回退入口                      |
+| H09     | [#314](https://github.com/oratis/deepcode/pull/314)                                                                                                                                                                | —                                                             |
+| H10     | [#316](https://github.com/oratis/deepcode/pull/316)                                                                                                                                                                | 共享 UI 插槽（ADR 0016）                                      |
+| H11     | [#317](https://github.com/oratis/deepcode/pull/317)、[#318](https://github.com/oratis/deepcode/pull/318)、[#319](https://github.com/oratis/deepcode/pull/319)                                                      | 没有在真实的 Zed、JetBrains 与 VS Code 窗口里运行过           |
+| H12     | [#320](https://github.com/oratis/deepcode/pull/320)、[#321](https://github.com/oratis/deepcode/pull/321)、[#322](https://github.com/oratis/deepcode/pull/322)、[#323](https://github.com/oratis/deepcode/pull/323) | 界面插槽只有卡片；插件市场的签名与吊销没有接通                |
+| H13     | [#330](https://github.com/oratis/deepcode/pull/330)                                                                                                                                                                | 真实模型任务、打好的 Mac 安装包；不做两套 runtime 并存的灰度  |
+| H14     | [#331](https://github.com/oratis/deepcode/pull/331)                                                                                                                                                                | 两个版本的观察期                                              |
+
+借鉴方案的四期在 [#303](https://github.com/oratis/deepcode/pull/303)–[#308](https://github.com/oratis/deepcode/pull/308)、[#324](https://github.com/oratis/deepcode/pull/324)–[#329](https://github.com/oratis/deepcode/pull/329)，状态见[借鉴方案](DSH_ADOPTION_PLAN.md)与上面“多代理协作”一节。
+
+### 方案第 10 节的验收矩阵
+
+路径省略 `packages/core/src/`。
+
+| 边界      | 主要证据                                                                                                                                                                 | 缺口                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
+| 插件图    | `packages/kernel/src/index.test.ts`、`runtime/bootstrap.test.ts`                                                                                                         | —                                          |
+| 安全      | `runtime/tool-execution.test.ts`、`runtime/tool-runner.test.ts`、`sandbox/attacks.test.ts`、`plugins/runtime/subprocess.test.ts`、`apps/server/src/web-approver.test.ts` | —                                          |
+| 文件/进程 | `runtime/tool-runner.test.ts`（硬链接、审批后换掉路径）、`runtime/lifecycle-regressions.test.ts`、`runtime/owned-work.test.ts`                                           | —                                          |
+| 上下文    | `sessions/requests.test.ts`、`compaction/prune.test.ts`、`runtime/steering.test.ts`                                                                                      | 用真实模型跑长任务                         |
+| 会话      | `sessions/journal.test.ts`、`runtime/journal-boundary.test.ts`、`sessions/compaction.test.ts`、`pnpm rehearse:upgrade`                                                   | 磁盘写满只以注入的错误验证，没有真的写满   |
+| 任务      | `runtime/owned-work.test.ts`、`tasks/manager.test.ts`、`cron/index.test.ts`、`apps/server/src/session-jobs.test.ts`                                                      | —                                          |
+| 客户端    | `apps/cli/src/entry-points.test.ts`、`apps/desktop/e2e/web-host.spec.ts`、`apps/vscode/src/chat-panel.test.ts`                                                           | 真实的编辑器窗口与手机                     |
+| 生态      | `plugins/install.test.ts`、`plugins/runtime/program.test.ts`、`apps/desktop/e2e/plugins.spec.ts`                                                                         | —                                          |
+| 分发      | `pnpm release:check`、CLI 的 `package:check`、`scripts/verify-mac-runtime.mjs`                                                                                           | Mac 安装包只在发布流程里构建，本次没有执行 |
+
+### 方案第 11 节的完成定义
+
+| 要求                                       | 结论                                                                                                                 |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| 所有入口同一 bootstrap/profile             | 成立                                                                                                                 |
+| 所有领域完成插件迁移                       | **没有照做。** 模型、服务商、引擎、工具、MCP 都是登记制，但不是 Cordis 插件；理由见 ADR 0015。用户看到的能力没有差别 |
+| 一个工具执行实现，重复的已删除             | 成立，由检查保证                                                                                                     |
+| 一份 durable journal，演练通过，旧数据保留 | 成立                                                                                                                 |
+| 各客户端符合各自矩阵，插件从编写到卸载闭环 | 自动测试范围内成立；真实编辑器、手机与安装包未验收                                                                   |
+| 限制、性能、许可、文档与质量门             | 成立；真实模型未验收                                                                                                 |
+
+### 等待决定：写了一半、从未接通的功能
+
+它们没有生产代码在用，也不是重复实现，所以没有删除。`scripts/check-architecture.mjs` 把它们单独列出。
+
+| 功能                                           | 现状                         | 要接通还差什么                                 |
+| ---------------------------------------------- | ---------------------------- | ---------------------------------------------- |
+| 状态栏命令（`statusLine`，`StatusLineRunner`） | 设置能写，没有任何效果       | CLI 里的显示；命令要经过沙箱，现在的写法不经过 |
+| 看图（`vision/`）                              | 接口与一个 OpenAI 兼容实现   | 选定收图片的模型，并说明图片会发给谁           |
+| 插件市场（`plugins/marketplace.ts`）           | 解析、签名与吊销有代码和测试 | 一份真实的目录、签名用的密钥由谁保管           |
+| 触发器说明（`describeTrigger` 等）             | 只有测试在用                 | 在 `deepcode cron list` 里显示，写入任务时检查 |
+| `packages/shared-ui`                           | 两组颜色常量，没有人导入     | 可以整个删去，需要改 lockfile                  |
 
 ## 多代理协作（借鉴方案第 3 期，2026-12-27）
 

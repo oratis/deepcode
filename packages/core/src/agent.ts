@@ -1019,5 +1019,3 @@ async function runAgentInner(
 
   return finish('max_turns');
 }
-
-export const AGENT_MODULE_VERSION = '0.1.0';

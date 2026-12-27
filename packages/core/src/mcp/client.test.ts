@@ -12,7 +12,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   capMcpOutput,
-  connectAllMcpServers,
   connectMcpServer,
   expandMcpResourceRefs,
   getMcpPrompt,
@@ -197,67 +196,6 @@ describe('MCP client', () => {
     } finally {
       await handle.close();
     }
-  }, 20_000);
-
-  it('connectAllMcpServers continues on individual failures', async () => {
-    const goodScript = await writeFakeServer(tmp, 'good', [
-      {
-        name: 't',
-        description: 'd',
-        inputSchema: { type: 'object', properties: {} },
-      },
-    ]);
-    const result = await connectAllMcpServers({
-      good: { command: 'node', args: [goodScript] },
-      broken: { command: 'no-such-command-xyzabc' },
-    });
-    expect(result.handles).toHaveLength(1);
-    expect(result.handles[0]?.serverName).toBe('good');
-    expect(result.errors).toHaveLength(1);
-    expect(result.errors[0]?.serverName).toBe('broken');
-    await result.handles[0]?.close();
-  }, 20_000);
-
-  it('honors disabled list', async () => {
-    const script = await writeFakeServer(tmp, 's', [
-      {
-        name: 't',
-        description: 'd',
-        inputSchema: { type: 'object', properties: {} },
-      },
-    ]);
-    const result = await connectAllMcpServers(
-      { s: { command: 'node', args: [script] } },
-      { disabled: ['s'] },
-    );
-    expect(result.handles).toHaveLength(0);
-    expect(result.errors).toHaveLength(0);
-  });
-
-  it('honors enabledOnly list (M3c equivalent of enabledMcpjsonServers)', async () => {
-    const script1 = await writeFakeServer(tmp, 's1', [
-      {
-        name: 't',
-        description: 'd',
-        inputSchema: { type: 'object', properties: {} },
-      },
-    ]);
-    const script2 = await writeFakeServer(tmp, 's2', [
-      {
-        name: 't',
-        description: 'd',
-        inputSchema: { type: 'object', properties: {} },
-      },
-    ]);
-    const result = await connectAllMcpServers(
-      {
-        s1: { command: 'node', args: [script1] },
-        s2: { command: 'node', args: [script2] },
-      },
-      { enabledOnly: ['s1'] },
-    );
-    expect(result.handles.map((h) => h.serverName)).toEqual(['s1']);
-    await result.handles[0]?.close();
   }, 20_000);
 
   it('rejects a server config with neither command nor url', async () => {

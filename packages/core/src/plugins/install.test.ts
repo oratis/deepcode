@@ -6,14 +6,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gitSpawnEnv } from '../util/git-env.js';
-import {
-  installFromGithub,
-  installFromNpm,
-  installFromSpec,
-  preparePlugin,
-  rollbackPlugin,
-  uninstallPlugin,
-} from './install.js';
+import { preparePlugin, rollbackPlugin, uninstallPlugin } from './install.js';
+import { installFromSpec } from './install.test-util.js';
 import {
   discoverPlugins,
   loadTrustState,
@@ -436,17 +430,10 @@ describe('installing a plugin', () => {
   });
 
   it('gives Git and npm nothing that they would take for an option, a script or a path', async () => {
-    for (const spec of ['gh:a', 'gh:-a/b', 'gh:a/..', 'gh:a/b@--upload-pack=x', 'gh:a/b/c', 'x'])
-      await expect(installFromGithub(spec, { home }), spec).rejects.toThrow('Invalid GitHub spec');
-    for (const spec of [
-      './dir@npm',
-      '--x@npm',
-      'git+https://x/y@npm',
-      'a/b/c@npm',
-      '../a@npm',
-      'x',
-    ])
-      await expect(installFromNpm(spec, { home }), spec).rejects.toThrow('Invalid npm spec');
+    for (const spec of ['gh:a', 'gh:-a/b', 'gh:a/..', 'gh:a/b@--upload-pack=x', 'gh:a/b/c'])
+      await expect(installFromSpec(spec, { home }), spec).rejects.toThrow('Invalid GitHub spec');
+    for (const spec of ['./dir@npm', '--x@npm', 'git+https://x/y@npm', 'a/b/c@npm', '../a@npm'])
+      await expect(installFromSpec(spec, { home }), spec).rejects.toThrow('Invalid npm spec');
   });
 });
 

@@ -42,7 +42,6 @@ export type {
 
 export {
   wirePlugins,
-  hasInstalledPlugins,
   type WirePluginsOpts,
   type WiredPlugin,
   type WireResult,
@@ -50,18 +49,12 @@ export {
 } from './wireup.js';
 
 export {
-  installFromGithub,
-  installFromNpm,
-  installFromSpec,
-  installLocal,
   preparePlugin,
   rollbackPlugin,
   uninstallPlugin,
-  type InstallOptions,
   type PluginCandidate,
   type PluginInstallOptions,
   type PluginWarning,
-  type RemoteInstallOpts,
 } from './install.js';
 
 export { listPlugins, preparePluginUpdate, type ListedPlugin } from './installed.js';

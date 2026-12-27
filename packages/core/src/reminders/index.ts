@@ -202,17 +202,3 @@ const BLOCKS = /^(<system-reminder>[\s\S]*?<\/system-reminder>\s*)+/;
 export function withoutReminders(text: string): string {
   return text.replace(BLOCKS, '');
 }
-
-/**
- * Convenience: format reminders to be appended to the front of the user
- * message text. Returns the original text unchanged if no reminders fire.
- */
-export async function prependReminders(
-  userMessage: string,
-  ctx: ReminderContext,
-  opts?: ReminderOptions,
-): Promise<string> {
-  const block = await buildSystemReminders(ctx, opts);
-  if (!block) return userMessage;
-  return `${block}\n\n${userMessage}`;
-}

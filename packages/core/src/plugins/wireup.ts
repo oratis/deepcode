@@ -206,17 +206,3 @@ function hookCommand(command: string, context: HookContext, pluginRoot: string):
   });
   return `printf '%s' ${quote(payload)} | /usr/bin/env ${assignments.join(' ')} /bin/sh -c ${quote(command)}`;
 }
-
-/**
- * Sanity helper exposed for tests / tools: returns whether a plugin dir is
- * present without spawning anything.
- */
-export async function hasInstalledPlugins(home?: string, directory?: string): Promise<boolean> {
-  const root = directory ? `${directory}/plugins` : `${home ?? homedir()}/.deepcode/plugins`;
-  try {
-    const entries = await fs.readdir(root);
-    return entries.some((e) => !e.startsWith('.'));
-  } catch {
-    return false;
-  }
-}

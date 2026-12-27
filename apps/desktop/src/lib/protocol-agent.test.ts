@@ -539,7 +539,7 @@ describe('thread removal', () => {
   it('archives through the protocol', async () => {
     const transport = new FakeTransport();
     const agent = new DesktopProtocolAgent(transport, () => undefined);
-    expect(await agent.archiveThread('thread-1')).toBe(true);
+    await agent.archiveThread('thread-1');
     expect(transport.requests).toContainEqual({
       method: 'thread/archive',
       params: { threadId: 'thread-1' },
@@ -549,16 +549,15 @@ describe('thread removal', () => {
   it('deletes through the protocol', async () => {
     const transport = new FakeTransport();
     const agent = new DesktopProtocolAgent(transport, () => undefined);
-    expect(await agent.deleteThread('thread-1')).toBe(true);
+    await agent.deleteThread('thread-1');
     expect(transport.requests).toContainEqual({
       method: 'thread/delete',
       params: { threadId: 'thread-1' },
     });
   });
 
-  it('reports false — not an exception — when the server cannot manage threads', async () => {
-    // The caller falls back to the local writer on false. Throwing would make a
-    // sidecar that predates the method look like a delete that failed.
+  it('says so when the server cannot manage threads', async () => {
+    // Nothing else may change a session, so there is nothing to fall back to.
     const transport = new FakeTransport();
     const original = transport.connect.bind(transport);
     transport.connect = async () => {
@@ -566,7 +565,11 @@ describe('thread removal', () => {
       return { ...init, capabilities: { ...init.capabilities, threadManagement: false } };
     };
     const agent = new DesktopProtocolAgent(transport, () => undefined);
-    expect(await agent.deleteThread('thread-1')).toBe(false);
+    for (const change of [
+      () => agent.archiveThread('thread-1'),
+      () => agent.deleteThread('thread-1'),
+    ])
+      await expect(change()).rejects.toThrow('This version of the app-server cannot');
     expect(transport.requests).toHaveLength(0);
   });
 });

@@ -7,7 +7,7 @@ import type { StoredMessage } from '../types.js';
 import { inspectSession, inspectSessions } from './inspect.js';
 import { SessionManager } from './manager.js';
 import { captureSnapshot } from './snapshots.js';
-import { appendMessage, writeMeta } from './storage.js';
+import { appendMessage, writeMeta } from './legacy.test-util.js';
 
 let directory: string;
 let manager: SessionManager;

@@ -6,12 +6,8 @@ import type { DeepCodeSettings } from '../config/types.js';
 import { DirectoryTrustStore } from '../config/trust-store.js';
 import { McpConnections } from '../mcp/connections.js';
 import { alive, fakeServers, type FakeServers } from '../mcp/fake-server.test-util.js';
-import {
-  computeSourceHash,
-  installLocal,
-  loadTrustState,
-  saveTrustState,
-} from '../plugins/index.js';
+import { computeSourceHash, loadTrustState, saveTrustState } from '../plugins/index.js';
+import { installFromSpec } from '../plugins/install.test-util.js';
 import { PluginSubprocess } from '../plugins/runtime/subprocess.js';
 import type { Provider } from '../providers/types.js';
 import { openRuntime, resolveEffort, type Runtime, type RuntimeOptions } from './compose.js';
@@ -180,7 +176,7 @@ describe('a runtime', () => {
     await file(join(source, 'package.json'), '{"type":"module"}');
     const code = 'export default { tools: { hello: ({ who }) => `Hello, ${who}` } };';
     await file(join(source, 'index.js'), code);
-    await installLocal({ sourcePath: source, home: root });
+    await installFromSpec(source, { home: root });
 
     let said = '';
     const caller: Provider = {

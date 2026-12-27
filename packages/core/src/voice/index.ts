@@ -127,18 +127,6 @@ export function parseWhisperOutput(raw: string): string {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// Stub provider — returns empty transcript. Useful in tests + when no
-// engine is configured.
-// ──────────────────────────────────────────────────────────────────────────
-
-export class StubVoiceProvider implements VoiceProvider {
-  readonly name = 'stub';
-  async transcribe(): Promise<VoiceTranscript> {
-    return { text: '', latencyMs: 0 };
-  }
-}
-
-// ──────────────────────────────────────────────────────────────────────────
 // Setup detection — is whisper.cpp + a model installed and configured?
 // ──────────────────────────────────────────────────────────────────────────
 

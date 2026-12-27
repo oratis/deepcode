@@ -354,20 +354,6 @@ export function isCronDue(schedule: string, date: Date): boolean {
   return true;
 }
 
-/**
- * Enabled jobs due to run at `now`.
- *
- * Synchronous and cron-only. Kept because it is the shape every existing caller
- * and test uses, and because a clock trigger needs nothing but the clock — but
- * a job with a non-cron trigger is not decidable here, so it is skipped rather
- * than guessed at. Use `dueJobsWithTriggers` to evaluate all of them.
- */
-export function dueJobs(jobs: CronJob[], now: Date): CronJob[] {
-  return jobs.filter(
-    (j) => j.enabled && resolveTrigger(j).kind === 'cron' && isCronDue(j.schedule, now),
-  );
-}
-
 export interface DueJob {
   job: CronJob;
   verdict: TriggerVerdict;

@@ -2,7 +2,7 @@
   "name": "@deepcode/core",
   "version": "0.0.0",
   "private": true,
-  "description": "DeepCode kernel \u2014 agent loop, providers, tools, MCP, sandbox, harness (UI-agnostic)",
+  "description": "DeepCode kernel — agent loop, providers, tools, MCP, sandbox, harness (UI-agnostic)",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -13,25 +13,9 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./dist/agent.js": {
-      "types": "./dist/agent.d.ts",
-      "import": "./dist/agent.js"
-    },
-    "./dist/providers/deepseek.js": {
-      "types": "./dist/providers/deepseek.d.ts",
-      "import": "./dist/providers/deepseek.js"
-    },
-    "./dist/providers/model-metadata.js": {
-      "types": "./dist/providers/model-metadata.d.ts",
-      "import": "./dist/providers/model-metadata.js"
-    },
     "./dist/providers/pricing.js": {
       "types": "./dist/providers/pricing.d.ts",
       "import": "./dist/providers/pricing.js"
-    },
-    "./dist/types.js": {
-      "types": "./dist/types.d.ts",
-      "import": "./dist/types.js"
     },
     "./dist/keybindings/vim.js": {
       "types": "./dist/keybindings/vim.d.ts",
@@ -61,37 +45,13 @@
       "types": "./dist/sessions/index.d.ts",
       "import": "./dist/sessions/index.js"
     },
-    "./tools": {
-      "types": "./dist/tools/index.d.ts",
-      "import": "./dist/tools/index.js"
-    },
-    "./hooks": {
-      "types": "./dist/hooks/index.d.ts",
-      "import": "./dist/hooks/index.js"
-    },
-    "./harness": {
-      "types": "./dist/harness/index.d.ts",
-      "import": "./dist/harness/index.js"
-    },
-    "./memory": {
-      "types": "./dist/memory/index.d.ts",
-      "import": "./dist/memory/index.js"
-    },
     "./mcp": {
       "types": "./dist/mcp/index.d.ts",
       "import": "./dist/mcp/index.js"
     },
-    "./output-styles": {
-      "types": "./dist/output-styles/index.d.ts",
-      "import": "./dist/output-styles/index.js"
-    },
     "./plugins": {
       "types": "./dist/plugins/index.d.ts",
       "import": "./dist/plugins/index.js"
-    },
-    "./skills": {
-      "types": "./dist/skills/index.d.ts",
-      "import": "./dist/skills/index.js"
     },
     "./skills/*": "./skills/*",
     "./package.json": "./package.json",

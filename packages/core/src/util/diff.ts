@@ -76,8 +76,3 @@ function naiveDiff(a: string[], b: string[]): DiffLine[] {
   b.forEach((text, i) => out.push({ kind: 'add', oldNo: null, newNo: i + 1, text }));
   return out;
 }
-
-/** True when a diff has at least one add/del (i.e. the two revisions differ). */
-export function hasChanges(lines: DiffLine[]): boolean {
-  return lines.some((l) => l.kind !== 'ctx');
-}

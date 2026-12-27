@@ -1,5 +1,5 @@
-import { readFileSync, existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import process from 'node:process';
 
 const root = resolve(import.meta.dirname, '..');
@@ -81,6 +81,49 @@ if (!packageJson.scripts?.['release:check']) {
 for (const workflow of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
   if (!read(workflow).includes('pnpm release:check')) {
     failures.push(`${workflow}: must enforce pnpm release:check`);
+  }
+}
+
+// Links between the documents: the file is there, and so is the heading.
+const SKIP = new Set(['node_modules', 'dist', 'dist-sidecar', 'target', '.git', '.claude']);
+const documents = (folder) =>
+  readdirSync(resolve(root, folder), { withFileTypes: true }).flatMap((entry) => {
+    const path = folder ? `${folder}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) return SKIP.has(entry.name) ? [] : documents(path);
+    return entry.name.endsWith('.md') ? [path] : [];
+  });
+const withoutCode = (body) => body.replace(/^(```|~~~)[^]*?^\1/gm, '');
+
+/** The anchors that GitHub makes of the headings. */
+const anchors = new Map();
+function anchorsOf(path) {
+  if (!anchors.has(path)) {
+    const seen = new Map();
+    const found = withoutCode(readFileSync(path, 'utf8')).matchAll(/^#{1,6} +(.+?) *$/gm);
+    const names = [...found].map(([, heading]) => {
+      const name = heading
+        .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\p{M}\p{Pc}\- ]/gu, '')
+        .replaceAll(' ', '-');
+      const count = seen.get(name) ?? 0;
+      seen.set(name, count + 1);
+      return count ? `${name}-${count}` : name;
+    });
+    anchors.set(path, new Set(names));
+  }
+  return anchors.get(path);
+}
+
+for (const document of documents('')) {
+  const body = withoutCode(read(document)).replace(/`[^`\n]*`/g, '');
+  for (const [, link] of body.matchAll(/\]\(([^)\s]+)(?: "[^"]*")?\)/g)) {
+    if (/^[a-z]+:/.test(link)) continue;
+    const [path, anchor] = link.split('#').map(decodeURIComponent);
+    const target = resolve(root, path ? resolve(root, dirname(document), path) : document);
+    if (!existsSync(target)) failures.push(`${document}: links to ${link}, which does not exist`);
+    else if (anchor && target.endsWith('.md') && !anchorsOf(target).has(anchor))
+      failures.push(`${document}: links to ${link}, but there is no such heading`);
   }
 }
 
