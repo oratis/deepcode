@@ -59,6 +59,7 @@ const SUBCOMMANDS = [
   'mcp',
   'app-server',
   'web',
+  'acp',
   'trust',
   'plugins',
   'skills',

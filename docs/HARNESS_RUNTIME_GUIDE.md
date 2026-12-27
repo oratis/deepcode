@@ -13,7 +13,7 @@ deepcode -p "解释这个项目" --profile headless
 deepcode app-server --profile desktop
 ```
 
-当前支持 `interactive`、`headless`、`app-server`、`desktop`、`editor`、`web`，共享固定的 `base-coding` bundle。CLI 和 headless 分别默认选前两项；普通 app-server 默认选 `app-server`；Tauri/VS Code 分发入口分别显式选择 `desktop`/`editor`。profile 不替代模型/provider 配置或定时任务 profile，也不隐式改变审批模式。
+当前支持 `interactive`、`headless`、`app-server`、`desktop`、`editor`、`web`、`acp`，共享固定的 `base-coding` bundle。CLI 和 headless 分别默认选前两项；普通 app-server 默认选 `app-server`；Tauri/VS Code 分发入口分别显式选择 `desktop`/`editor`。profile 不替代模型/provider 配置或定时任务 profile，也不隐式改变审批模式。
 
 加载顺序：bundle 默认 → `<data>/profiles/<name>.json` → `<data>/runtime-profile.json` → **已信任** workspace 的 `.deepcode/runtime-profile.json` → host 显式 startup 层。CLI 默认 data 为 `~/.deepcode`；app-server 使用自己的 data 目录。
 

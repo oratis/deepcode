@@ -144,6 +144,11 @@ export interface ApprovalRequestedEvent {
   toolName: string;
   reason: string;
   /**
+   * The tool call it is about. Absent from earlier servers. A client has not
+   * heard of the calls that a sub-agent makes, so it may not know this one.
+   */
+  itemId?: string;
+  /**
    * The permission rule that "always" would store for this project. Absent when
    * the call cannot be allowed for good. Show it, and send it back with the
    * decision: `always` without the same rule allows this one call only.

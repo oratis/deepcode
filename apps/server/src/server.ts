@@ -70,6 +70,8 @@ export interface TurnExecutionArgs {
     toolName: string,
     reason: string,
     rule?: string,
+    /** Of the tool call it is about. */
+    itemId?: string,
   ) => Promise<'allow' | 'deny' | 'always'>;
   requestUserInput: (request: {
     question: string;
@@ -695,8 +697,8 @@ export class AppServer {
             usage,
           });
         },
-        requestApproval: (toolName, reason, rule) =>
-          this.requestApproval(traceId, thread.id, turn.id, toolName, reason, rule),
+        requestApproval: (toolName, reason, rule, itemId) =>
+          this.requestApproval(traceId, thread.id, turn.id, toolName, reason, rule, itemId),
         requestUserInput: (request) => this.requestUserInput(traceId, thread.id, turn.id, request),
       });
       if (controller.signal.aborted) {
@@ -771,6 +773,7 @@ export class AppServer {
     toolName: string,
     reason: string,
     rule?: string,
+    itemId?: string,
   ): Promise<'allow' | 'deny' | 'always'> {
     const requestId = this.nextInteractionId();
     const response = new Promise<'allow' | 'deny' | 'always'>((resolve) => {
@@ -790,6 +793,7 @@ export class AppServer {
       requestId,
       toolName,
       reason,
+      ...(itemId !== undefined && { itemId }),
       rule,
     });
     this.attention?.approval(requestId, turnId, this.now(), toolName, reason, rule);

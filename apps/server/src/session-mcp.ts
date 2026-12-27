@@ -25,12 +25,26 @@ interface Configured {
 
 export class SessionMcp {
   readonly #sessions = new Map<string, { cwd: string; connections: McpConnections }>();
+  readonly #offered = new Map<string, Record<string, McpServerConfig>>();
 
   constructor(
     /** The DeepCode data directory. */
     private readonly directory: string,
     private readonly changed: (threadId: string) => void,
   ) {}
+
+  /**
+   * Servers that the client brings for this session. In memory only, since they
+   * can have secrets in them. Not reachable from the protocol: a server runs
+   * outside the sandbox, and only the program that started us may ask for one.
+   */
+  offer(threadId: string, servers: Record<string, McpServerConfig>): void {
+    this.#offered.set(threadId, servers);
+  }
+
+  offered(threadId: string): Record<string, McpServerConfig> | undefined {
+    return this.#offered.get(threadId);
+  }
 
   /** For a turn of this session. */
   of(threadId: string, cwd: string): McpConnections {
@@ -54,7 +68,7 @@ export class SessionMcp {
       return { servers: (await this.#configured(requiredString(params, 'cwd'))).servers };
     const threadId = requiredId(params, 'threadId');
     const cwd = await cwdOf(threadId);
-    const { use, servers } = await this.#configured(cwd);
+    const { use, servers } = await this.#configured(cwd, this.offered(threadId));
     if (method === 'mcp/reconnect') {
       const name = requiredString(params, 'server');
       const config = Object.hasOwn(use, name) ? use[name] : undefined;
@@ -84,7 +98,7 @@ export class SessionMcp {
   }
 
   /** As a turn in this folder would see it, and what it would leave out. */
-  async #configured(cwd: string): Promise<Configured> {
+  async #configured(cwd: string, offered?: Record<string, McpServerConfig>): Promise<Configured> {
     const { directory } = this;
     const loaded = await loadSettings({ cwd, directory });
     const trust = await new DirectoryTrustStore({ directory }).statusFor(cwd);
@@ -94,8 +108,12 @@ export class SessionMcp {
         ? {}
         : (await collectPluginContributions({ directory, disabled: settings.disabledPlugins }))
             .mcpServers;
-    const { use, off, plugins } = selectMcpServers(settings, contributed);
-    const all: Record<string, McpServerConfig> = { ...contributed, ...settings.mcpServers };
+    const { use, off, plugins } = selectMcpServers(settings, contributed, offered);
+    const all: Record<string, McpServerConfig> = {
+      ...contributed,
+      ...settings.mcpServers,
+      ...offered,
+    };
     const row = (name: string, config: McpServerConfig, state: McpServer['state']): McpServer => ({
       ...{ name, source: plugins.includes(name) ? 'plugin' : 'settings', state },
       transport: pickTransportKind(config) ?? undefined,
@@ -112,6 +130,7 @@ export class SessionMcp {
   async forget(threadId: string): Promise<void> {
     const session = this.#sessions.get(threadId);
     this.#sessions.delete(threadId);
+    this.#offered.delete(threadId);
     await session?.connections.close();
   }
 

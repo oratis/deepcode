@@ -82,8 +82,13 @@ export class RuntimeHostExecutor implements TurnExecutor {
     const mode: Mode = modeExplicit ? requestedMode : 'default';
     const reviewAction = readReviewAction(args.input.reviewAction);
     const interactionItems: TurnExecutionItem[] = [];
-    const requestApproval = async (toolName: string, reason: string, rule?: string) => {
-      const decision = await args.requestApproval(toolName, reason, rule);
+    const requestApproval = async (
+      toolName: string,
+      reason: string,
+      rule?: string,
+      callId?: string,
+    ) => {
+      const decision = await args.requestApproval(toolName, reason, rule, callId);
       interactionItems.push({
         type: 'approval',
         payload: { toolName, decision, reason },
@@ -144,7 +149,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
           : undefined,
         persistSessionMessages: false,
         shells: this.options.shells?.(args.thread.id),
-        approval: async (toolName, input, verdict) => {
+        approval: async (toolName, input, verdict, callId) => {
           // An allow rule only answers the question the mode asks. One from an
           // ask rule, the file contract or a hook would come back every time.
           const rule =
@@ -159,6 +164,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
             toolName,
             approvalReason(toolName, input, verdict.reason),
             rule,
+            callId,
           );
           if (decision === 'always' && rule) {
             granted.push(rule);

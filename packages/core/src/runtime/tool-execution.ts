@@ -314,7 +314,7 @@ export class ToolExecutionService {
             this.approvalBlocked ||= this.options.onApprovalRequired === 'abort';
           } else if (verdict.decision === 'ask' && this.options.approval) {
             await this.journal('approval.requested', id, { name, input: call.input });
-            const decision = await this.waitApproval(name, call.input, verdict, signal);
+            const decision = await this.waitApproval(name, call.input, verdict, signal, id);
             await this.journal('approval.decided', id, { name, decision });
             allowed = decision === true || decision === 'always';
           }
@@ -336,6 +336,7 @@ export class ToolExecutionService {
     input: Record<string, unknown>,
     verdict: DispatchVerdict,
     signal: AbortSignal,
+    id: string,
   ) {
     return new Promise<boolean | 'always'>((resolve, reject) => {
       const abort = () => finish(false);
@@ -348,7 +349,7 @@ export class ToolExecutionService {
       Promise.resolve()
         .then(() => {
           this.check(signal);
-          return this.options.approval!(name, input, verdict);
+          return this.options.approval!(name, input, verdict, id);
         })
         .then(finish, (error: unknown) => {
           signal.removeEventListener('abort', abort);
@@ -456,6 +457,7 @@ export class ToolExecutionService {
         request.input,
         { decision: 'ask', source: 'permission', reason: request.reason },
         signal,
+        id,
       );
       await this.journal('approval.decided', id, { name: PAYMENT_ACTION, decision });
       this.check(signal);

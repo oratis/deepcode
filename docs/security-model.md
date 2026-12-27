@@ -211,6 +211,15 @@ that reject the backend credential path; all workspace mutations use the version
 
 What this does not protect against: whoever has the token acts as you, and a browser extension that may read all pages can read it. The page is not encrypted, which only matters if you forward the port over something other than an encrypted connection.
 
+### Editors
+
+`deepcode acp` is started by an editor and answers to it. The editor shows what DeepCode asks for, so:
+
+- Only an option that DeepCode offered for this very call allows it. An error, an answer it doesn't know, a cancelled turn or a closed editor count as a no.
+- An editor that is set to allow everything does allow everything DeepCode asks for. `deny` rules, the file contract and the sandbox apply all the same.
+- API keys don't go through the editor.
+- MCP servers that the editor brings run as you and outside the sandbox, like those in your settings, also in a folder you haven't trusted in DeepCode: the editor decides which ones it sends. DeepCode keeps them in memory only. No other client can bring servers.
+
 ### Layer 0 — Trust store
 
 First time DeepCode opens a folder, you're asked **"Do you trust this

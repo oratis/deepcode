@@ -59,6 +59,8 @@ deepcode --model deepseek-v4-pro --effort high
   —— 变更账本：每次改动配上驱动它的请求和可回滚的检查点。
 - [`deepcode web`](https://github.com/oratis/deepcode/blob/main/docs/web.md)
   —— 在本机浏览器里查看会话、处理审批、发消息。只监听本机，凭启动时打印的令牌进入。
+- [`deepcode acp`](https://github.com/oratis/deepcode/blob/main/docs/acp.md)
+  —— 作为代理接入 Zed、JetBrains 等支持 Agent Client Protocol 的编辑器。
 - `deepcode doctor` —— 打印运行时能力声明与契约告警。
 
 ## 关于包名

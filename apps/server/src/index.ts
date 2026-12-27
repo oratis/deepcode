@@ -6,6 +6,7 @@ export * from './stdio.js';
 export * from './run.js';
 export { runWebHost, type RunWebHostOptions } from './run-web.js';
 export { WebHost, type WebHostOptions } from './web-host.js';
+export { runAcpAgent, type RunAcpAgentOptions } from './acp/run.js';
 export * from './client.js';
 export * from './structured-logger.js';
 export * from './diagnostic-export.js';

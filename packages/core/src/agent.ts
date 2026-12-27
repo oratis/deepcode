@@ -56,6 +56,8 @@ export type ApprovalCallback = (
   toolName: string,
   toolInput: Record<string, unknown>,
   verdict: DispatchVerdict,
+  /** Of the tool call, as in the event that announced it. */
+  callId?: string,
 ) => Promise<ApprovalDecision> | ApprovalDecision;
 
 export interface RunAgentOptions {

@@ -9,6 +9,7 @@ import {
   type LoadedSettings,
   type RuntimePayments,
   type McpConnections,
+  type McpServerConfig,
   type ShellRegistry,
 } from '@deepcode/core';
 import { appendAllowMatcher, settingsPaths } from '@deepcode/core/config';
@@ -52,6 +53,10 @@ export function createDefaultTurnExecutor(
     shells?: (threadId: string) => ShellRegistry;
     /** The same for the MCP servers of a session. */
     mcp?: (threadId: string, cwd: string) => McpConnections;
+    /** Servers that this session has besides those in the settings. */
+    mcpServers?: (threadId: string) => Record<string, McpServerConfig> | undefined;
+    /** Tools that the client has no way to serve. Read for each turn. */
+    deniedTools?: () => string[];
     /** The folder with the skills that ship with DeepCode, if this host has it. */
     builtinSkills?: string;
   } = {},
@@ -94,6 +99,8 @@ export function createDefaultTurnExecutor(
         ].join('\n\n'),
         builtinSkills: options.builtinSkills,
         mcp: options.mcp?.(context.threadId, cwd),
+        mcpServers: options.mcpServers?.(context.threadId),
+        deniedTools: options.deniedTools?.(),
         payments: options.payments?.(loaded, directory),
         signal: context.signal,
       });

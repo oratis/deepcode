@@ -124,6 +124,7 @@ try {
   });
 
   await webJourney(bin);
+  await acpJourney(bin);
 
   const settings = join(temporary, 'sdk-settings.json');
   await writeFile(settings, JSON.stringify({ engine: 'claude-sdk' }));
@@ -186,6 +187,7 @@ export function query() {
       'stdio session lifecycle',
       'restart durability',
       'web host and page',
+      'agent for editors',
       'optional SDK absent/present',
     ],
   };
@@ -225,6 +227,37 @@ async function webJourney(bin) {
     });
     assert.equal((await answer.json()).result.threads.length, 1);
     child.kill('SIGINT');
+    assert.equal(await exit, 0);
+  } finally {
+    clearTimeout(late);
+    child.kill('SIGKILL');
+  }
+}
+
+async function acpJourney(bin) {
+  const child = spawn(process.execPath, [bin, 'acp'], {
+    cwd: workspace,
+    env: { ...environment, DEEPSEEK_API_KEY: 'local-packaging-fixture' },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  const exit = new Promise((resolve) => child.once('exit', resolve));
+  const late = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  // Every line has to be a message.
+  const answers = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const call = async (id, method, params) => {
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    const answer = JSON.parse((await answers.next()).value);
+    assert.equal(answer.id, id, JSON.stringify(answer));
+    assert(answer.result, JSON.stringify(answer));
+    return answer.result;
+  };
+  try {
+    const { protocolVersion } = await call(1, 'initialize', { protocolVersion: 1 });
+    assert.equal(protocolVersion, 1);
+    const { sessionId } = await call(2, 'session/new', { cwd: workspace, mcpServers: [] });
+    const { sessions } = await call(3, 'session/list', { cwd: workspace });
+    assert(sessions.some((session) => session.sessionId === sessionId));
+    child.stdin.end();
     assert.equal(await exit, 0);
   } finally {
     clearTimeout(late);

@@ -341,6 +341,7 @@ USAGE
   deepcode scheduler run                Run due scheduled jobs (invoked by launchd)
   deepcode mcp serve                    Expose DeepCode tools as an MCP server (stdio)
   deepcode web [--port <n>]             Your sessions in a browser on this computer
+  deepcode acp                          For editors with the Agent Client Protocol (stdio)
   deepcode app-server                  Run the experimental lifecycle server (JSONL stdio)
   deepcode diagnostics export           Write a redacted app-server support bundle
   deepcode trust [--plan-only]          Trust this directory's project config (hooks/MCP/...)

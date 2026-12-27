@@ -191,6 +191,9 @@ project. It is absent when the call cannot be allowed for good: see
 [the security model](../security-model.md). A client that offers "always" has to show the rule and
 send it back with the decision. `always` with another rule, or without one, allows this call only.
 
+`itemId` is the tool call that the approval is about, as in `tool.started`. A sub-agent's calls have no
+`tool.started`, so a client can get an `itemId` that it doesn't know.
+
 `turn/steer` gives a running turn another message of the user: `threadId`, `turnId`, `messageId`,
 which the client chooses, and `text` of at most 100,000 characters. `accepted` says that the turn runs
 and is going to read it. Only the event `turn.steered` says that the model gets it now, with the same

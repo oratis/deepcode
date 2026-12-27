@@ -51,6 +51,7 @@ import { runPluginsCommand, runSkillsCommand } from './list-cmd.js';
 import { runSetupToken } from './setup-token.js';
 import { runCompletion } from './completion.js';
 import { runHooksCommand } from './hooks-cmd.js';
+import { runAcpCommand } from './acp-cmd.js';
 import { runWebCommand, untilInterrupted } from './web-cmd.js';
 import { runWorkspaceCommand } from './workspace-cmd.js';
 
@@ -173,6 +174,15 @@ async function main(): Promise<number> {
       cwd: process.cwd(),
       port: args.port,
       signal: untilInterrupted(),
+      output: process.stdout,
+      errOutput: process.stderr,
+    });
+  }
+  if (args.positional[0] === 'acp') {
+    return runAcpCommand({
+      home: process.env.DEEPCODE_HOME ?? resolve(homedir(), '.deepcode'),
+      signal: untilInterrupted(),
+      input: process.stdin,
       output: process.stdout,
       errOutput: process.stderr,
     });

@@ -90,6 +90,8 @@ export interface RuntimeOptions {
   promptEnd?: string[];
   /** The servers a session keeps between runtimes. Without it they end with this one. */
   mcp?: McpConnections;
+  /** What this session has besides the servers in the settings. Wins over the same name there. */
+  mcpServers?: Record<string, McpServerConfig>;
   /** Of the turn this is for. */
   signal?: AbortSignal;
   /** One line a time about the plugins that were loaded. */
@@ -248,7 +250,7 @@ export async function openRuntime(options: RuntimeOptions): Promise<Runtime> {
 
     part('mcp', ['extensions', 'tools'], async ({ extensions, tools }, atEnd) => {
       // The user's settings win over a plugin with the same name.
-      const selection = selectMcpServers(settings, extensions.mcpServers);
+      const selection = selectMcpServers(settings, extensions.mcpServers, options.mcpServers);
       const own = options.mcp ? undefined : new McpConnections(where);
       if (own) atEnd(() => own.close());
       const mcp = new RuntimeMcp(tools, selection, options.mcp ?? own!, !own);
