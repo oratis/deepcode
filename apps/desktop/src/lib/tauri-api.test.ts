@@ -18,7 +18,6 @@ import {
   appServerStop,
   credentialStatus,
   getAppInfo,
-  listPlugins,
   listSkills,
   loadSettingsFile,
   saveCredentials,
@@ -112,25 +111,6 @@ describe('command name + argument contracts', () => {
     invokeMock.mockResolvedValue({});
     await loadSettingsFile();
     expect(invokeMock).toHaveBeenCalledWith('load_settings_file');
-  });
-});
-
-describe('listPlugins', () => {
-  it('invokes list_plugins and returns the camelCase rows verbatim', async () => {
-    const rows = [
-      {
-        name: 'demo',
-        version: '1.0.0',
-        enabled: true,
-        contributedHookEvents: ['PreToolUse'],
-        sourceHash: 'abc',
-        trustedBy: 'user',
-      },
-    ];
-    invokeMock.mockResolvedValue(rows);
-    const result = await listPlugins();
-    expect(invokeMock).toHaveBeenCalledWith('list_plugins');
-    expect(result).toEqual(rows);
   });
 });
 

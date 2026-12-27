@@ -5,15 +5,10 @@ import {
   archiveProtocolThread,
   deleteProtocolThread,
   listProtocolThreads,
+  requestPlugins,
   resumeProtocolThread,
 } from './protocol-agent.js';
-import {
-  listPlugins,
-  listSessions,
-  sessionArchive,
-  sessionDelete,
-  sessionRead,
-} from './tauri-api.js';
+import { listSessions, sessionArchive, sessionDelete, sessionRead } from './tauri-api.js';
 
 vi.mock('./protocol-agent.js');
 vi.mock('./tauri-api.js');
@@ -83,7 +78,7 @@ describe('renderer session ownership', () => {
   });
 
   it('surfaces plugin discovery failure instead of claiming an empty installation', async () => {
-    vi.mocked(listPlugins).mockRejectedValueOnce(new Error('Manifest read failed'));
+    vi.mocked(requestPlugins).mockRejectedValueOnce(new Error('Manifest read failed'));
     await expect(window.deepcode.plugins.list()).rejects.toThrow('Manifest read failed');
   });
 });

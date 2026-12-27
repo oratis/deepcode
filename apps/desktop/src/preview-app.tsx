@@ -38,6 +38,7 @@ import {
   previewWorkspace,
 } from './preview-parallel.js';
 import { PreviewChanges } from './preview-changes.js';
+import { PreviewPlugins } from './preview-plugins.js';
 import { PreviewRewind } from './preview-rewind.js';
 import { applyTheme } from './lib/appearance.js';
 import { applyLanguage } from './lib/i18n.js';
@@ -191,6 +192,7 @@ const capabilities = {
   mcp: offered.includes('mcp'),
   steering: offered.includes('steering'),
 };
+const plugins = new PreviewPlugins();
 const rewind = new PreviewRewind();
 /** By thread, as `openShell` below left them. */
 const shells = new Map<string, SessionShell[]>();
@@ -659,6 +661,17 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       else await respond({ ...answer, thread: threadSnapshot(threadId) });
       break;
     }
+    case 'plugins/list':
+    case 'plugins/inspect':
+    case 'plugins/install':
+    case 'plugins/discard':
+    case 'plugins/rollback':
+    case 'plugins/uninstall': {
+      const answer = plugins.answer(request.method, request.params);
+      if (answer instanceof Error) await refuse('invalid_state', answer.message);
+      else await respond(answer);
+      break;
+    }
     case 'mcp/list':
       await respond({ servers: mcpServers });
       break;
@@ -996,7 +1009,6 @@ mockIPC(
         return MOCK_MESSAGES;
       case 'load_keybindings':
         return {};
-      case 'list_plugins':
       case 'list_skills':
         return [];
       // The file picker (⌘O / Files-with-no-tabs) goes through the dialog plugin.

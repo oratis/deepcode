@@ -22,10 +22,10 @@ use app_server::{
 };
 use appearance::set_window_theme;
 use commands::{
-    cli_path, credential_status, get_app_info, get_settings_path, list_plugins, list_sessions,
-    list_skills, load_keybindings, load_settings_file, open_url, save_credentials,
-    save_keybindings, save_provider_key, save_settings_file, session_archive, session_delete,
-    session_read, session_set_title,
+    cli_path, credential_status, get_app_info, get_settings_path, list_sessions, list_skills,
+    load_keybindings, load_settings_file, open_url, save_credentials, save_keybindings,
+    save_provider_key, save_settings_file, session_archive, session_delete, session_read,
+    session_set_title,
 };
 use file_preview::tool_read;
 use notices::{set_waiting_count, show_notice};
@@ -63,7 +63,6 @@ pub fn run() {
             session_delete,
             session_archive,
             list_sessions,
-            list_plugins,
             list_skills,
             cli_path,
             open_url,

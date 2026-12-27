@@ -46,6 +46,12 @@ const protocolMethods = {
   'shells/close': true,
   'mcp/list': true,
   'mcp/reconnect': true,
+  'plugins/list': true,
+  'plugins/inspect': true,
+  'plugins/install': true,
+  'plugins/discard': true,
+  'plugins/rollback': true,
+  'plugins/uninstall': true,
 } satisfies Record<ProtocolMethod, true>;
 
 export function encodeProtocolMessage(

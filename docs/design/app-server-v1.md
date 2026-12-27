@@ -70,6 +70,12 @@ by expecting partial deltas to replay.
 | `shells/close`         | `threadId`, `shellId`           | whether there was such a shell                                      |
 | `mcp/list`             | `threadId` or `cwd`             | the MCP servers, their state, and why one isn't connected           |
 | `mcp/reconnect`        | `threadId`, `server`            | the same, once connecting is under way                              |
+| `plugins/list`         | none                            | the installed plugins, and what is not loaded and why               |
+| `plugins/inspect`      | `spec` or `name`                | what a plugin does, and an `id`; nothing is installed               |
+| `plugins/install`      | `id`                            | the new list                                                        |
+| `plugins/discard`      | none                            | ends the last look, also while it is being fetched                  |
+| `plugins/rollback`     | `name`                          | the new list, with the version before in place                      |
+| `plugins/uninstall`    | `name`                          | the new list                                                        |
 
 `turn/start` returns before model work finishes. The server emits transient deltas while the turn
 runs, then persists new provider-history messages as completed items before emitting exactly one
@@ -160,6 +166,16 @@ With `cwd` instead of `threadId`, `mcp/list` says what a first turn in that fold
 belongs to no turn and is not replayed. See [ADR 0011](../adr/0011-session-mcp-connections.md).
 
 A turn that used up the user's token budget ends as `failed` with the error code `budget`.
+
+### Installing plugins
+
+Only the host of the desktop app serves these: whoever can install a plugin decides what runs on the
+computer. `initialize` declares `plugins` there, and nowhere else.
+
+`plugins/inspect` fetches the files to a place where nothing loads them, and reads from them what the
+plugin can do. `plugins/install` takes the `id` of that answer and no address, so it installs what was
+shown, or fails if anything changed since. There is one look at a time; the next one ends it. These
+requests do not hold up others. See [ADR 0019](../adr/0019-plugin-installation.md).
 
 ### Workspaces and the needs-me queue
 

@@ -3,6 +3,7 @@
 
 import type { AttentionListResult } from './attention.js';
 import type { McpListParams, McpListResult, McpReconnectParams } from './mcp.js';
+import type { PluginsInspectParams, PluginsInspectResult, PluginsListResult } from './plugins.js';
 import type { ThreadClaimResult } from './owners.js';
 import type {
   RewindApplyParams,
@@ -119,6 +120,13 @@ export interface ProtocolMethods {
   'shells/close': { params: ShellsCloseParams; result: ShellsCloseResult };
   'mcp/list': { params: McpListParams; result: McpListResult };
   'mcp/reconnect': { params: McpReconnectParams; result: McpListResult };
+  'plugins/list': { params: Nothing; result: PluginsListResult };
+  'plugins/inspect': { params: PluginsInspectParams; result: PluginsInspectResult };
+  'plugins/install': { params: { id: string }; result: PluginsListResult };
+  /** Of what is being looked at, or fetched for that. */
+  'plugins/discard': { params: Nothing; result: { discarded: true } };
+  'plugins/rollback': { params: { name: string }; result: PluginsListResult };
+  'plugins/uninstall': { params: { name: string }; result: PluginsListResult };
 }
 
 export type ProtocolMethod = keyof ProtocolMethods;

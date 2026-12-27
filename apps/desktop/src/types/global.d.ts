@@ -7,6 +7,9 @@ import type {
   McpListParams,
   McpReconnectParams,
   McpServer,
+  PluginsInspectParams,
+  PluginsInspectResult,
+  PluginsListResult,
   SessionShell,
   ShellsCloseParams,
   UsageSummaryResult,
@@ -27,15 +30,6 @@ export interface SessionListEntry {
   cwd: string;
   updatedAt: string;
   model?: string;
-}
-
-export interface PluginRow {
-  name: string;
-  version: string;
-  enabled: boolean;
-  sourceHash: string;
-  trustedBy: 'user' | 'marketplace' | 'official';
-  contributedHookEvents: string[];
 }
 
 export interface SkillRow {
@@ -102,9 +96,16 @@ export interface DeepCodeAPI {
   /** What the recorded turns used. Rejects where the server cannot say. */
   usage: () => Promise<UsageSummaryResult>;
   plugins: {
-    list: () => Promise<PluginRow[]>;
-    install: (args: { spec: string }) => Promise<{ name: string; version: string }>;
-    setEnabled: (args: { name: string; enabled: boolean }) => Promise<boolean>;
+    list: () => Promise<PluginsListResult>;
+    /** Gets it, and says what it does. Nothing is installed. */
+    inspect: (args: PluginsInspectParams) => Promise<PluginsInspectResult>;
+    /** What `inspect` showed last. */
+    install: (args: { id: string }) => Promise<PluginsListResult>;
+    /** Ends the last look, also while it is still on its way. */
+    discard: () => Promise<void>;
+    /** To the version before. */
+    rollback: (args: { name: string }) => Promise<PluginsListResult>;
+    uninstall: (args: { name: string }) => Promise<PluginsListResult>;
   };
   mcp: {
     /** Of a session, or of a folder before it has one. */

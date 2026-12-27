@@ -6,6 +6,7 @@ import {
   findRepository,
   PORT_BLOCK,
   reviewSetup,
+  visible,
   WorkspaceError,
   WorkspaceManager,
   type WorkspaceRecord,
@@ -13,7 +14,6 @@ import {
 import { sep } from 'node:path';
 import type { Writable } from 'node:stream';
 import { parseArgs } from 'node:util';
-import { visible } from './visible.js';
 
 export interface WorkspaceCmdDeps {
   cwd: string;

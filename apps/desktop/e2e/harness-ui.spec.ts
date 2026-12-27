@@ -364,9 +364,6 @@ test('lets settings recover from load errors and rejects non-object JSON', async
   await expect(page.getByRole('button', { name: /Save/ })).toBeDisabled();
   await json.fill('{}');
   await expect(page.getByRole('button', { name: /Save/ })).toBeEnabled();
-  await page.getByRole('button', { name: /Plugins/, exact: false }).click();
-  await expect(page.getByRole('button', { name: 'Install', exact: true })).toHaveCount(0);
-  await expect(page.getByText('deepcode plugins install <spec>', { exact: true })).toBeVisible();
 });
 
 test('keeps the composer and inspector usable at 800px and records visible states', async ({

@@ -9,6 +9,7 @@ import { SessionManager } from '@deepcode/core/sessions';
 
 import type { AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
+import type { PluginRequests } from './plugin-requests.js';
 import type { RewindRequests } from './rewind-requests.js';
 import type { SessionShells } from './session-shells.js';
 import type { usageSummary } from './usage-summary.js';
@@ -42,6 +43,11 @@ export interface AppServerParts {
    * `shells/*`. Only for a host that shows them: nothing may run on unseen.
    */
   shells?: typeof SessionShells;
+  /**
+   * Serve `plugins/*`. Only for a host whose client the user sits at: whoever
+   * may install a plugin decides what runs on this computer.
+   */
+  plugins?: PluginRequests;
   /** Pass `AttentionQueue` to serve `attention/*`. Editors have no screen for it either. */
   attention?: typeof AttentionQueue;
   /** Pass `usageSummary` to serve `usage/summary`. */
@@ -131,6 +137,7 @@ export function createAppServer(
     rewind: options.rewind && new options.rewind(store, new SessionManager({ root: sessions })),
     shells,
     mcp,
+    plugins: options.plugins,
     attention: options.attention,
     usage: summarize && (async () => summarize(await store.recorded())),
     enterWorkspace: (cwd) => enterWorkspace(options.home, cwd),

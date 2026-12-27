@@ -82,6 +82,11 @@ export type RewindCalls = {
   [M in Methods<'rewind'>]: [ProtocolMethods[M]['params'], ProtocolResult<M>];
 };
 
+/** `plugins/*`: what is installed, and installing after a look. */
+export type PluginCalls = {
+  [M in Methods<'plugins'>]: [ProtocolMethods[M]['params'], ProtocolResult<M>];
+};
+
 export type PendingInteraction =
   | {
       kind: 'approval';
@@ -307,6 +312,14 @@ export class DesktopProtocolAgent {
     method: M,
     params: RewindCalls[M][0],
   ): Promise<RewindCalls[M][1]> {
+    await this.connect();
+    return this.transport.request(method, { ...params });
+  }
+
+  async plugins<M extends keyof PluginCalls>(
+    method: M,
+    params: PluginCalls[M][0],
+  ): Promise<PluginCalls[M][1]> {
     await this.connect();
     return this.transport.request(method, { ...params });
   }
@@ -700,6 +713,9 @@ export const requestChanges: DesktopProtocolAgent['changes'] = (method, threadId
 /** Like `requestChanges`, only for the user. */
 export const requestRewind: DesktopProtocolAgent['rewind'] = (method, params) =>
   defaultAgent.rewind(method, params);
+
+export const requestPlugins: DesktopProtocolAgent['plugins'] = (method, params) =>
+  defaultAgent.plugins(method, params);
 
 export function applyReviewFindings(threadId: string | null, findings: ReviewFindingPayload[]) {
   return defaultAgent.applyFindings(threadId, findings);

@@ -174,6 +174,15 @@ export function matchesTrust(
     : trust.sourceHash === files.sourceHash;
 }
 
+/** Something in the folder of the plugins that is not loaded. */
+export interface PluginIssue {
+  name: string;
+  /** `missing`: the user approved it, but its files are gone. */
+  kind: 'changed' | 'unapproved' | 'unreadable' | 'missing';
+  path: string;
+  text: string;
+}
+
 export interface DiscoverOptions {
   home?: string;
   /** Direct DeepCode data directory (contains plugins/ and plugins-trust.json). */
@@ -188,6 +197,9 @@ export interface DiscoverOptions {
  */
 export async function discoverPlugins(opts: DiscoverOptions = {}): Promise<{
   plugins: InstalledPlugin[];
+  /** What is there and not among the plugins. */
+  issues: PluginIssue[];
+  /** The same as text, each with the name first. */
   hashMismatches: string[];
 }> {
   const home = opts.home ?? homedir();
@@ -198,12 +210,12 @@ export async function discoverPlugins(opts: DiscoverOptions = {}): Promise<{
     entries = (await fs.readdir(root)).sort();
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT')
-      return { plugins: [], hashMismatches: [] };
+      return { plugins: [], issues: [], hashMismatches: [] };
     throw err;
   }
   const trust = await loadTrustState(home, opts.directory);
   const out: InstalledPlugin[] = [];
-  const hashMismatches: string[] = [];
+  const issues: PluginIssue[] = [];
   const disabled = new Set(opts.disabled ?? []);
 
   for (const name of entries) {
@@ -215,11 +227,13 @@ export async function discoverPlugins(opts: DiscoverOptions = {}): Promise<{
     } catch {
       continue;
     }
+    const issue = (kind: PluginIssue['kind'], text: string) =>
+      void issues.push({ name: manifest.name, kind, path: pluginPath, text });
     let files;
     try {
       files = await hashFiles(pluginPath);
     } catch (error) {
-      hashMismatches.push(`${manifest.name}: source hash failed (${(error as Error).message})`);
+      issue('unreadable', `source hash failed (${(error as Error).message})`);
       continue;
     }
     const trusted = Object.hasOwn(trust.plugins, manifest.name)
@@ -227,15 +241,13 @@ export async function discoverPlugins(opts: DiscoverOptions = {}): Promise<{
       : undefined;
     if (!trusted) {
       // Plugin in dir but never trusted — skip + flag
-      hashMismatches.push(`${manifest.name}: not in trust manifest`);
+      issue('unapproved', 'not in trust manifest');
       continue;
     }
     // Between the two steps of an update the version before is still in place.
     const approved = [trusted, trusted.previous].find((row) => row && matchesTrust(row, files));
     if (!approved) {
-      hashMismatches.push(
-        `${manifest.name}: hash drift (was ${trusted.sourceHash}, now ${files.sourceHash})`,
-      );
+      issue('changed', `hash drift (was ${trusted.sourceHash}, now ${files.sourceHash})`);
       continue;
     }
     out.push({
@@ -246,7 +258,8 @@ export async function discoverPlugins(opts: DiscoverOptions = {}): Promise<{
       enabled: !disabled.has(manifest.name),
     });
   }
-  return { plugins: out, hashMismatches };
+  const hashMismatches = issues.map(({ name, text }) => `${name}: ${text}`);
+  return { plugins: out, issues, hashMismatches };
 }
 
 /**

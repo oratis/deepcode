@@ -34,6 +34,8 @@ const UNTIMED: ReadonlySet<ProtocolMethod> = new Set([
   'changes/github',
   'changes/pull-request',
   'changes/check-log',
+  'plugins/inspect',
+  'plugins/install',
 ]);
 
 /**

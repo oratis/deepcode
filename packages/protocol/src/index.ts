@@ -9,6 +9,7 @@ export * from './attention.js';
 export * from './usage.js';
 export * from './rewind.js';
 export * from './mcp.js';
+export * from './plugins.js';
 export * from './steering.js';
 export * from './shells.js';
 export * from './owners.js';

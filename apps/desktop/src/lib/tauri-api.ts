@@ -139,12 +139,14 @@ export async function saveKeybindings(value: KeybindingsConfigOnDisk): Promise<v
 }
 
 /** Show native folder-picker dialog. Returns absolute path or null on cancel. */
-export async function pickFolder(): Promise<string | null> {
+export async function pickFolder(
+  title = t('Choose a project folder for DeepCode'),
+): Promise<string | null> {
   const { open } = await import('@tauri-apps/plugin-dialog');
   const result: unknown = await open({
     multiple: false,
     directory: true,
-    title: t('Choose a project folder for DeepCode'),
+    title,
   });
   if (typeof result === 'string') return result;
   if (Array.isArray(result) && result.length > 0 && typeof result[0] === 'string') {
@@ -171,22 +173,6 @@ export async function pickFile(opts: { defaultPath?: string } = {}): Promise<str
 
 export async function listSessions(): Promise<SessionMeta[]> {
   return (await invoke('list_sessions')) as SessionMeta[];
-}
-
-/** A plugin row as returned by the `list_plugins` Rust command (camelCase). */
-export interface PluginInfo {
-  name: string;
-  version: string;
-  enabled: boolean;
-  contributedHookEvents: string[];
-  sourceHash: string;
-  trustedBy: 'user' | 'marketplace' | 'official';
-  warning?: string;
-}
-
-/** Installed plugins from ~/.deepcode/plugins (reads plugin.json + trust). */
-export async function listPlugins(): Promise<PluginInfo[]> {
-  return (await invoke('list_plugins')) as PluginInfo[];
 }
 
 /** A skill row as returned by the `list_skills` Rust command (camelCase). */

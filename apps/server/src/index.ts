@@ -12,6 +12,7 @@ export * from './structured-logger.js';
 export * from './diagnostic-export.js';
 export * from './workspace-diff.js';
 export { AttentionQueue } from './attention.js';
+export { PluginRequests } from './plugin-requests.js';
 export { SessionMcp } from './session-mcp.js';
 export { SessionShells } from './session-shells.js';
 export { WorkspaceRequests, type WorkspaceService } from './workspace-requests.js';

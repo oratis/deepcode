@@ -31,6 +31,7 @@ import {
 
 import type { AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
+import type { PluginRequests } from './plugin-requests.js';
 import type { RewindRequests } from './rewind-requests.js';
 import type { SessionMcp } from './session-mcp.js';
 import type { SessionShells } from './session-shells.js';
@@ -109,6 +110,8 @@ export interface AppServerOptions {
   shells?: SessionShells;
   /** Without it `mcp/*` is neither served nor advertised, and connections end with their turn. */
   mcp?: SessionMcp;
+  /** Without it `plugins/*` is neither served nor advertised. */
+  plugins?: PluginRequests;
   /** Without it `workspaces/*` is neither served nor advertised. */
   workspaces?: WorkspaceRequests;
   /** Without it `attention/*` is neither served nor advertised, and sends no events. */
@@ -200,6 +203,7 @@ export class AppServer {
       rewind: options.rewind !== undefined,
       shells: options.shells !== undefined,
       mcp: options.mcp !== undefined,
+      plugins: options.plugins !== undefined,
       steering: options.executor.steerable === true,
     });
   }
@@ -267,6 +271,7 @@ export class AppServer {
     await Promise.all([
       this.options.shells?.close(),
       this.options.mcp?.close(),
+      this.options.plugins?.close(),
       this.options.workspaces?.close(),
       this.options.changes?.close(),
     ]);
@@ -376,6 +381,13 @@ export class AppServer {
           request,
           async (threadId) => (await this.lifecycle.resumeThread(threadId)).cwd,
         );
+      case 'plugins/list':
+      case 'plugins/inspect':
+      case 'plugins/install':
+      case 'plugins/discard':
+      case 'plugins/rollback':
+      case 'plugins/uninstall':
+        return handledBy(this.options.plugins, 'Installing plugins is').handle(request);
       case 'shells/list':
       case 'shells/close':
         return handledBy(this.options.shells, 'Open shells are').handle(request);

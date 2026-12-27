@@ -12,6 +12,7 @@ import { gitSpawnEnv } from '../util/git-env.js';
 import { WorkspaceError } from '../workspaces/types.js';
 import type { Checkout } from './checkout.js';
 import { withoutCredentials } from './remote.js';
+import { programPath } from '../util/program-path.js';
 import { plainText } from '../util/terminal-text.js';
 
 export interface PullRequest {
@@ -387,14 +388,8 @@ async function api<T>(place: Place, host: string, path: string, body?: object): 
   }
 }
 
-/** An app that was opened from the Dock doesn't have the PATH of a terminal. */
 async function findGh(root: string): Promise<string> {
-  const folders = [
-    ...(process.env.PATH ?? '').split(delimiter),
-    ...['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin', '/usr/bin', '/snap/bin'],
-    ...['/home/linuxbrew/.linuxbrew/bin', join(homedir(), '.local/bin')],
-  ];
-  for (const folder of folders) {
+  for (const folder of programPath().split(delimiter)) {
     // A program from the checkout could be anything.
     if (!isAbsolute(folder) || !relative(root, folder).startsWith('..')) continue;
     const path = join(folder, process.platform === 'win32' ? 'gh.exe' : 'gh');

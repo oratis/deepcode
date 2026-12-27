@@ -268,6 +268,8 @@ export interface InitializeResult {
     shells?: boolean;
     /** `mcp/*` is served and `mcp.changed` is emitted. */
     mcp?: boolean;
+    /** `plugins/*` is served: this client may install plugins. */
+    plugins?: boolean;
     /** `turn/steer` is served and `turn.steered` is emitted. */
     steering?: boolean;
     /**
