@@ -9,7 +9,7 @@ import {
   gateUntrustedSettings,
   DirectoryTrustStore,
   defaultModel,
-  providerForModel,
+  ModelCatalog,
   PROVIDERS,
   VERSION,
   diagnoseSettings,
@@ -302,8 +302,9 @@ async function main(): Promise<number> {
   const loaded = await loadSettings({ cwd: process.cwd(), settingsPath: args.settingsFile });
   const trusted = await new DirectoryTrustStore().statusFor(process.cwd());
   const settings = gateUntrustedSettings(loaded, trusted).settings;
-  const selected = providerForModel(args.model ?? defaultModel(settings), settings.provider);
-  const keyEnv = settings.providers?.[selected]?.apiKeyEnv ?? PROVIDERS[selected].apiKeyEnv;
+  const catalog = new ModelCatalog(settings);
+  const selected = catalog.providerOf(args.model ?? defaultModel(settings));
+  const keyEnv = catalog.profile(selected).apiKeyEnv ?? PROVIDERS.deepseek.apiKeyEnv;
   if (
     selected === 'deepseek' &&
     !existing.apiKey &&

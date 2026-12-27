@@ -2,11 +2,11 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ConfiguredProvider, resolveProviderConnection, validateEndpoint } from './configured.js';
+import { ConfiguredProvider, resolveProviderConnection } from './configured.js';
 import { CredentialsStore } from '../credentials/index.js';
 import { resolveCredentials } from '../credentials/index.js';
 import { gateUntrustedSettings } from '../config/trust-gate.js';
-import { modelParameters } from './catalog.js';
+import { ModelCatalog, providerErrors, validateEndpoint } from './catalog.js';
 import type { ProviderRunOpts } from './types.js';
 
 describe('multi-provider wire and credential isolation', () => {
@@ -182,11 +182,9 @@ describe('multi-provider wire and credential isolation', () => {
     await expect(p.runTurn({ ...opts, signal: ac.signal })).rejects.toThrow();
   });
   it('uses model-specific budgets without inventing sampling parameters', () => {
-    expect(modelParameters('kimi-k2.5', 'max')).toEqual({
-      maxTokens: 16384,
-      temperature: undefined,
-    });
-    expect(modelParameters('glm-4.7', 'high').maxTokens).toBe(16384);
+    const catalog = new ModelCatalog();
+    expect(catalog.parameters('kimi-k2.5', 'max')).toEqual({ maxTokens: 16384 });
+    expect(catalog.parameters('glm-4.7', 'high').maxTokens).toBe(16384);
   });
   it('honors custom model limits and the selected provider', () => {
     const p = new ConfiguredProvider({
@@ -200,6 +198,110 @@ describe('multi-provider wire and credential isolation', () => {
     expect(p.contextWindow('custom')).toBe(64000);
     expect(p.parameters('custom', 'max')).toEqual({ maxTokens: 20000, temperature: undefined });
   });
+  describe('a provider of the user', () => {
+    const settings = {
+      provider: 'lab',
+      providers: {
+        lab: {
+          name: 'Our lab',
+          baseURL: 'https://lab.invalid/v1',
+          apiKeyEnv: 'LAB_KEY',
+          contextWindow: 64_000,
+          models: ['coder', { id: 'kimi-k2.5', contextWindow: 100_000, maxOutput: 5_000 }],
+        },
+        ollama: { baseURL: 'http://localhost:11434/v1', model: 'qwen3' },
+      },
+    };
+    const connect = (model: string, env = {}) =>
+      resolveProviderConnection({ settings, store, env }, model);
+
+    it('gets the models it lists, and any other if it is the selected one', () => {
+      const catalog = new ModelCatalog(settings);
+      expect(catalog.providerOf('coder')).toBe('lab');
+      expect(catalog.providerOf('kimi-k2.5')).toBe('lab');
+      expect(catalog.providerOf('kimi-new')).toBe('kimi');
+      expect(catalog.providerOf('qwen3')).toBe('ollama');
+      expect(catalog.providerOf('something')).toBe('lab');
+      expect(catalog.models.filter(({ id }) => id === 'kimi-k2.5')).toHaveLength(1);
+      expect(catalog.contextWindow('coder')).toBe(64_000);
+      expect(catalog.contextWindow('kimi-k2.5')).toBe(100_000);
+      expect(catalog.parameters('kimi-k2.5', 'max')).toEqual({ maxTokens: 5_000 });
+      expect(catalog.providers).toEqual(['deepseek', 'kimi', 'glm', 'lab', 'ollama']);
+      expect(catalog.nameOf('lab')).toBe('Our lab');
+      expect(new ConfiguredProvider({ settings, store }).defaultModel).toBe('coder');
+    });
+
+    it("gets its own key and nobody else's", async () => {
+      await writeFile(
+        store.filePath(),
+        JSON.stringify({ apiKey: 'sk', providers: { kimi: { apiKey: 'moon' } } }),
+      );
+      const env = { DEEPSEEK_API_KEY: 'sk', MOONSHOT_API_KEY: 'moon', DEEPSEEK_AUTH_TOKEN: 'sk' };
+      await expect(connect('coder', env)).rejects.toThrow('No lab credentials. Set LAB_KEY');
+      expect(await connect('coder', { ...env, LAB_KEY: 'mine' })).toMatchObject({
+        ...{ id: 'lab', apiKey: 'mine', baseURL: 'https://lab.invalid/v1' },
+      });
+      await writeFile(
+        store.filePath(),
+        JSON.stringify({ apiKey: 'sk', providers: { lab: { apiKey: 'saved' } } }),
+      );
+      expect((await connect('coder', env)).apiKey).toBe('saved');
+    });
+
+    it('needs no key on this computer, and one anywhere else', async () => {
+      const env = { DEEPSEEK_API_KEY: 'sk' };
+      expect(await connect('qwen3', env)).toMatchObject({
+        ...{ id: 'ollama', apiKey: 'none', baseURL: 'http://localhost:11434/v1' },
+      });
+      const away = { providers: { far: { baseURL: 'https://far.invalid/v1', model: 'm' } } };
+      await expect(resolveProviderConnection({ settings: away, store, env }, 'm')).rejects.toThrow(
+        'No far credentials. Set providers.far.apiKeyEnv in the settings',
+      );
+      const plain = { providers: { far: { baseURL: 'http://far.invalid/v1', model: 'm' } } };
+      await expect(resolveProviderConnection({ settings: plain, store, env }, 'm')).rejects.toThrow(
+        'must use HTTPS',
+      );
+    });
+
+    it('is asked without what only DeepSeek knows', async () => {
+      let body: Record<string, unknown> = {};
+      const fetcher: typeof fetch = async (_url, init) => {
+        body = JSON.parse(String(init?.body));
+        return new Response('data: [DONE]\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      };
+      const provider = new ConfiguredProvider({ settings, store, env: {}, fetch: fetcher });
+      const model = 'qwen3';
+      await provider
+        .runTurn({ ...opts, model, ...provider.parameters(model, 'high') })
+        .catch(() => undefined);
+      expect(body).toEqual({
+        ...{ model, messages: [], max_tokens: 8192, stream: true },
+        stream_options: { include_usage: true },
+      });
+    });
+
+    it.each([
+      [
+        'a name that is not one',
+        { providers: { 'My lab': { baseURL: 'https://a.b', model: 'm' } } },
+      ],
+      ['no address', { providers: { lab: { model: 'm' } } }],
+      ['no model', { providers: { lab: { baseURL: 'https://a.b' } } }],
+      [
+        'models that are not names',
+        { providers: { lab: { baseURL: 'https://a.b', models: [1] } } },
+      ],
+      ['a selected one that is not there', { provider: 'lab' }],
+    ])('is refused with %s', (_, wrong) => {
+      expect(providerErrors(wrong)).toHaveLength(1);
+      expect(() => new ConfiguredProvider({ settings: wrong as never, store })).toThrow();
+      // A screen can still show the rest.
+      expect(new ModelCatalog(wrong as never).models).toHaveLength(7);
+    });
+  });
+
   it('keeps credentials and engine selection out of untrusted project authority', () => {
     const user = {
       engine: 'native' as const,

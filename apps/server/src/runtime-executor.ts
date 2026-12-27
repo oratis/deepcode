@@ -12,7 +12,7 @@ import {
   type TranscriptEntry,
   type TurnInbox,
 } from '@deepcode/core';
-import { applyCompaction, applyPruning, matchRule, modelParameters } from '@deepcode/core';
+import { applyCompaction, applyPruning, matchRule, ModelCatalog } from '@deepcode/core';
 import type { CompletedItem, ThreadSnapshot, TurnSnapshot } from '@deepcode/protocol';
 
 import { approvalReason, approvalRule } from './approval-reason.js';
@@ -44,7 +44,7 @@ export interface RuntimeHostLease {
   systemPrompt?: string;
   model?: string;
   effort?: Effort;
-  parameters?: (model: string, effort: Effort) => ReturnType<typeof modelParameters>;
+  parameters?: (model: string, effort: Effort) => ReturnType<ModelCatalog['parameters']>;
   /** Tokens the model can take. Without it long threads are not compacted. */
   contextWindow?: (model: string) => number;
   diagnostics?: Array<{
@@ -124,7 +124,8 @@ export class RuntimeHostExecutor implements TurnExecutor {
         typeof args.input.model === 'string'
           ? args.input.model
           : (lease.model ?? this.options.model ?? 'deepseek-chat');
-      const effortParams = lease.parameters?.(model, effort) ?? modelParameters(model, effort);
+      const effortParams =
+        lease.parameters?.(model, effort) ?? new ModelCatalog().parameters(model, effort);
       const result = await lease.host.run({
         cwd: args.thread.cwd,
         systemPrompt: lease.systemPrompt ?? this.options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT,

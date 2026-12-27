@@ -4,6 +4,7 @@
 // Each function maps to a #[tauri::command] in apps/desktop/src-tauri/src/commands.rs.
 
 import { currentLanguage, t } from './i18n.js';
+import { settingsChanged } from './models.js';
 import { invoke } from '@tauri-apps/api/core';
 import type { Notice } from './notices.js';
 import type { Theme } from './preferences.js';
@@ -102,11 +103,14 @@ export async function setWindowTheme(theme: Theme, shown: 'light' | 'dark'): Pro
 }
 
 export async function loadSettingsFile(): Promise<Record<string, unknown>> {
-  return (await invoke('load_settings_file')) as Record<string, unknown>;
+  const settings = (await invoke('load_settings_file')) as Record<string, unknown>;
+  settingsChanged(settings);
+  return settings;
 }
 
 export async function saveSettingsFile(value: Record<string, unknown>): Promise<void> {
   await invoke('save_settings_file', { value });
+  settingsChanged(value);
 }
 
 export async function getSettingsPath(): Promise<string | null> {

@@ -2,10 +2,11 @@
 // left alone; the JSON view has all of it. Only settings that do something are here.
 
 import { useId, type JSX, type ReactNode } from 'react';
-import { MODEL_CATALOG } from '@deepcode/core/dist/providers/catalog.js';
+import { ModelCatalog } from '@deepcode/core/dist/providers/catalog.js';
 import { Card } from './Screen.js';
 import { effortLabels, modeOptions } from '../lib/choices.js';
 import { t } from '../lib/i18n.js';
+import { models } from '../lib/models.js';
 import { settingAt } from '../lib/settings-form.js';
 
 interface SettingsFormProps {
@@ -69,9 +70,9 @@ export function SettingsForm({ settings, disabled, onChange }: SettingsFormProps
         {select(
           'model',
           t('Model'),
-          MODEL_CATALOG.map(({ id }) => [id, id]),
+          models().models.map(({ id }) => [id, id]),
           t('Keys for the providers are under Models.'),
-          'deepseek-chat',
+          new ModelCatalog({ ...settings, model: undefined }).defaultModel,
         )}
         {select(
           'effortLevel',

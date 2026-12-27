@@ -18,7 +18,6 @@ export {
   DEEPSEEK_MODELS,
   DEFAULT_CONTEXT_WINDOW,
   EFFORT_PARAMS,
-  contextWindowFor,
   estimateCost,
   type CostBreakdown,
   type DeepSeekProviderOpts,
@@ -34,14 +33,19 @@ export {
   resolveProviderConnection,
   defaultModel,
   validateEndpoint,
+  isBuiltinProvider,
   MODEL_CATALOG,
+  ModelCatalog,
   PROVIDERS,
   modelInfo,
-  providerForModel,
   validModelId,
-  modelParameters,
 } from './providers/index.js';
-export type { ProviderId, ProviderProfile, ModelInfo } from './providers/index.js';
+export type {
+  BuiltinProviderId,
+  ProviderId,
+  ProviderProfile,
+  ModelInfo,
+} from './providers/index.js';
 
 // Tools
 export {

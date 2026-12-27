@@ -1,5 +1,5 @@
 import { limitErrors } from '../budget.js';
-import { validModelId } from '../providers/catalog.js';
+import { providerErrors, validModelId } from '../providers/catalog.js';
 
 /**
  * Lightweight validation for diagnostics. Kept independent of the static
@@ -11,12 +11,7 @@ export function validateSettingsShallow(settings: Record<string, unknown>): stri
   if (settings.model !== undefined && !validModelId(settings.model)) {
     errors.push('settings.model must be a non-empty model identifier');
   }
-  if (
-    settings.provider !== undefined &&
-    !['deepseek', 'kimi', 'glm'].includes(String(settings.provider))
-  ) {
-    errors.push('settings.provider must be deepseek, kimi or glm');
-  }
+  errors.push(...providerErrors(settings));
 
   if (settings.engine !== undefined && !['native', 'claude-sdk'].includes(String(settings.engine)))
     errors.push('settings.engine must be native or claude-sdk');

@@ -8,7 +8,8 @@
   "properties": {
     "provider": {
       "type": "string",
-      "enum": ["deepseek", "kimi", "glm"]
+      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+      "description": "deepseek, kimi, glm, or the name of a provider of your own in `providers`."
     },
     "engine": {
       "type": "string",
@@ -18,7 +19,22 @@
     },
     "providers": {
       "type": "object",
-      "additionalProperties": false,
+      "description": "DeepSeek, Kimi and GLM as you use them, and any server with an OpenAI-compatible chat completions endpoint under a name of your own.",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["baseURL"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "baseURL": { "type": "string", "format": "uri" },
+          "apiKeyEnv": { "type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$" },
+          "model": { "type": "string", "minLength": 1 },
+          "contextWindow": { "type": "integer", "minimum": 1024 },
+          "maxOutput": { "type": "integer", "minimum": 1 },
+          "models": { "$ref": "#/definitions/ModelList" }
+        }
+      },
       "properties": {
         "deepseek": {
           "type": "object",
@@ -47,7 +63,8 @@
             "anthropicURL": {
               "type": "string",
               "format": "uri"
-            }
+            },
+            "models": { "$ref": "#/definitions/ModelList" }
           }
         },
         "kimi": {
@@ -77,7 +94,8 @@
             "anthropicURL": {
               "type": "string",
               "format": "uri"
-            }
+            },
+            "models": { "$ref": "#/definitions/ModelList" }
           }
         },
         "glm": {
@@ -107,7 +125,8 @@
             "anthropicURL": {
               "type": "string",
               "format": "uri"
-            }
+            },
+            "models": { "$ref": "#/definitions/ModelList" }
           }
         }
       }
@@ -307,6 +326,25 @@
     }
   },
   "definitions": {
+    "ModelList": {
+      "type": "array",
+      "description": "What else the provider offers. A model named here is asked for there, whatever its name.",
+      "items": {
+        "oneOf": [
+          { "type": "string", "minLength": 1 },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "contextWindow": { "type": "integer", "minimum": 1024 },
+              "maxOutput": { "type": "integer", "minimum": 1 }
+            }
+          }
+        ]
+      }
+    },
     "HookMatcherList": {
       "type": "array",
       "items": {

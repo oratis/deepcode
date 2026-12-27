@@ -27,7 +27,7 @@ export interface InspectorData {
   contextTokens: number;
   /** What the conversation used so far — the Usage section. */
   spent: Spend;
-  /** Active model id — Context denominator (contextWindowFor) + Session info. */
+  /** Active model id — Context denominator (models().contextWindow) + Session info. */
   model: string;
   /** Permission mode — Session info. */
   mode: string;

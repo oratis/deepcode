@@ -3,9 +3,9 @@
 // Milestone: 0.1.2 — adds project-folder flow + inspector wiring + session refresh.
 
 import { t, useLanguage } from './lib/i18n.js';
+import { models } from './lib/models.js';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react';
 import { isBlocking, type WorkspaceCreateParams, type WorkspaceRecord } from '@deepcode/protocol';
-import { contextWindowFor } from '@deepcode/core/dist/providers/model-metadata.js';
 import { AttentionPanel } from './components/AttentionPanel.js';
 import { ChangesPanel } from './components/ChangesPanel.js';
 import { DeliverySection } from './components/DeliverySection.js';
@@ -436,7 +436,7 @@ export function App(): JSX.Element {
   const planCount = conversation.todos.filter((t) => t.status !== 'completed').length;
   const usedTokens = conversation.contextTokens;
   const contextFill =
-    usedTokens > 0 ? usedTokens / contextWindowFor(conversation.model) : undefined;
+    usedTokens > 0 ? usedTokens / models().contextWindow(conversation.model) : undefined;
 
   // The rail is always the last 64px column. A panel (file OR inspector) opens
   // to its left, widening the grid so it squeezes chat rather than overlaying.

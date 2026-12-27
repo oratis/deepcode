@@ -1,23 +1,28 @@
-// Settings → Models: the API key of each provider. Keys go to the Rust backend,
-// which stores them; this screen only learns whether there is one.
+// Settings → Models: the API key of each provider, and providers of the user's
+// own. Keys go to the Rust backend, which stores them; this screen only learns
+// whether there is one. Everything else about a provider is in the settings file.
 
 import { t } from '../lib/i18n.js';
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react';
-import { PROVIDERS, type ProviderId } from '@deepcode/core/dist/providers/catalog.js';
+import {
+  isBuiltinProvider,
+  PROVIDERS,
+  validateEndpoint,
+  type ProviderProfile,
+  type ProviderProfiles,
+} from '@deepcode/core/dist/providers/catalog.js';
 import { Card, Screen } from '../components/Screen.js';
+import { needsKey } from '../lib/choices.js';
 import { reasonOf } from '../lib/errors.js';
+import { models } from '../lib/models.js';
 import {
   credentialStatus,
+  loadSettingsFile,
   saveCredentials,
   saveProviderKey,
+  saveSettingsFile,
   type CredentialStatus,
 } from '../lib/tauri-api.js';
-
-const NAMES: Record<ProviderId, string> = {
-  deepseek: 'DeepSeek',
-  kimi: 'Moonshot Kimi',
-  glm: 'Zhipu GLM',
-};
 
 export function ModelsScreen(): JSX.Element {
   const [status, setStatus] = useState<CredentialStatus | null>(null);
@@ -25,7 +30,8 @@ export function ModelsScreen(): JSX.Element {
 
   const refresh = useCallback(async () => {
     try {
-      setStatus(await credentialStatus());
+      const [stored] = await Promise.all([credentialStatus(), loadSettingsFile()]);
+      setStatus(stored);
       setError(null);
     } catch (problem) {
       setError(reasonOf(problem));
@@ -50,9 +56,10 @@ export function ModelsScreen(): JSX.Element {
           </p>
         )}
         {status &&
-          (Object.keys(NAMES) as ProviderId[]).map((provider) => (
+          models().providers.map((provider) => (
             <ProviderCard key={provider} provider={provider} status={status} onSaved={refresh} />
           ))}
+        {status && <AddProvider onSaved={refresh} />}
       </div>
     </Screen>
   );
@@ -63,11 +70,12 @@ export function ProviderCard({
   status,
   onSaved,
 }: {
-  provider: ProviderId;
+  provider: string;
   status: CredentialStatus;
   onSaved: () => Promise<void>;
 }): JSX.Element {
   const deepseek = provider === 'deepseek';
+  const own = isBuiltinProvider(provider) ? undefined : models().profile(provider);
   const stored = deepseek ? status.hasKey : status.providers.includes(provider);
   const [key, setKey] = useState('');
   const [baseURL, setBaseURL] = useState(status.baseURL ?? '');
@@ -75,7 +83,8 @@ export function ProviderCard({
   const ready = key.trim() !== '' || (stored && newURL);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
-  const name = NAMES[provider];
+  const name = models().nameOf(provider);
+  const variable = own ? own.apiKeyEnv : PROVIDERS[provider as 'deepseek'].apiKeyEnv;
 
   async function run(action: () => Promise<void>, done: string): Promise<void> {
     setSaving(true);
@@ -112,8 +121,22 @@ export function ProviderCard({
   return (
     <Card
       title={name}
-      actions={<span className="muted">{stored ? t('Key stored') : t('No key')}</span>}
+      actions={
+        <span className="muted">
+          {stored ? t('Key stored') : needsKey(provider) ? t('No key') : t('Needs no key')}
+        </span>
+      }
     >
+      {own && (
+        <p className="muted provider-about">
+          <code>{own.baseURL}</code>
+          <br />
+          {models()
+            .models.filter((model) => model.provider === provider)
+            .map(({ id }) => id)
+            .join(', ')}
+        </p>
+      )}
       <form className="provider-key" onSubmit={save} aria-label={t('{name} API key', { name })}>
         <input
           type="password"
@@ -161,12 +184,137 @@ export function ProviderCard({
               {t('Remove key')}
             </button>
           )}
-          <span className="muted">
-            {t('Environment variable:')} <code>{PROVIDERS[provider].apiKeyEnv}</code>
-          </span>
+          {own && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={saving}
+              onClick={() =>
+                void run(async () => {
+                  if (stored) await saveProviderKey(provider, null);
+                  await removeProvider(provider);
+                }, t('Removed.'))
+              }
+            >
+              {t('Remove provider')}
+            </button>
+          )}
+          {variable && (
+            <span className="muted">
+              {t('Environment variable:')} <code>{variable}</code>
+            </span>
+          )}
         </div>
         {result && <p role={result.ok ? 'status' : 'alert'}>{result.text}</p>}
       </form>
     </Card>
   );
 }
+
+/** Out of the settings, with what in there would point to nothing. */
+async function removeProvider(provider: string): Promise<void> {
+  const gone = models().models.filter((model) => model.provider === provider);
+  const settings = { ...(await loadSettingsFile()) };
+  const providers = { ...(settings.providers as ProviderProfiles) };
+  delete providers[provider];
+  settings.providers = providers;
+  if (settings.provider === provider) delete settings.provider;
+  if (gone.some(({ id }) => id === settings.model)) delete settings.model;
+  await saveSettingsFile(settings);
+}
+
+/** Any server with an OpenAI-compatible endpoint. */
+function AddProvider({ onSaved }: { onSaved: () => Promise<void> }): JSX.Element {
+  const empty = { name: '', baseURL: '', models: '', key: '' };
+  const [form, setForm] = useState(empty);
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const offered = form.models.split(/[\s,]+/).filter(Boolean);
+  const ready = form.name.trim() && form.baseURL.trim() && offered.length > 0;
+
+  async function add(): Promise<string> {
+    const name = form.name.trim();
+    const id = idOf(name);
+    if (!id) throw new Error(t('The name needs a letter from a to z.'));
+    const baseURL = validateEndpoint(form.baseURL.trim());
+    const settings = await loadSettingsFile();
+    const providers = (settings.providers ?? {}) as ProviderProfiles;
+    if (isBuiltinProvider(id) || Object.hasOwn(providers, id))
+      throw new Error(t('There is a provider of that name.'));
+    const profile: ProviderProfile = { ...(id !== name && { name }), baseURL, models: offered };
+    await saveSettingsFile({ ...settings, providers: { ...providers, [id]: profile } });
+    if (form.key.trim()) await saveProviderKey(id, form.key.trim());
+    return name;
+  }
+
+  async function submit(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (!ready || saving) return;
+    setSaving(true);
+    setResult(null);
+    try {
+      const name = await add();
+      setForm(empty);
+      setResult({
+        ok: true,
+        text: t('{name} was added. Choose its models in the composer.', { name }),
+      });
+    } catch (problem) {
+      setResult({ ok: false, text: reasonOf(problem) });
+    } finally {
+      setSaving(false);
+      await onSaved();
+    }
+  }
+
+  const input = (field: keyof typeof form, label: string, placeholder: string): JSX.Element => (
+    <input
+      type={field === 'key' ? 'password' : 'text'}
+      className="input"
+      aria-label={label}
+      placeholder={placeholder}
+      value={form[field]}
+      disabled={saving}
+      onChange={(event) => setForm({ ...form, [field]: event.target.value })}
+      spellCheck={false}
+      autoComplete="off"
+    />
+  );
+  return (
+    <Card title={t('Add a provider')}>
+      <p className="muted provider-about">
+        {t(
+          'Any server with an OpenAI-compatible endpoint, also one on this computer such as Ollama or LM Studio. How well it works depends on the model: DeepCode needs one that can call tools.',
+        )}
+      </p>
+      <form
+        className="provider-key"
+        onSubmit={(event) => void submit(event)}
+        aria-label={t('Add a provider')}
+      >
+        {input('name', t('Name'), t('Name, such as {name}', { name: 'Ollama' }))}
+        {input('baseURL', t('Base URL'), 'http://localhost:11434/v1')}
+        {input(
+          'models',
+          t('Models'),
+          t('Its models, such as {models}', { models: 'qwen3-coder, gpt-oss' }),
+        )}
+        {input('key', t('API key of the new provider'), t('API key, if it needs one'))}
+        <div className="provider-key-actions">
+          <button type="submit" className="btn btn-primary" disabled={saving || !ready}>
+            {saving ? t('Saving…') : t('Add')}
+          </button>
+        </div>
+        {result && <p role={result.ok ? 'status' : 'alert'}>{result.text}</p>}
+      </form>
+    </Card>
+  );
+}
+
+const idOf = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^[^a-z]+|-+$/g, '')
+    .slice(0, 32)
+    .replace(/-+$/, '');

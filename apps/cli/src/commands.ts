@@ -17,14 +17,11 @@ import type {
 import {
   describeSandboxMode,
   validModelId,
-  MODEL_CATALOG,
+  ModelCatalog,
   resolveSandboxMode,
-  contextWindowFor,
   estimateCost,
   redact,
   writeSettings,
-  modelParameters,
-  providerForModel,
   VERSION,
   type Credentials,
   type Effort,
@@ -276,10 +273,24 @@ export const ModelCommand: SlashCommand = {
   name: '/model',
   description: 'Switch model: /model <model-id>',
   run(args, ctx) {
-    if (args.length === 0) return [`Current model: ${ctx.model}`];
+    if (args.length === 0) {
+      const catalog = new ModelCatalog(ctx.settings);
+      const of = (id: string) => catalog.models.filter(({ provider }) => provider === id);
+      return [
+        `Current model: ${ctx.model}`,
+        ...catalog.providers.map(
+          (id) =>
+            `  ${catalog.nameOf(id)}: ${of(id)
+              .map((model) => model.id)
+              .join(', ')}`,
+        ),
+      ];
+    }
     const next = args[0]!;
     if (!validModelId(next)) {
-      return [`Invalid model ID. Presets: ${MODEL_CATALOG.map((m) => m.id).join(' | ')}`];
+      return [
+        `Invalid model ID. Known: ${new ModelCatalog(ctx.settings).models.map(({ id }) => id).join(' | ')}`,
+      ];
     }
     if (ctx.settings.engine === 'claude-sdk' && ctx.history?.length && next !== ctx.model)
       return [
@@ -322,7 +333,7 @@ export const PlanCommand: SlashCommand = {
 
 // Effort tier UI metadata surfaced by `/effort` with no args.
 // why: the maxTokens/temperature numbers are NOT defined here — they are read
-// from modelParameters in @deepcode/core, the single source of truth the REPL and
+// from ModelCatalog in @deepcode/core, the single source of truth the REPL and
 // headless paths actually send to the provider. A divergent hardcoded table
 // here previously told users "max = 32768 tokens, temp 0.7" while the provider
 // sent max_tokens=8192, temp=0.8 — pure misinformation. Only the human-readable
@@ -342,10 +353,10 @@ export const EffortCommand: SlashCommand = {
   description:
     'Set effort tier (interactive picker if no arg): /effort [low|medium|high|xhigh|max]',
   run(args, ctx) {
-    const id = providerForModel(ctx.model, ctx.settings.provider);
+    const catalog = new ModelCatalog(ctx.settings);
     const tiers = EFFORT_ORDER.map((name) => ({
       name,
-      ...modelParameters(ctx.model, name, ctx.settings.providers?.[id], id),
+      ...catalog.parameters(ctx.model, name),
       use: EFFORT_USE[name],
     }));
     if (args.length === 0) {
@@ -409,8 +420,7 @@ export const ContextCommand: SlashCommand = {
   description: 'Show context window usage.',
   run(_args, ctx) {
     const used = ctx.contextTokens ?? 0;
-    const id = providerForModel(ctx.model, ctx.settings.provider);
-    const ctxMax = ctx.settings.providers?.[id]?.contextWindow ?? contextWindowFor(ctx.model);
+    const ctxMax = new ModelCatalog(ctx.settings).contextWindow(ctx.model);
     const pct = ((used / ctxMax) * 100).toFixed(1);
     return [
       `Context: ${used.toLocaleString()} / ${ctxMax.toLocaleString()} (${pct}%)`,
