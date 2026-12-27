@@ -1,9 +1,11 @@
 // `deepcode web` as a program would use it: a turn that asks, over HTTP.
 
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 
 import {
   ProtocolClient,
@@ -12,7 +14,7 @@ import {
   type ThreadSnapshot,
   type TurnSnapshot,
 } from '@deepcode/app-server/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { startModel, type ModelServer } from './model-server.test-util.js';
 import { runWebCommand } from './web-cmd.js';
@@ -23,6 +25,11 @@ let root: string;
 let home: string;
 let cwd: string;
 let model: ModelServer;
+// `tsc` doesn't make the page, and the tests also run without a full build.
+beforeAll(() => {
+  const script = new URL('../../server/scripts/build-web.mjs', import.meta.url);
+  execFileSync(process.execPath, [fileURLToPath(script)], { stdio: 'pipe' });
+});
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'dc-web-')));
   home = join(root, '.deepcode');
