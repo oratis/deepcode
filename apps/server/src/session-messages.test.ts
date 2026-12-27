@@ -228,14 +228,15 @@ describe('SessionSend', () => {
   it('waits until the agent there is done, and lets the user go first', async () => {
     const usersFirstMs = 300;
     let heard: (event: ProtocolEvent) => void = () => undefined;
-    const { say, working, agent } = harness({
+    const { messages, say, working, agent } = harness({
       ...{ limit: 2, usersFirstMs },
       heard: (event) => heard(event),
     });
     const to = await working('Refactor');
     const sender = await working('Go');
     const sent = sender.agent.send(to.threadId, 'The schema changed', false);
-    await new Promise((done) => setTimeout(done, 20));
+    // It waits for the turn there, however long that took on a slow machine.
+    await until(() => expect(messages['line'].has(to.threadId)).toBe(true));
     // What the user had in line for that session. It takes a client a moment.
     const next = new Promise((done) => {
       heard = ({ type }) => {
