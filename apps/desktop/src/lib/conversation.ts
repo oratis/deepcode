@@ -252,7 +252,7 @@ export function reduceConversation(state: Conversation, event: AgentEvt): Conver
           event.id ?? '',
           event.result?.content ?? '',
           event.result?.isError ? 'err' : 'ok',
-          readToolLocations(event.result?.data),
+          { locations: readToolLocations(event.result?.data), card: event.result?.data?.card },
         ),
       };
     case 'usage':

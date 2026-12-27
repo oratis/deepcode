@@ -1,0 +1,25 @@
+{
+  "name": "coverage-card",
+  "version": "1.0.0",
+  "description": "Shows the test coverage as a card",
+  "engines": { "deepcode": ">=0.6.1" },
+  "permissions": ["read"],
+  "contributes": {
+    "tools": [
+      {
+        "name": "show_coverage",
+        "description": "Show the user the test coverage of the last run, and get it as numbers. It reads the coverage-summary.json that the json-summary reporter of Istanbul, c8, Jest or Vitest writes.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string",
+              "description": "By default coverage/coverage-summary.json"
+            },
+            "goal": { "type": "number", "description": "Percent that is good, by default 80" }
+          }
+        }
+      }
+    ]
+  }
+}

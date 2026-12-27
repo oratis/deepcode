@@ -38,7 +38,9 @@ export { ToolRegistry, BUILTIN_TOOLS } from './registry.js';
 export {
   presentToolCall,
   pickTarget,
+  readResultCard,
   readToolLocations,
+  toolResultBlock,
   BUILTIN_RENDER_INTENTS,
   MAX_TOOL_LOCATIONS,
   type ToolRenderKind,

@@ -156,18 +156,41 @@ describe('repl-stream mutators', () => {
     let m: Msg[] = [];
     m = appendToolUse(m, tool('a', 'Grep'));
     m = appendToolUse(m, tool('b', 'Read'));
-    m = attachToolResult(m, 'a', '/repo/x.ts:1:hit', 'ok', [
-      { path: '/repo/x.ts', line: 1, preview: 'hit' },
-    ]);
+    m = attachToolResult(m, 'a', '/repo/x.ts:1:hit', 'ok', {
+      locations: [{ path: '/repo/x.ts', line: 1, preview: 'hit' }],
+    });
     // A restored session replays results without structured data — the card
     // must not grow a `locations: []` that reads as "searched, found nothing".
-    m = attachToolResult(m, 'b', 'file contents', 'ok', []);
+    m = attachToolResult(m, 'b', 'file contents', 'ok', { locations: [] });
     const turn = m[0]!;
     if (turn.role !== 'assistant') throw new Error('expected assistant');
     expect(turn.turn.tools[0]!.locations).toEqual([
       { path: '/repo/x.ts', line: 1, preview: 'hit' },
     ]);
     expect('locations' in turn.turn.tools[1]!).toBe(false);
+  });
+
+  it('has the card of a result live and from the session, and nothing else in its place', () => {
+    const card = { title: 'Coverage', rows: [{ label: 'lines', value: '91%' }] };
+    const use = { type: 'tool_use', id: 'a', name: 'plugin__c__show', input: {} };
+    const result = { type: 'tool_result', tool_use_id: 'a', content: 'lines: 91%' };
+    const shown = (msgs: Msg[]) => {
+      const [first] = msgs;
+      if (first?.role !== 'assistant') throw new Error('expected assistant');
+      return first.turn.tools[0]!;
+    };
+    const live = appendToolUse([], tool('a', 'plugin__c__show'));
+    expect(shown(attachToolResult(live, 'a', 'text', 'ok', { card })).card).toEqual(card);
+    const stored = (extra: object) =>
+      shown(
+        storedToMsgs([
+          { role: 'assistant', content: [use] },
+          { role: 'user', content: [{ ...result, ...extra }] },
+        ]),
+      );
+    expect(stored({ card }).card).toEqual(card);
+    expect('card' in stored({})).toBe(false);
+    expect('card' in stored({ card: { rows: 'x' } })).toBe(false);
   });
 
   it('falls back to only the newest running tool across resumed turns', () => {

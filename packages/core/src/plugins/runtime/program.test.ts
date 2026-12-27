@@ -75,8 +75,9 @@ describe('the tools of a plugin', () => {
           return [who, cwd, await read('a'), (await run('ls')).stdout, await fetch('https://x.example/')].join('|');
         },
         failed: () => ({ content: 'no luck', isError: true }),
+        shown: () => ({ content: 'text', card: { title: 'Card', rows: [{ label: 'a', value: 1 }] } }),
       }`,
-      ['all', 'failed'],
+      ['all', 'failed', 'shown'],
     );
     expect(program.tools()[0]).toMatchObject({
       name: 'plugin__demo__all',
@@ -92,6 +93,11 @@ describe('the tools of a plugin', () => {
     });
     expect(asks.fs_write).toHaveBeenCalledWith('b', 'Ada', expect.any(AbortSignal));
     expect(await call('failed')).toEqual({ content: 'no luck', isError: true });
+    expect(await call('shown')).toEqual({
+      content: 'text',
+      isError: false,
+      data: { card: { title: 'Card', rows: [{ label: 'a', value: '1' }] } },
+    });
   });
 
   it('run in one program, side by side', async () => {

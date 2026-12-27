@@ -26,6 +26,18 @@ export interface PluginToolResult {
   /** For the model. */
   content: string;
   isError?: boolean;
+  /**
+   * For people: shown in place of the text in the desktop app and the web page.
+   * The model does not get it, so say everything in `content` as well.
+   */
+  card?: PluginCard;
+}
+
+/** A small table. Plain text, up to 200 characters each and 40 rows. */
+export interface PluginCard {
+  title: string;
+  status?: 'ok' | 'warn' | 'bad';
+  rows?: Array<{ label: string; value?: string | number; status?: 'ok' | 'warn' | 'bad' }>;
 }
 
 /**

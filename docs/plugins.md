@@ -106,7 +106,7 @@ export default {
 };
 ```
 
-It returns text, or `{ content, isError }`. An error that it throws reaches the model with its message. The input is what the model sent; nobody checked that it fits your `inputSchema`.
+It returns text, or `{ content, isError, card }` ([cards](#a-card)). An error that it throws reaches the model with its message. The input is what the model sent; nobody checked that it fits your `inputSchema`.
 
 The second argument is what a tool can do outside its own folder:
 
@@ -125,6 +125,26 @@ The second argument is what a tool can do outside its own folder:
 - The program starts with the first call and serves the next ones, also two at a time. If it crashes, the next call starts it again. Don't rely on what it remembers.
 - What you print with `console.log` goes to the log, not to the model.
 - In plan mode the tools of plugins are not available.
+
+### A card
+
+A tool can show people a small table in place of its text:
+
+```js
+return {
+  content: 'lines: 91%\nbranches: 63%',
+  card: {
+    title: 'Test coverage',
+    status: 'warn',
+    rows: [
+      { label: 'lines', value: '91%', status: 'ok' },
+      { label: 'branches', value: '63%', status: 'warn' },
+    ],
+  },
+};
+```
+
+The desktop app and the page of `deepcode web` show it in the conversation, also when you open the conversation again. Elsewhere, and in the model's request, there is only `content`, so say everything there. `status` is `ok`, `warn` or `bad`. A card is plain text: up to 40 rows of 200 characters, without links or buttons, and people can always look at what the model got.
 
 ### Everything in plugin.json
 

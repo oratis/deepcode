@@ -13,6 +13,7 @@ import {
   loadSettings,
   PluginProgram,
   pluginToolName,
+  readResultCard,
   ToolExecutionBinding,
   ToolExecutionService,
   ToolRegistry,
@@ -128,9 +129,13 @@ export async function tryPlugin(options: TryPluginOptions): Promise<string | und
   try {
     await program.load();
     if (tool === undefined) return names.join(', ');
-    const { content, isError } = await execution.run(called, input, 'test');
+    const { content, isError, data } = await execution.run(called, input, 'test');
     if (isError) throw new Error(content);
-    return content;
+    const card = readResultCard(data?.card);
+    if (!card) return content;
+    const state = (status?: string): string => (status ? ` (${status})` : '');
+    const rows = card.rows.map((row) => `  ${row.label}  ${row.value}${state(row.status)}`);
+    return [content, '', `On screen: ${card.title}${state(card.status)}`, ...rows].join('\n');
   } finally {
     unbind();
     await execution.close();

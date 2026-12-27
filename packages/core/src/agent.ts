@@ -28,6 +28,7 @@ import { ShellRegistry } from './shell/registry.js';
 import { buildSystemReminders, type ReminderType } from './reminders/index.js';
 import type { SessionManager } from './sessions/index.js';
 import { findSubAgent, loadSubAgents } from './sub-agents/index.js';
+import { toolResultBlock } from './tools/presentation.js';
 import type { ToolRegistry } from './tools/registry.js';
 import type {
   AgentEvent,
@@ -940,12 +941,7 @@ async function runAgentInner(
     };
 
     const record = (call: PreparedToolCall, result: import('./types.js').ToolResult): void => {
-      resultsById.set(call.id, {
-        type: 'tool_result',
-        tool_use_id: call.id,
-        content: result.content,
-        is_error: result.isError,
-      });
+      resultsById.set(call.id, toolResultBlock(call.id, result));
     };
     try {
       for (const toolUse of toolBlocks) {

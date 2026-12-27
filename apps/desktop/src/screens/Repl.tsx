@@ -969,10 +969,11 @@ function renderMessage(
                               ? t('interrupted · result unknown')
                               : t('result unavailable'),
                   }}
-                  layout={presentation.kind}
+                  layout={tool.card ? 'card' : presentation.kind}
                   body={
                     <ToolBody
                       presentation={presentation}
+                      card={tool.card}
                       resultText={tool.resultText}
                       locations={tool.locations}
                       onOpenFile={onOpenFile}

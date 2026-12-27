@@ -119,5 +119,12 @@ describe('writing a plugin', () => {
 - people: 3 filled in, 3 different, 1 to 2760000
 - note: 2 filled in, 2 different
 `);
+    const part = (pct: number) => ({ pct, covered: pct, total: 100 });
+    const total = { lines: part(90), branches: part(30), branchesTrue: part(0) };
+    await fs.writeFile(join(cwd, 'coverage.json'), JSON.stringify({ total }));
+    const show = [join(EXAMPLES, 'coverage-card'), 'show_coverage', '{"file":"coverage.json"}'];
+    expect((await run(['test', ...show])).text).toBe(
+      'lines: 90% (90 of 100)\nbranches: 30% (30 of 100)\n\nOn screen: Test coverage (warn)\n  lines  90% (90 of 100) (ok)\n  branches  30% (30 of 100) (bad)\n',
+    );
   });
 });

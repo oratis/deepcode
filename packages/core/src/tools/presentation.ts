@@ -15,6 +15,8 @@
 // This module holds no UI types. `packages/core` has no UI dependency and does
 // not gain one here: the intent is an enum and the payload is plain data.
 
+import type { ToolResult, ToolResultBlock } from '../types.js';
+
 /** How a client should present a call. */
 export type ToolRenderKind =
   /** Name, target, and the result as text. The default. */
@@ -85,6 +87,72 @@ export function readToolLocations(data: unknown): ToolLocation[] {
     });
   }
   return out;
+}
+
+export type CardStatus = 'ok' | 'warn' | 'bad';
+
+/**
+ * What a tool shows people in place of its text, where there is a screen for it.
+ *
+ * It rides `data.card` of the result, and is kept with the result in the
+ * session, so it is there after a reload. The model never gets it. Plain text
+ * only: no markup, no links and nothing to press, because it can come from a
+ * plugin and must not pass for a part of DeepCode.
+ */
+export interface ResultCard {
+  title: string;
+  status?: CardStatus;
+  rows: Array<{ label: string; value: string; status?: CardStatus }>;
+}
+
+/** The result of a call as the conversation keeps it. */
+export function toolResultBlock(id: string, result: ToolResult): ToolResultBlock {
+  const card = readResultCard(result.data?.card);
+  return {
+    type: 'tool_result',
+    tool_use_id: id,
+    content: result.content,
+    is_error: result.isError,
+    ...(card && { card }),
+  };
+}
+
+const MAX_CARD_ROWS = 40;
+const MAX_CARD_TEXT = 200;
+
+/**
+ * Take a card apart and keep only what a card can have. Clients do this as
+ * well: they may read it from a file that something else wrote.
+ *
+ * @returns The card, or undefined if it has no title.
+ */
+export function readResultCard(value: unknown): ResultCard | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { title, status, rows } = value as Record<string, unknown>;
+  const heading = cardText(title);
+  if (!heading) return undefined;
+  const out: ResultCard = { title: heading, ...cardStatus(status), rows: [] };
+  for (const row of Array.isArray(rows) ? rows.slice(0, MAX_CARD_ROWS) : []) {
+    if (!row || typeof row !== 'object') continue;
+    const { label, value: said, status: how } = row as Record<string, unknown>;
+    if (cardText(label))
+      out.rows.push({ label: cardText(label), value: cardText(said), ...cardStatus(how) });
+  }
+  return out;
+}
+
+/** One line, without characters that are invisible or turn the text around. */
+function cardText(value: unknown): string {
+  if (typeof value !== 'string' && typeof value !== 'number') return '';
+  const line = String(value).slice(0, 4 * MAX_CARD_TEXT);
+  const text = Array.from(line.replace(/[\p{C}\p{Z}\s]+/gu, ' ').trim());
+  return text.length > MAX_CARD_TEXT
+    ? `${text.slice(0, MAX_CARD_TEXT - 1).join('')}…`
+    : text.join('');
+}
+
+function cardStatus(value: unknown): { status?: CardStatus } {
+  return value === 'ok' || value === 'warn' || value === 'bad' ? { status: value } : {};
 }
 
 /** A file change derivable from a call's arguments alone. */

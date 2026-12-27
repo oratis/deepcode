@@ -27,7 +27,7 @@ interface ToolCardProps {
    * wraps. Chosen from the tool's own declared render intent — see core's
    * `tools/presentation.ts`.
    */
-  layout?: 'generic' | 'diff' | 'terminal' | 'locations';
+  layout?: 'generic' | 'diff' | 'terminal' | 'locations' | 'card';
   /**
    * If set, the target becomes a clickable "open preview" affordance — used for
    * file tools (Read/Write/Edit) to load the file into the right-side panel.
@@ -47,7 +47,8 @@ export function ToolCard({
   const detailId = useId();
   // Failed and pending calls remain inspectable without an extra click. Only
   // successful/unknown historical output is collapsed by default.
-  const open = expanded ?? (status?.kind === 'err' || status?.kind === 'warn');
+  // A card is there to be seen.
+  const open = expanded ?? (status?.kind === 'err' || status?.kind === 'warn' || layout === 'card');
   return (
     <div className={'tool-card' + (onOpen ? ' openable' : '')}>
       <div className="tc-head">
