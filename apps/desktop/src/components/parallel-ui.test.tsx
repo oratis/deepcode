@@ -71,6 +71,7 @@ describe('without the optional capabilities', () => {
         onNewSessionIn={nothing}
         onNewWorkspace={never}
         onWorkspaceArchived={nothing}
+        onCompare={nothing}
       />,
     );
 

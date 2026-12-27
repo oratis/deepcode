@@ -21,6 +21,7 @@ export interface WorkspaceRecord {
   state: WorkspaceState;
   setup: WorkspaceSetupStatus;
   port?: number;
+  attempt?: { set: string; number: number; of: number };
   createdAt: string;
   updatedAt: string;
   error?: string;

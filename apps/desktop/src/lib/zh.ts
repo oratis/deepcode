@@ -901,6 +901,57 @@ export const zh = {
   'Model Context Protocol servers give the agent more tools, resources and prompts. They stay connected between the messages of a session, run with your rights and outside the sandbox, and end with the session.':
     'Model Context Protocol 服务器为智能体提供更多工具、资源和提示词。它们在一个会话的各条消息之间保持连接，以你的权限在沙箱之外运行，并随会话一起结束。',
 
+  // Several attempts at one task
+  'Several attempts': '多次尝试',
+  'Do this task several times over, compare, and keep one': '把这个任务做几遍，比较后留下一个',
+  'Only in a new session: they know nothing of this conversation':
+    '只能在新会话里用：各次尝试不知道当前对话的内容',
+  'The agent does this task several times, each time in a folder and branch of its own. You compare them and keep one. They start from the last commit: changes that are not committed are not in them.':
+    '智能体把这个任务做几遍，每一遍都在自己的文件夹和分支里。你来比较，留下一个。它们从最近一次提交开始：未提交的改动不在其中。',
+  'How many': '几次',
+  'Model of attempt {number}': '尝试 {number} 的模型',
+  'Permission mode of all of them: {mode}. Each one costs as much as a session of its own.':
+    '各次尝试的权限模式：{mode}。每一次的花费都相当于一个单独的会话。',
+  'Start {count} attempts': '开始 {count} 次尝试',
+  'Creating the workspaces…': '正在创建工作区…',
+  'The attempts were not started': '没有开始尝试',
+  Attempts: '尝试',
+  'Attempt {number}': '尝试 {number}',
+  'Attempt {number} of {count}': '尝试 {number}，共 {count} 次',
+  Compare: '比较',
+  'Could not read the attempts': '无法读取各次尝试',
+  'Not started': '未开始',
+  'Working…': '正在工作…',
+  Stopped: '已停止',
+  'Put away': '已收起',
+  '{seconds} s': '{seconds} 秒',
+  '{minutes} min {seconds} s': '{minutes} 分 {seconds} 秒',
+  '{hours} h {minutes} min': '{hours} 小时 {minutes} 分',
+  'Files: {count}': '文件：{count}',
+  'Everything it did is on branch {branch}.': '它做的一切都在分支 {branch} 上。',
+  'Last message': '最后一条消息',
+  'Keep this one…': '留下这个…',
+  'Keep attempt {number}': '留下尝试 {number}',
+  'Putting the others away…': '正在收起其他尝试…',
+  'Attempt {number} stays as it is: go on in its session. What the others changed is committed to their branches, and then their folders are deleted. Their branches and sessions stay.':
+    '尝试 {number} 保持原样，可以在它的会话里继续。其他尝试的改动会提交到各自的分支，然后删除它们的文件夹。它们的分支和会话都保留。',
+  'still at work, and stopped first': '还在工作，会先停止',
+  'Files that Git ignores, such as installed packages, go with the folders.':
+    '被 Git 忽略的文件（例如已安装的依赖包）会随文件夹一起删除。',
+  'Attempt {number} was not put away, and nothing of it is lost: {reason}':
+    '尝试 {number} 没有收起，它的内容都还在：{reason}',
+  'Attempt {number} is put away. Everything it did is on branch {branch}.':
+    '尝试 {number} 已收起。它做的一切都在分支 {branch} 上。',
+  'Changed files': '改动的文件',
+  'There are more files than are shown here.': '还有更多文件，这里没有全部显示。',
+  File: '文件',
+  'Not changed': '没有改动',
+  '{path} in attempt {number}': '尝试 {number} 中的 {path}',
+  // Said by the server
+  'The attempts have changed since. Nothing was done.': '各次尝试在这期间变了，什么都没有做。',
+  'Its setup script still runs. Try again when that is over.':
+    '它的初始化脚本还在运行。请等它结束后再试。',
+
   // Settings → Plugins
   '{count} installed': '已安装 {count} 个',
   'Install a plugin': '安装插件',

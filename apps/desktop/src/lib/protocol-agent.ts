@@ -63,6 +63,7 @@ export type DesktopAgentEvent =
 
 export interface OptionalCapabilities {
   workspaces: boolean;
+  attempts: boolean;
   attention: boolean;
   changes: boolean;
   rewind: boolean;
@@ -81,6 +82,11 @@ export type ChangesCalls = {
 /** `rewind/*`: going back to before a message. */
 export type RewindCalls = {
   [M in Methods<'rewind'>]: [ProtocolMethods[M]['params'], ProtocolResult<M>];
+};
+
+/** `attempts/*`: one task several times over, to choose from. */
+export type AttemptCalls = {
+  [M in Methods<'attempts'>]: [ProtocolMethods[M]['params'], ProtocolResult<M>];
 };
 
 /** `plugins/*`: what is installed, and installing after a look. */
@@ -167,6 +173,7 @@ export class DesktopProtocolAgent {
     const { capabilities } = await this.connect();
     return {
       workspaces: capabilities.workspaces === true,
+      attempts: capabilities.attempts === true,
       attention: capabilities.attention === true,
       changes: capabilities.changes === true,
       rewind: capabilities.rewind === true,
@@ -313,6 +320,14 @@ export class DesktopProtocolAgent {
     method: M,
     params: RewindCalls[M][0],
   ): Promise<RewindCalls[M][1]> {
+    await this.connect();
+    return this.transport.request(method, { ...params });
+  }
+
+  async attempts<M extends keyof AttemptCalls>(
+    method: M,
+    params: AttemptCalls[M][0],
+  ): Promise<AttemptCalls[M][1]> {
     await this.connect();
     return this.transport.request(method, { ...params });
   }
@@ -721,6 +736,8 @@ export const requestChanges: DesktopProtocolAgent['changes'] = (method, threadId
 export const requestRewind: DesktopProtocolAgent['rewind'] = (method, params) =>
   defaultAgent.rewind(method, params);
 
+export const requestAttempts: DesktopProtocolAgent['attempts'] = (method, params) =>
+  defaultAgent.attempts(method, params);
 export const requestPlugins: DesktopProtocolAgent['plugins'] = (method, params) =>
   defaultAgent.plugins(method, params);
 

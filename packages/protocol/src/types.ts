@@ -253,6 +253,8 @@ export interface InitializeResult {
     runtimeCapabilities: boolean;
     /** `workspaces/*` is served. Servers without it omit the flag. */
     workspaces?: boolean;
+    /** `attempts/*` is served. */
+    attempts?: boolean;
     /** `attention/*` is served and `attention.changed` is emitted. */
     attention?: boolean;
     /** `usage/summary` is served. */

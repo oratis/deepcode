@@ -423,6 +423,7 @@ describe('optional capabilities', () => {
     const agent = new DesktopProtocolAgent(transport, () => undefined);
     await expect(agent.capabilities()).resolves.toEqual({
       workspaces: false,
+      attempts: false,
       attention: false,
       changes: false,
       rewind: false,
@@ -446,6 +447,7 @@ describe('optional capabilities', () => {
     };
     await expect(agent.capabilities()).resolves.toEqual({
       workspaces: true,
+      attempts: false,
       attention: false,
       changes: true,
       rewind: true,

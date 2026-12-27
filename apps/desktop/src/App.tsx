@@ -5,7 +5,12 @@
 import { t, useLanguage } from './lib/i18n.js';
 import { models } from './lib/models.js';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react';
-import { isBlocking, type WorkspaceCreateParams, type WorkspaceRecord } from '@deepcode/protocol';
+import {
+  isBlocking,
+  type AttemptsStartParams,
+  type WorkspaceCreateParams,
+  type WorkspaceRecord,
+} from '@deepcode/protocol';
 import { AttentionPanel } from './components/AttentionPanel.js';
 import { ChangesPanel } from './components/ChangesPanel.js';
 import { DeliverySection } from './components/DeliverySection.js';
@@ -36,9 +41,11 @@ import { useReview } from './lib/use-review.js';
 import { useFilePanel } from './lib/use-file-panel.js';
 import { useAttention, useCapabilities, useWorkspaces } from './lib/use-host.js';
 import { useMedia } from './lib/use-media.js';
+import { reasonOf } from './lib/errors.js';
 import { useConversationSummary, useSessions, useSessionStatuses } from './lib/use-sessions.js';
 import { workspaceAt } from './lib/workspaces.js';
 import { AboutScreen } from './screens/About.js';
+import { AttemptsScreen } from './screens/Attempts.js';
 import { DesktopScreen } from './screens/Desktop.js';
 import { MCPManagerScreen } from './screens/MCPManager.js';
 import { OnboardingScreen } from './screens/Onboarding.js';
@@ -62,6 +69,8 @@ export function App(): JSX.Element {
   const [screen, setScreen] = useState<ScreenName>('repl');
   const screenRef = useRef(screen);
   screenRef.current = screen;
+  /** The attempts on the `attempts` screen. */
+  const [comparing, setComparing] = useState<string | null>(null);
   const [navigationError, setNavigationError] = useState<string | null>(null);
   // Kept here because the sidebar goes away while a project is picked.
   const [sidebarError, setSidebarError] = useState<SidebarError | null>(null);
@@ -334,6 +343,31 @@ export function App(): JSX.Element {
     setFocusKey(showDraft(workspace.path, { draft }));
   }
 
+  function compare(set: string): void {
+    setComparing(set);
+    setScreen('attempts');
+  }
+
+  /** Do the task in the composer several times over. */
+  async function handleAttempts(params: AttemptsStartParams): Promise<void> {
+    const from = store.active();
+    const watching = (): boolean =>
+      store.active()?.key === from?.key && screenRef.current === 'repl' && !isNavigationLocked();
+    try {
+      const { set } = await window.deepcode.attempts.start(params);
+      // The text is theirs now, unless it has become another one.
+      if (from && store.getState().conversations[from.key]?.draft.trim() === params.input.text)
+        store.edit(from.key, { draft: '' });
+      void workspaces.reload();
+      if (watching()) compare(set);
+    } catch (cause) {
+      // The form says so, if it is still there.
+      if (!watching())
+        setSidebarError({ title: t('The attempts were not started'), reason: reasonOf(cause) });
+      throw cause;
+    }
+  }
+
   function handleWorkspaceArchived(workspace: WorkspaceRecord): void {
     // Its folder is gone, so nothing more can run there.
     // A session that is being opened, or a project being picked, replaces it anyway.
@@ -518,6 +552,7 @@ export function App(): JSX.Element {
         onNewSessionIn={newSessionIn}
         onNewWorkspace={handleNewWorkspace}
         onWorkspaceArchived={handleWorkspaceArchived}
+        onCompare={compare}
         onSwitchProject={switchProject}
         onFind={() => setPaletteOpen(true)}
         onSessionRemoved={handleSessionRemoved}
@@ -568,6 +603,7 @@ export function App(): JSX.Element {
             canRewind={capabilities.rewind}
             canSteer={capabilities.steering}
             keepsShells={capabilities.shells}
+            onAttempts={capabilities.attempts ? handleAttempts : undefined}
             focusComposer={activeKey === focusKey}
             onNavigate={setScreen}
             onClear={() => showDraft(projectPath, { fresh: true })}
@@ -582,6 +618,19 @@ export function App(): JSX.Element {
             lockReason={lockReason}
             onPick={openSession}
             onNew={startNewSession}
+          />
+        )}
+        {screen === 'attempts' && comparing && (
+          <AttemptsScreen
+            key={comparing}
+            set={comparing}
+            onOpenSession={(id) => void openSession(id)}
+            onPutAway={(workspace) => {
+              void workspaces.reload();
+              handleWorkspaceArchived(workspace);
+              // That may have put another conversation on screen.
+              setScreen('attempts');
+            }}
           />
         )}
         {SETTINGS_FAMILY.includes(screen) && (

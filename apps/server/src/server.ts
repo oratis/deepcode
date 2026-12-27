@@ -1,3 +1,5 @@
+import { sep } from 'node:path';
+
 import { MessageInbox, type TurnInbox } from '@deepcode/core';
 import {
   isReviewFindingPayload,
@@ -29,6 +31,7 @@ import {
   type WorkspaceDiffResult,
 } from '@deepcode/protocol';
 
+import type { Attempts, AttemptsPort } from './attempts.js';
 import type { AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
 import type { PluginRequests } from './plugin-requests.js';
@@ -39,6 +42,7 @@ import type { SessionShells } from './session-shells.js';
 import type { WorkspaceRequests } from './workspace-requests.js';
 import { RequestValidationError, requiredId, requiredString } from './request-params.js';
 import { DEFAULT_PARALLEL_TURNS, TurnSlots } from './turn-slots.js';
+import { lastWords } from './turn-text.js';
 
 export interface TurnExecutionItem {
   type: CompletedItemType;
@@ -115,6 +119,8 @@ export interface AppServerOptions {
   plugins?: PluginRequests;
   /** Without it `workspaces/*` is neither served nor advertised. */
   workspaces?: WorkspaceRequests;
+  /** Without it `attempts/*` is neither served nor advertised. */
+  attempts?: Attempts;
   /** Without it `attention/*` is neither served nor advertised, and sends no events. */
   attention?: typeof AttentionQueue;
   /** Without it `usage/summary` is neither served nor advertised. */
@@ -203,6 +209,7 @@ export class AppServer {
       reviewActions: true,
       reasoningDeltas: true,
       workspaces: options.workspaces !== undefined,
+      attempts: options.attempts !== undefined,
       attention: options.attention !== undefined,
       usage: options.usage !== undefined,
       changes: options.changes !== undefined,
@@ -213,6 +220,7 @@ export class AppServer {
       steering: options.executor.steerable === true,
     });
     options.messages?.connect(this.sessionsPort());
+    options.attempts?.connect(this.attemptsPort());
   }
 
   async handle(request: ProtocolRequest): Promise<ProtocolResponse> {
@@ -267,21 +275,19 @@ export class AppServer {
 
   async shutdown(): Promise<void> {
     this.closing = true;
+    // Before the turns: what goes on here may still begin or stop one.
+    await Promise.all([
+      this.options.workspaces?.close(),
+      this.options.changes?.close(),
+      this.options.attempts?.close(),
+    ]);
     // More than once: one that was just stopped may have begun a turn elsewhere.
     while (this.activeTurns.size)
-      await Promise.allSettled(
-        [...this.activeTurns.entries()].map(async ([turnId, turn]) => {
-          turn.controller.abort();
-          this.cancelInteractions(turnId);
-          await turn.task;
-        }),
-      );
+      await Promise.allSettled([...this.activeTurns.keys()].map((id) => this.stopTurn(id)));
     await Promise.all([
       this.options.shells?.close(),
       this.options.mcp?.close(),
       this.options.plugins?.close(),
-      this.options.workspaces?.close(),
-      this.options.changes?.close(),
     ]);
   }
 
@@ -374,15 +380,13 @@ export class AppServer {
       case 'workspaces/create':
       case 'workspaces/status':
       case 'workspaces/archive':
-        return handledBy(this.options.workspaces, 'Workspaces are').handle(
-          request,
-          async (folder) => {
-            await Promise.all([
-              this.options.shells?.leave(folder),
-              this.options.mcp?.leave(folder),
-            ]);
-          },
+        return handledBy(this.options.workspaces, 'Workspaces are').handle(request, (folder) =>
+          this.leaveFolder(folder),
         );
+      case 'attempts/start':
+      case 'attempts/read':
+      case 'attempts/keep':
+        return handledBy(this.options.attempts, 'Attempts are').handle(request);
       case 'mcp/list':
       case 'mcp/reconnect':
         return handledBy(this.options.mcp, 'MCP servers are').handle(
@@ -651,6 +655,43 @@ export class AppServer {
     };
   }
 
+  private attemptsPort(): AttemptsPort {
+    const { list, state } = this.sessionsPort();
+    return {
+      threads: list,
+      read: (threadId) => this.lifecycle.resumeThread(threadId),
+      state,
+      open: async (cwd, title) => {
+        const { id } = await this.lifecycle.startThread(cwd, this.newTraceId());
+        await this.options.store?.rename?.(id, title);
+        return id;
+      },
+      begin: async (threadId, input) => {
+        await this.beginTurn(threadId, { ...input }, this.newTraceId());
+      },
+      stop: async (folder) => {
+        const there = [...this.activeTurns].filter(([, { cwd }]) =>
+          `${cwd}${sep}`.startsWith(`${folder}${sep}`),
+        );
+        await Promise.all(there.map(([turnId]) => this.stopTurn(turnId)));
+      },
+      leave: (folder) => this.leaveFolder(folder),
+    };
+  }
+
+  /** Close what sessions keep open there between turns. */
+  private async leaveFolder(folder: string): Promise<void> {
+    await Promise.all([this.options.shells?.leave(folder), this.options.mcp?.leave(folder)]);
+  }
+
+  /** Resolves when it is over, or rejects if its end could not be saved. */
+  private async stopTurn(turnId: string): Promise<void> {
+    const active = this.activeTurns.get(turnId);
+    active?.controller.abort();
+    this.cancelInteractions(turnId);
+    await active?.task;
+  }
+
   private steerTurn(params: Record<string, unknown>): TurnSteerResult {
     if (!this.options.executor.steerable)
       throw new RequestValidationError('Messages into a running turn are not available here');
@@ -676,9 +717,7 @@ export class AppServer {
     if (!active) return { interrupted: false };
     if (active.threadId !== threadId)
       throw new RequestValidationError(`Turn ${turnId} does not belong to ${threadId}`);
-    active.controller.abort();
-    this.cancelInteractions(turnId);
-    await active.task;
+    await this.stopTurn(turnId);
     const thread = await this.lifecycle.resumeThread(threadId);
     return {
       interrupted: thread.turns.find((turn) => turn.id === turnId)?.status === 'interrupted',
@@ -994,22 +1033,6 @@ export class AppServer {
   }
 }
 
-/** The last text of the agent in that turn. */
-function lastWords({ items }: TurnSnapshot): string {
-  for (const { type, payload } of [...items].reverse()) {
-    if (type !== 'assistant_message') continue;
-    const { content } = (payload.message ?? {}) as { content?: Array<Record<string, unknown>> };
-    const text = (Array.isArray(content) ? content : [])
-      .filter((block) => block.type === 'text')
-      .map((block) => String(block.text))
-      .join('\n')
-      .trim();
-    if (text) return text;
-  }
-  return '';
-}
-
-/** For methods that only some hosts serve. The others do not advertise them. */
 function addUsage(sum: TurnUsage | undefined, usage: ReportedUsage): TurnUsage {
   const models = [...(sum?.models ?? [])];
   const at = models.findIndex(({ model }) => model === usage.model);
@@ -1039,6 +1062,7 @@ function diffScope({
   return { base, paths: paths as string[] };
 }
 
+/** For methods that only some hosts serve. The others do not advertise them. */
 function handledBy<T>(handler: T | undefined, what: string): T {
   if (!handler) throw new RequestValidationError(`${what} not available`);
   return handler;

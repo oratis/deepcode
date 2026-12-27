@@ -32,6 +32,7 @@ export interface CreateWorkspaceOptions {
   branch?: string;
   /** Default: `HEAD` of `source`. */
   baseRef?: string;
+  attempt?: WorkspaceRecord['attempt'];
 }
 
 export class WorkspaceManager {
@@ -88,6 +89,7 @@ export class WorkspaceManager {
       baseCommit,
       state: 'creating',
       setup: 'none',
+      ...(options.attempt && { attempt: options.attempt }),
       createdAt: now,
       updatedAt: now,
       owner: { ...thisProcess(), action: 'create' },

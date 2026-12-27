@@ -54,6 +54,9 @@ by expecting partial deltas to replay.
 | `workspaces/create`    | `source`                        | the new workspace record; optional `name`, `branch`, `baseRef`      |
 | `workspaces/status`    | `workspaceId`                   | uncommitted files and commits since the base                        |
 | `workspaces/archive`   | `workspaceId`                   | confirmation and the name of the branch that was kept               |
+| `attempts/start`       | `source`, `input`, `attempts`   | the id of the set; optional `baseRef`                               |
+| `attempts/read`        | `set`                           | the task, and what each attempt is doing and has changed            |
+| `attempts/keep`        | `set`, `workspaceId`, `others`  | what became of each of the others                                   |
 | `attention/list`       | none                            | the current queue and its revision                                  |
 | `attention/ack`        | `id`                            | `{ acknowledged: true }`, also when the item is already gone        |
 | `usage/summary`        | none                            | what the recorded turns used, by day, folder and model              |
@@ -187,15 +190,16 @@ another. A refusal (uncommitted files, a running turn, an unknown id) is an `inv
 whose message is written for the user.
 
 Requests are answered in order, with two exceptions, because an approval or interrupt for another
-session must not wait behind them. `workspaces/*` runs on its own: a checkout can take a while.
+session must not wait behind them. `workspaces/*` and `attempts/*` run on their own: a checkout can
+take a while.
 `turn/interrupt` takes effect at once and is answered when the turn has ended; until then, later
 requests that name the same `threadId` wait for it and all others go ahead. Clients match responses
 by id.
 
 One server can outlive its client, as when a desktop window reloads, and may then answer a request of
 the previous one. A new client must not reuse ids that may still be open; `ProtocolClient` counts from
-a random number. It gives up on a request after 30 seconds, except on `workspaces/create` and
-`workspaces/archive`, which take as long as Git does.
+a random number. It gives up on a request after 30 seconds, except on those that take as long as Git
+or a download does, such as `workspaces/create` and `attempts/keep`.
 
 `approval.requested` says in `reason` why the call needs approval and then what it is: the command,
 path or URL, or for any other tool its whole input as JSON. The text is one line. Control, invisible
@@ -258,6 +262,26 @@ loop even if a provider attempts them. Snapshot pairs carry the source turn id, 
 an all-files compare-and-swap against the Apply post-images before any pre-image is written. Files
 that the turn changed with commands are restored as well. If it isn't known what a command changed,
 nothing is restored ([ADR 0008](../adr/0008-exact-change-records.md)).
+
+### Several attempts at one task
+
+A host that passes `Attempts` declares `attempts` ([guide](../attempts.md)). Only the desktop app does.
+
+`attempts/start` takes the `source` folder, the `input` of a turn and `attempts`, two to four entries
+that can each name a `model`. It makes a workspace and a thread for each, all from one commit, or none
+at all, and answers with the `set` they belong to. Each turn begins when the setup script of its
+workspace is done. The turns, their approvals and their events are those of any other thread. The
+workspace record has `attempt`: `set`, `number` and `of`.
+
+`attempts/read` puts together what the server knows about each: `state`, `threadId`, `model`, the
+`turns` without their items, the last `answer`, and the `files` that differ from the start with their
+line counts. `workspace/diff` with that `threadId` and `base: "start"` has the lines. It runs Git in
+every folder, so read again when a turn of theirs ends rather than all the time.
+
+`attempts/keep` takes the `workspaceId` that stays and, in `others`, the ones the user saw that are not
+archived yet. If those are not the ones there are, nothing is done. Otherwise each of them is stopped,
+its uncommitted files are committed to its branch, and its workspace is archived. The answer has the
+`branch` of each, or in `error` why it was left as it is.
 
 ## Storage and security
 

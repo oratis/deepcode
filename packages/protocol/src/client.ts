@@ -29,6 +29,8 @@ interface PendingRequest {
 const UNTIMED: ReadonlySet<ProtocolMethod> = new Set([
   'workspaces/create',
   'workspaces/archive',
+  'attempts/start',
+  'attempts/keep',
   'changes/commit',
   'changes/push',
   'changes/github',

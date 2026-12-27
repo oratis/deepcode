@@ -33,7 +33,10 @@ export function addUsage(spent: Spend, usage: ModelUsage, at: Date): Spend {
 }
 
 /** What a thread's own turns used. Those a fork took over were spent by its original. */
-export function spentBy(threadId: string, turns: readonly TurnSnapshot[]): Spend {
+export function spentBy(
+  threadId: string,
+  turns: ReadonlyArray<Omit<TurnSnapshot, 'items'>>,
+): Spend {
   let spent = NO_SPEND;
   for (const turn of turns) {
     if (turn.threadId !== threadId || turn.status === 'in_progress') continue;

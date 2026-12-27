@@ -60,6 +60,8 @@ interface SidebarProps {
   onNewSessionIn: (cwd: string) => void;
   onNewWorkspace: (params: WorkspaceCreateParams, isWanted: () => boolean) => Promise<void>;
   onWorkspaceArchived: (workspace: WorkspaceRecord) => void;
+  /** Put the attempts of a set next to each other. */
+  onCompare: (set: string) => void;
 }
 
 export function Sidebar({
@@ -81,6 +83,7 @@ export function Sidebar({
   onNewSessionIn,
   onNewWorkspace,
   onWorkspaceArchived,
+  onCompare,
 }: SidebarProps): JSX.Element {
   const { sessions, loading, error, reload } = useSessionList(
     `${activeSessionId}:${refreshKey}`,
@@ -363,7 +366,10 @@ export function Sidebar({
           </p>
         )}
         {visibleGroups.map((group) => {
-          const { id, name, branch, path, port } = group.workspace;
+          const { id, name, branch, path, port, attempt } = group.workspace;
+          const comparable =
+            attempt &&
+            groups.filter(({ workspace: of }) => of.attempt?.set === attempt.set).length > 1;
           const flag = workspaceNotice(group.workspace);
           const progress = workspaceProgress(workspaces?.status[id]);
           const running = group.sessions.some((session) => isRunning(statuses[session.id]));
@@ -414,6 +420,17 @@ export function Sidebar({
                   <IconBranch size={11} />
                   <span>{branch}</span>
                 </span>
+                {comparable && (
+                  <span className="ws-attempt">
+                    {t('Attempt {number} of {count}', {
+                      number: attempt.number,
+                      count: attempt.of,
+                    })}
+                    <button type="button" onClick={() => onCompare(attempt.set)}>
+                      {t('Compare')}
+                    </button>
+                  </span>
+                )}
                 {progress && <span className="ws-progress">{progress}</span>}
                 {leaving ? (
                   <span className="ws-flag info">{t('Archiving…')}</span>

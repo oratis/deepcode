@@ -38,6 +38,8 @@ export interface WorkspaceRecord {
   setup: WorkspaceSetupStatus;
   /** First port of the block reserved for this workspace's dev servers. */
   port?: number;
+  /** One of several that do the same task, for the user to choose from. */
+  attempt?: { set: string; number: number; of: number };
   createdAt: string;
   updatedAt: string;
   /** Safe to show to the user; never contains environment values. */
