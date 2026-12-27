@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,6 +65,10 @@ async function start(tools: string, names: string[], permissions?: PluginManifes
     handlers.get(pluginToolName('demo', name))!.execute(input, { cwd, signal });
   return { program, call };
 }
+
+/** Whether a program of a plugin runs. In a Linux sandbox it does not know its own process id. */
+const running = (): boolean =>
+  spawnSync('pgrep', ['-f', join(root, 'plugin', 'index.js')]).status === 0;
 
 describe('the tools of a plugin', () => {
   it('get their input and what they ask for, and answer with text', async () => {
@@ -150,28 +155,30 @@ describe('the tools of a plugin', () => {
   it('can end by themselves when they are cancelled; if not, the program is stopped', async () => {
     const { call } = await start(
       `{
-        pid: () => String(process.pid),
+        run: () => (globalThis.run ??= String(Math.random())),
         polite: (_, { signal, write }) => new Promise((resolve) => {
           signal.addEventListener('abort', () => resolve('ended'));
           write('polite', '');
         }),
         async deaf(_, { write }) { await write('deaf', ''); await new Promise(() => {}); },
       }`,
-      ['pid', 'polite', 'deaf'],
+      ['run', 'polite', 'deaf'],
     );
     const cancelled = async (name: string): Promise<void> => {
       const cancel = new AbortController();
       asks.fs_write.mockImplementationOnce(async () => void cancel.abort(new Error('cancelled')));
       await expect(call(name, {}, cancel.signal)).rejects.toThrow('cancelled');
     };
-    const pid = await call('pid');
+    const first = await call('run');
+    expect(first.content).toMatch(/^0\.\d+$/);
     await cancelled('polite');
-    expect(await call('pid')).toEqual(pid);
+    expect(await call('run')).toEqual(first);
+    expect(running()).toBe(true);
     await cancelled('deaf');
-    expect(() => process.kill(Number(pid.content), 0)).toThrow('ESRCH');
-    const next = await call('pid');
-    expect(next.content).toMatch(/^\d+$/);
-    expect(next).not.toEqual(pid);
+    await vi.waitFor(() => expect(running()).toBe(false));
+    const next = await call('run');
+    expect(next.content).toMatch(/^0\.\d+$/);
+    expect(next).not.toEqual(first);
   });
 
   it('can be called again after the program broke', async () => {
@@ -222,11 +229,12 @@ describe('the tools of a plugin', () => {
   });
 
   it('are over when the session is', async () => {
-    const { program, call } = await start(`{ pid: () => String(process.pid) }`, ['pid']);
-    const { content: pid } = await call('pid');
+    const { program, call } = await start(`{ here: () => 'here' }`, ['here']);
+    await call('here');
+    expect(running()).toBe(true);
     await program.stop();
-    expect(() => process.kill(Number(pid), 0)).toThrow('ESRCH');
-    await expect(call('pid')).rejects.toThrow('The session of this plugin is over');
+    await vi.waitFor(() => expect(running()).toBe(false));
+    await expect(call('here')).rejects.toThrow('The session of this plugin is over');
   });
 });
 

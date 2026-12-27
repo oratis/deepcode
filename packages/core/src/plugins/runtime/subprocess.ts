@@ -178,7 +178,11 @@ export class PluginSubprocess {
       if (process.platform !== 'win32') process.kill(-child.pid, signal);
       else child.kill(signal);
       if (signal === 'SIGKILL') this.groupKilled = true;
+      this.killFailure = undefined;
     } catch (error) {
+      // macOS refuses (EPERM) while the program has ended and nobody has taken
+      // note of it yet. So only the last attempt says whether it worked.
+      this.killFailure = undefined;
       if ((error as NodeJS.ErrnoException).code === 'ESRCH') this.groupKilled = true;
       else
         this.killFailure = new Error(
