@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyLanguage, currentLanguage, rich, t } from './i18n.js';
+import { applyLanguage, currentLanguage, rich, t, tKnown } from './i18n.js';
 import { zh } from './zh.js';
 
 const names = (text: string): string[] =>
@@ -46,6 +46,18 @@ describe('t', () => {
     vi.stubGlobal('navigator', { language: system });
     applyLanguage('system');
     expect(currentLanguage()).toBe(expected);
+  });
+
+  it('translates what the server says, as far as it is known', () => {
+    const nested = "it isn't known what became of it: it was still being written";
+    expect(tKnown(nested)).toBe(nested);
+    applyLanguage('zh');
+    expect(tKnown('it has changed since')).toBe('之后又被改过');
+    expect(tKnown(nested)).toBe('不清楚它后来变成了什么: 当时还在写入');
+    expect(tKnown("it isn't known what became of it: EIO: i/o error")).toBe(
+      '不清楚它后来变成了什么: EIO: i/o error',
+    );
+    expect(tKnown('EACCES: permission denied')).toBe('EACCES: permission denied');
   });
 
   it('fills in values as they are, and elements too', () => {

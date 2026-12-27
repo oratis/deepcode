@@ -154,6 +154,7 @@ function connect(server: Server): SessionStore {
         const thread = await agent.resume(id);
         return { history: [], thread, activity: agent.activity(id) };
       },
+      rewind: (method, params) => agent.rewind(method, params),
     },
   });
   const store = new SessionStore(host, storage);
@@ -503,6 +504,184 @@ describe('messages written while a turn runs', () => {
       await store.open(`other-${i}`);
     }
     expect(texts()).toEqual(['two']);
+  });
+});
+
+describe('going back to before a message', () => {
+  /** Two finished turns; the second wrote a file and a plan. */
+  async function talk(): Promise<{ key: string; turns: string[] }> {
+    const a = await run('A', 'one');
+    server.end('A', 'completed', 'first reply');
+    await store.send(a.key, 'two');
+    const turnId = store.active()!.activeTurnId!;
+    const target = { threadId: 'A', turnId };
+    server.emit({ type: 'reasoning.delta', ...target, itemId: 'r', delta: 'only streamed' });
+    for (const [itemId, name, input] of [
+      ['w', 'Write', { file_path: 'b.ts' }],
+      ['p', 'TodoWrite', { todos: [{ content: 'test it', status: 'pending' }] }],
+    ] as const)
+      server.emit({ type: 'tool.started', ...target, itemId, name, input });
+    server.end('A', 'completed', 'second reply');
+    return { key: a.key, turns: [a.turnId, turnId] };
+  }
+
+  /** What the real one does to the thread. */
+  let taken: TurnSnapshot[];
+  beforeEach(() => {
+    server.on['rewind/apply'] = ({ turns, files }) => {
+      const thread = server.threads.get('A')!;
+      const gone = turns as string[];
+      taken = thread.turns.filter(({ id }) => gone.includes(id));
+      thread.turns = thread.turns.filter(({ id }) => !gone.includes(id));
+      thread.removedTurns = taken.map((turn) => ({ ...turn, items: [] }));
+      const put = files as string[];
+      thread.rewound = {
+        ...{ at: 'then', after: thread.turns.at(-1)?.id ?? null, turns: gone },
+        files: put.length,
+      };
+      return { thread: structuredClone(thread), files: put };
+    };
+    server.on['rewind/undo'] = () => {
+      const thread = server.threads.get('A')!;
+      thread.turns.push(...taken);
+      delete thread.rewound;
+      return { thread: structuredClone(thread), files: [] };
+    };
+  });
+
+  it('takes the turns out, and brings them back as they were', async () => {
+    const { key, turns } = await talk();
+    store.edit(key, { draft: 'half a thought' });
+    const before = store.active()!;
+    expect(before).toMatchObject({ recentFiles: ['b.ts'], todos: [{ content: 'test it' }] });
+
+    await store.rewind(key, { turnId: turns[1]!, turns: [turns[1]!], files: ['b.ts'] });
+    expect(server.sent('rewind/apply')).toEqual([
+      { threadId: 'A', turnId: turns[1], turns: [turns[1]], files: ['b.ts'] },
+    ]);
+    expect(asked(store.active())).toEqual(['one']);
+    expect(store.active()).toMatchObject({
+      ...{ turnIds: [turns[0]], recentFiles: [], todos: [], outcome: 'Ready', rewinding: false },
+      draft: 'two\nhalf a thought',
+      rewound: { at: 'then', turns: 1, files: 1 },
+    });
+
+    expect(await store.undoRewind(key)).toEqual([]);
+    expect(server.sent('rewind/undo')).toEqual([
+      { threadId: 'A', at: 'then', skipConflicts: false },
+    ]);
+    // Not from the server: that has nothing of what was only streamed.
+    expect(store.active()!.messages).toEqual(before.messages);
+    expect(store.active()).toMatchObject({
+      ...{ turnIds: turns, recentFiles: ['b.ts'], todos: before.todos },
+      ...{ draft: 'half a thought', rewound: null },
+    });
+  });
+
+  it('leaves the conversation alone if only files were put back', async () => {
+    const { key, turns } = await talk();
+    const { messages } = store.active()!;
+    await store.rewind(key, { turnId: turns[1]!, turns: [], files: ['b.ts'] });
+    expect(store.active()).toMatchObject({ messages, turnIds: turns, draft: '' });
+    expect(store.active()!.rewound).toMatchObject({ turns: 0, files: 1 });
+    store.edit(key, { draft: '\nmine' });
+    await store.undoRewind(key);
+    expect(store.active()).toMatchObject({ messages, turnIds: turns, draft: '\nmine' });
+  });
+
+  it('can be undone after a reload, until the next turn', async () => {
+    const { key, turns } = await talk();
+    await store.rewind(key, { turnId: turns[0]!, turns, files: [] });
+    expect(store.active()!.messages).toEqual([]);
+    store = connect(server);
+    await store.open('A');
+    const { key: again, rewound } = store.active()!;
+    expect(rewound).toEqual({ at: 'then', turns: 2, files: 0 });
+    await store.undoRewind(again);
+    expect(asked(store.active())).toEqual(['one', 'two']);
+    expect(spoken(store.active())).toBe('first replysecond reply');
+
+    await store.rewind(again, { turnId: turns[1]!, turns: [turns[1]!], files: [] });
+    await store.send(again, 'something else');
+    expect(store.active()!.rewound).toBeNull();
+    // Nothing that was undone is in the composer still.
+    expect(asked(store.active())).toEqual(['one', 'something else']);
+  });
+
+  it('keeps what is sent meanwhile until it is done', async () => {
+    const { key, turns } = await talk();
+    const apply = server.on['rewind/apply']!;
+    let finish!: () => void;
+    server.on['rewind/apply'] = async (params) => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      return apply(params);
+    };
+    const rewinding = store.rewind(key, { turnId: turns[1]!, turns: [turns[1]!], files: [] });
+    await settle();
+    await store.submit(key, 'three');
+    await expect(store.send(key, 'at once')).resolves.toBe(false);
+    await expect(store.undoRewind(key)).rejects.toThrow('works once this turn has ended');
+    expect(server.sent('turn/start')).toHaveLength(2);
+    finish();
+    await rewinding;
+    await settle();
+    expect(asked(store.active())).toEqual(['one', 'three']);
+    expect(store.active()!.busy).toBe(true);
+  });
+
+  it('says why it was refused, and which files stop an undo', async () => {
+    const { key, turns } = await talk();
+    const { messages } = store.active()!;
+    const request = { turnId: turns[1]!, turns: [turns[1]!], files: [] };
+    const apply = server.on['rewind/apply']!;
+    server.on['rewind/apply'] = () => {
+      throw new Error('invalid_request: The conversation has changed since. Nothing was done.');
+    };
+    await expect(store.rewind(key, request)).rejects.toThrow('Nothing was done');
+    expect(store.active()).toMatchObject({ messages, rewinding: false, rewound: null });
+
+    // Done, but the answer got lost.
+    server.on['rewind/apply'] = (params) => {
+      apply(params);
+      throw new Error('connection lost');
+    };
+    await expect(store.rewind(key, request)).rejects.toThrow('connection lost');
+    expect(asked(store.active())).toEqual(['one']);
+    expect(store.active()!.rewound).toMatchObject({ turns: 1 });
+
+    const conflicts = [{ path: 'b.ts', action: 'restore', conflict: 'it has changed since' }];
+    const undo = server.on['rewind/undo']!;
+    server.on['rewind/undo'] = (params) => (params.skipConflicts ? undo(params) : { conflicts });
+    expect(await store.undoRewind(key)).toEqual(conflicts);
+    expect(asked(store.active())).toEqual(['one']);
+    expect(await store.undoRewind(key, { skipConflicts: true })).toEqual([]);
+    expect(asked(store.active())).toEqual(['one', 'two']);
+  });
+
+  it('still counts what was paid for, and only the context that is left', async () => {
+    const model = {
+      ...{ model: 'deepseek-chat', inputTokens: 1000, outputTokens: 0 },
+      ...{ cacheReadTokens: 0, reasoningTokens: 0 },
+    };
+    const { key, turns } = await talk();
+    server.threads.get('A')!.turns.forEach((turn, at) => {
+      turn.usage = { models: [model], contextTokens: 100 * (at + 1) };
+    });
+    await store.rewind(key, { turnId: turns[1]!, turns: [turns[1]!], files: [] });
+    expect(store.active()!.contextTokens).toBe(100);
+    store = connect(server);
+    await store.open('A');
+    expect(store.active()).toMatchObject({ contextTokens: 100, spent: { inputTokens: 2000 } });
+  });
+
+  it('notices one that was done elsewhere', async () => {
+    const { turns } = await talk();
+    await server.on['rewind/apply']!({ turns: [turns[1]], files: [] });
+    await store.open('B');
+    await store.open('A');
+    await settle();
+    expect(asked(store.active())).toEqual(['one']);
+    expect(store.active()!.rewound).toMatchObject({ turns: 1 });
   });
 });
 

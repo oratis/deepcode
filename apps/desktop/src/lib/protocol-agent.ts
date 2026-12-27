@@ -11,6 +11,11 @@ import {
   type ProtocolEvent,
   type ProtocolMethod,
   type ReviewFindingPayload,
+  type RewindApplyParams,
+  type RewindConflicts,
+  type RewindPlanResult,
+  type RewindResult,
+  type RewindUndoParams,
   type ThreadListResult,
   type ThreadSnapshot,
   type TurnSnapshot,
@@ -56,6 +61,7 @@ export interface OptionalCapabilities {
   workspaces: boolean;
   attention: boolean;
   changes: boolean;
+  rewind: boolean;
 }
 
 /** `changes/*`: what each request says beside the thread, and what comes back. */
@@ -72,6 +78,13 @@ export interface ChangesCalls {
     { remote: string; repository: string; checkId: string },
     { text: string; shortened: boolean },
   ];
+}
+
+/** `rewind/*`: going back to before a message. */
+export interface RewindCalls {
+  'rewind/plan': [{ threadId: string; turnId: string }, RewindPlanResult];
+  'rewind/apply': [RewindApplyParams, RewindResult];
+  'rewind/undo': [RewindUndoParams, RewindResult | RewindConflicts];
 }
 
 export type PendingInteraction =
@@ -155,6 +168,7 @@ export class DesktopProtocolAgent {
       workspaces: capabilities.workspaces === true,
       attention: capabilities.attention === true,
       changes: capabilities.changes === true,
+      rewind: capabilities.rewind === true,
     };
   }
 
@@ -290,6 +304,14 @@ export class DesktopProtocolAgent {
   ): Promise<ChangesCalls[M][1]> {
     await this.connect();
     return this.transport.request(method, { ...params, threadId });
+  }
+
+  async rewind<M extends keyof RewindCalls>(
+    method: M,
+    params: RewindCalls[M][0],
+  ): Promise<RewindCalls[M][1]> {
+    await this.connect();
+    return this.transport.request(method, { ...params });
   }
 
   async applyFindings(threadId: string | null, findings: ReviewFindingPayload[]) {
@@ -631,6 +653,10 @@ export function getWorkspaceDiff(
 /** What the user does with the changes. The model has no way to call these. */
 export const requestChanges: DesktopProtocolAgent['changes'] = (method, threadId, params) =>
   defaultAgent.changes(method, threadId, params);
+
+/** Like `requestChanges`, only for the user. */
+export const requestRewind: DesktopProtocolAgent['rewind'] = (method, params) =>
+  defaultAgent.rewind(method, params);
 
 export function applyReviewFindings(threadId: string | null, findings: ReviewFindingPayload[]) {
   return defaultAgent.applyFindings(threadId, findings);

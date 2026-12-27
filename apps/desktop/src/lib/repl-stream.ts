@@ -48,6 +48,8 @@ export interface AssistantTurn {
 export interface UserMsg {
   role: 'user';
   text: string;
+  /** The turn it began. Absent for commands that ran here, and until the turn is known. */
+  turnId?: string;
 }
 export interface AssistantMsg {
   role: 'assistant';
@@ -316,6 +318,7 @@ export interface ThreadItem {
   payload: Record<string, unknown>;
 }
 export interface ThreadTurn {
+  id?: string;
   items: ThreadItem[];
 }
 export interface ThreadLike {
@@ -336,10 +339,15 @@ export function threadToMsgs(thread: ThreadLike): Msg[] {
   const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 
   for (const turn of thread.turns) {
+    // A session of an older version is one turn with many messages. Only the
+    // first is where it began.
+    let turnId = turn.id;
     for (const item of turn.items) {
       switch (item.type) {
         case 'user_message':
-          if (str(item.payload.text)) msgs.push({ role: 'user', text: str(item.payload.text) });
+          if (str(item.payload.text))
+            msgs.push({ role: 'user', text: str(item.payload.text), ...(turnId && { turnId }) });
+          turnId = undefined;
           break;
 
         case 'assistant_message':

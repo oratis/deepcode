@@ -269,6 +269,16 @@ describe('work that is not ours', () => {
       { path: 'a.txt', action: 'restore' },
     ]);
   });
+
+  it('is told apart from a rollback during a command', async () => {
+    await r.edit('a.txt', 'by an edit\n', 'turn-1');
+    await r.command(async () => {
+      await (await r.plan({ turns: ['turn-1'] })).apply();
+      await r.write('b.txt', 'by the command\n');
+    }, 'turn-2');
+    const { files } = await r.plan({ turns: ['turn-2'] });
+    expect(files).toEqual([{ path: 'b.txt', action: 'restore' }]);
+  });
 });
 
 describe('writing files back', () => {

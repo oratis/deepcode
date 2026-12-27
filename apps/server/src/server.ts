@@ -27,6 +27,7 @@ import {
 
 import type { AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
+import type { RewindRequests } from './rewind-requests.js';
 import type { WorkspaceRequests } from './workspace-requests.js';
 import { RequestValidationError, requiredId, requiredString } from './request-params.js';
 import { DEFAULT_PARALLEL_TURNS, TurnSlots } from './turn-slots.js';
@@ -88,6 +89,8 @@ export interface AppServerOptions {
   ) => Promise<WorkspaceDiffResult>;
   /** Without it `changes/*` is neither served nor advertised. */
   changes?: ChangeRequests;
+  /** Without it `rewind/*` is neither served nor advertised. */
+  rewind?: RewindRequests;
   /** Without it `workspaces/*` is neither served nor advertised. */
   workspaces?: WorkspaceRequests;
   /** Without it `attention/*` is neither served nor advertised, and sends no events. */
@@ -175,6 +178,7 @@ export class AppServer {
       attention: options.attention !== undefined,
       usage: options.usage !== undefined,
       changes: options.changes !== undefined,
+      rewind: options.rewind !== undefined,
     });
   }
 
@@ -337,6 +341,16 @@ export class AppServer {
         const { cwd } = await this.lifecycle.resumeThread(requiredId(request.params, 'threadId'));
         const busy = [...this.activeTurns.values()].map((turn) => turn.cwd);
         return changes.handle(request, cwd, busy);
+      }
+      case 'rewind/plan':
+      case 'rewind/apply':
+      case 'rewind/undo': {
+        const rewind = handledBy(this.options.rewind, 'Rewinding is');
+        const result = await rewind.handle(request, [...this.activeTurns.values()]);
+        // How the last turn ended is no news to somebody who goes back to before it.
+        if (request.method === 'rewind/apply')
+          this.attention?.forget(requiredId(request.params, 'threadId'));
+        return result;
       }
     }
   }

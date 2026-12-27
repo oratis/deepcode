@@ -262,4 +262,4 @@ H08 的四项验收证据里，这次只完成最后一项：
 
 同时修复了 0.6.1 的两个缺陷：命令前的 Git 检查点会在沙箱外运行仓库配置的程序；`deepcode ledger rollback` 找不到新会话的快照。
 
-尚未提供：桌面端的 Rewind 界面和对应的协议方法。`planRollbackOf` 与 `SessionManager.turns()` 已经是它需要的数据接口。
+桌面端的回退随后完成：协议方法 `rewind/plan|apply|undo`，以及每条消息上的“回退”按钮和 `/rewind`。决策见 [ADR 0009](adr/0009-desktop-rewind.md)。VS Code 里没有入口。

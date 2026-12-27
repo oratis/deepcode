@@ -97,7 +97,7 @@ interface Window {
   cwd: string;
   /** Another one ran at the same time. */
   shared: boolean;
-  /** Files that the file tools wrote meanwhile, with what they left there. */
+  /** Files that a file tool or a rollback wrote meanwhile, with what it left there. */
   written: Map<string, string | undefined>;
 }
 
@@ -106,6 +106,14 @@ const windows = new Set<Window>();
 function inside(folder: string, path: string): boolean {
   const from = relative(folder, path);
   return !from.startsWith('..') && !isAbsolute(from);
+}
+
+/**
+ * This file is written by something with a record of its own, so commands that
+ * run meanwhile did not do it. Without a hash it is deleted. Takes a canonical path.
+ */
+export function noteWritten(path: string, hash: string | undefined): void {
+  for (const window of windows) if (inside(window.cwd, path)) window.written.set(path, hash);
 }
 
 /** The path with links in its folders resolved, but not the file itself. */
@@ -152,9 +160,7 @@ export class ChangeRecorder {
       finish: async () => {
         const after = await manager.snapshot({ ...args, reason: `post-${tool}` });
         const path = await canonicalPath(filePath);
-        for (const window of windows)
-          if (inside(window.cwd, path))
-            window.written.set(path, after.existed ? after.hash : undefined);
+        noteWritten(path, after.existed ? after.hash : undefined);
         const changed = before.hash !== after.hash || before.existed !== after.existed;
         const cwd = await realpath(this.cwd);
         const name = inside(cwd, path) ? relative(cwd, path) : path;
@@ -226,7 +232,7 @@ export class ChangeRecorder {
             const filePath = join(cwd, path);
             const now = 'hash' in after ? after.hash : undefined;
             const written = window.written.has(filePath);
-            // An edit by another agent, which has its own record.
+            // An edit or a rollback, which has its own record.
             if (written && window.written.get(filePath) === now) return [];
             return [{ filePath, before, after, shared: written || window.shared }];
           });

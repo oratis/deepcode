@@ -48,6 +48,15 @@ export function t(phrase: Phrase, values?: Record<string, string | number>): str
   return values ? text.replace(/\{(\w+)\}/g, (all, name) => String(values[name] ?? all)) : text;
 }
 
+/** A reason from the server, which speaks English. One without a translation stays as it is. */
+export function tKnown(reason: string): string {
+  if (reason in zh) return t(reason as Phrase);
+  // "it isn't known what became of it: it was still being written"
+  const at = reason.indexOf(': ');
+  const outer = reason.slice(0, at);
+  return at > 0 && outer in zh ? `${t(outer as Phrase)}: ${tKnown(reason.slice(at + 2))}` : reason;
+}
+
 /** Like `t`, for a text with elements in it: `rich('Open {file} first', { file: <code>…</code> })`. */
 export function rich(phrase: Phrase, values: Record<string, ReactNode>): ReactNode {
   return translated(phrase)

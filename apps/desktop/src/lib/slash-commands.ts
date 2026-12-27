@@ -6,7 +6,7 @@ import { MODEL_CATALOG, validModelId } from '@deepcode/core/dist/providers/catal
 // provider and a session manager — none of which exist in a WebView. Rather
 // than stub them, this catalogue lists only what the renderer can do itself or
 // through an existing protocol method, and `/help` says where the rest live.
-// Anything needing host execution (/init, /compact, /rewind, /export) waits on
+// Anything needing host execution (/init, /compact, /export) waits on
 // a protocol method to carry it; it is not faked here.
 //
 // Pure: parsing and filtering have no React or Tauri dependency, so the whole
@@ -50,6 +50,7 @@ export const DESKTOP_COMMANDS: SlashCommand[] = [
   { name: '/effort', args: '<tier>', summary: 'Switch effort tier (low … max)' },
   { name: '/cost', summary: 'Spend and token usage this conversation' },
   { name: '/context', summary: 'How much of the context window is used' },
+  { name: '/rewind', summary: 'Go back to before your last message' },
   { name: '/diff', summary: 'Uncommitted changes in the working tree' },
   { name: '/settings', summary: 'Open settings' },
   { name: '/permissions', summary: 'Open the permission rules' },
@@ -68,6 +69,7 @@ export type SlashAction =
   | { kind: 'cost' }
   | { kind: 'context' }
   | { kind: 'diff' }
+  | { kind: 'rewind' }
   | { kind: 'navigate'; screen: ScreenName }
   | { kind: 'error'; message: string };
 
@@ -117,6 +119,8 @@ export function parseSlash(input: string): SlashAction | null {
       return { kind: 'context' };
     case '/diff':
       return { kind: 'diff' };
+    case '/rewind':
+      return { kind: 'rewind' };
     case '/model':
       return validModelId(arg)
         ? { kind: 'set-model', value: arg }
@@ -166,7 +170,7 @@ export function helpText(): string {
     ...rows,
     '',
     t(
-      'Commands that run on the host (/init, /compact, /rewind, /export, /todos …)\nare CLI-only for now — run `deepcode` in this folder to use them.',
+      'Commands that run on the host (/init, /compact, /export, /todos …)\nare CLI-only for now — run `deepcode` in this folder to use them.',
     ),
   ].join('\n');
 }

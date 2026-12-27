@@ -10,7 +10,14 @@
 // binds it to React.
 
 import { t } from './i18n.js';
-import type { AttentionItem, ThreadSnapshot } from '@deepcode/protocol';
+import {
+  allTurns,
+  undoableRewind,
+  type AttentionItem,
+  type RewindFile,
+  type RewindPlanResult,
+  type ThreadSnapshot,
+} from '@deepcode/protocol';
 import {
   conversationStatus,
   emptyConversation,
@@ -21,6 +28,7 @@ import {
   reduceConversation,
   reopenedMode,
   withInteraction,
+  withMessages,
   withNote,
   type AgentEvt,
   type Conversation,
@@ -28,9 +36,15 @@ import {
   type Interaction,
 } from './conversation.js';
 import { reasonOf } from './errors.js';
-import type { ThreadActivity } from './protocol-agent.js';
+import type { DesktopProtocolAgent, ThreadActivity } from './protocol-agent.js';
 import { REVIEW_KEY } from './review-comments.js';
-import { storedToMsgs, threadReviewItems, threadToMsgs, type StoredLine } from './repl-stream.js';
+import {
+  storedToMsgs,
+  threadReviewItems,
+  threadToMsgs,
+  type Msg,
+  type StoredLine,
+} from './repl-stream.js';
 import { MODES, type AgentMode } from './slash-commands.js';
 import { spentBy } from './spend.js';
 
@@ -66,6 +80,7 @@ export interface SessionHost {
       thread?: unknown;
       activity?: ThreadActivity;
     }>;
+    rewind: DesktopProtocolAgent['rewind'];
   };
 }
 
@@ -311,7 +326,7 @@ export class SessionStore {
   async submit(key: string, text: string): Promise<boolean> {
     const conversation = this.state.conversations[key];
     if (!conversation) return false;
-    if (!conversation.busy && conversation.interactions.length === 0) return this.send(key, text);
+    if (isFree(conversation)) return this.send(key, text);
     const message = { id: `q${++this.sequence}`, text };
     this.update(key, (current) => ({ ...current, draft: '', queue: [...current.queue, message] }));
     return true;
@@ -353,7 +368,7 @@ export class SessionStore {
   private sendNext(key: string): void {
     const conversation = this.state.conversations[key];
     const next = conversation?.queue[0];
-    if (!next || conversation.queuePaused || conversation.busy) return;
+    if (!next || conversation.queuePaused || conversation.busy || conversation.rewinding) return;
     this.update(key, (current) => ({ ...current, queue: current.queue.slice(1) }));
     void this.send(key, next.text, next);
   }
@@ -365,10 +380,11 @@ export class SessionStore {
    */
   async send(key: string, text: string, queued?: QueuedMessage): Promise<boolean> {
     const conversation = this.state.conversations[key];
-    if (!conversation || conversation.busy || conversation.interactions.length > 0) return false;
+    if (!conversation || !isFree(conversation)) return false;
+    const sent: Msg = { role: 'user', text };
     this.update(key, (current) => ({
       ...current,
-      messages: [...current.messages, { role: 'user', text }],
+      messages: [...current.messages, sent],
       draft: queued ? current.draft : '',
       busy: true,
       activeTurnId: null,
@@ -393,12 +409,13 @@ export class SessionStore {
         mode,
         effort,
       });
-      this.update(key, (current) =>
+      this.update(key, (current) => {
+        const messages = current.messages.map((m) => (m === sent ? { ...sent, turnId } : m));
         // The turn's own events may have been here already, even its ending.
-        !current.busy || current.turnIds.includes(turnId)
-          ? current
-          : { ...current, activeTurnId: turnId, turnIds: [...current.turnIds, turnId] },
-      );
+        return !current.busy || current.turnIds.includes(turnId)
+          ? { ...current, messages }
+          : { ...current, messages, activeTurnId: turnId, turnIds: [...current.turnIds, turnId] };
+      });
       return true;
     } catch (error) {
       this.update(key, (current) =>
@@ -578,13 +595,72 @@ export class SessionStore {
     }
   }
 
+  // ── Going back to before a message ──────────────────────────────────────
+
+  /** What that would change. */
+  planRewind(key: string, turnId: string): Promise<RewindPlanResult> {
+    const threadId = this.state.conversations[key]!.threadId!;
+    return this.host().sessions.rewind('rewind/plan', { threadId, turnId });
+  }
+
+  /** Do what the user confirmed: `turns` leave the conversation, `files` are put back. */
+  async rewind(
+    key: string,
+    request: { turnId: string; turns: string[]; files: string[] },
+  ): Promise<void> {
+    await this.exclusively(key, async (threadId) => {
+      const { thread } = await this.host().sessions.rewind('rewind/apply', {
+        ...request,
+        threadId,
+      });
+      this.update(key, (current) => withoutTurns(current, thread));
+    });
+    // The mode was chosen after a turn that may be gone.
+    this.recordMode(key);
+  }
+
+  /** Empty once it is undone. Otherwise the files that stopped it. */
+  async undoRewind(key: string, { skipConflicts = false } = {}): Promise<RewindFile[]> {
+    let conflicts: RewindFile[] = [];
+    await this.exclusively(key, async (threadId, { rewound }) => {
+      const result = await this.host().sessions.rewind('rewind/undo', {
+        ...{ threadId, at: rewound!.at, skipConflicts },
+      });
+      if ('conflicts' in result) conflicts = result.conflicts;
+      else this.update(key, (current) => withTurnsAgain(current, result.thread));
+    });
+    return conflicts;
+  }
+
+  /** What is written meanwhile waits in the queue. */
+  private async exclusively(
+    key: string,
+    work: (threadId: string, conversation: Conversation) => Promise<void>,
+  ): Promise<void> {
+    const conversation = this.state.conversations[key];
+    if (!conversation?.threadId || !isFree(conversation))
+      throw new Error(t('{command} works once this turn has ended.', { command: t('Rewind') }));
+    this.update(key, (current) => ({ ...current, rewinding: true }));
+    let failed = true;
+    try {
+      await work(conversation.threadId, conversation);
+      failed = false;
+    } finally {
+      this.update(key, (current) => ({ ...current, rewinding: false }));
+      // It may have been done all the same.
+      if (failed) await this.refresh(key);
+      this.bump();
+      this.sendNext(key);
+    }
+  }
+
   // ── Internals ───────────────────────────────────────────────────────────
 
   /**
    * Compare a conversation with its thread. The one held here is richer than
    * what the server stores (reasoning, breadcrumbs, spend), so it is replaced
-   * only when the thread has something it lacks: a turn run elsewhere, or the
-   * opening of one joined halfway.
+   * only when they don't have the same turns, because one was run or taken out
+   * elsewhere, or when the opening of one is missing here.
    */
   private async refresh(key: string): Promise<void> {
     const before = this.state.conversations[key];
@@ -618,9 +694,15 @@ export class SessionStore {
     }
     // Something ran here while we were asking; that is newer than the answer.
     if (current.turnIds.length !== before.turnIds.length || before.busy) return;
-    const unknownTurn = snapshot.thread?.turns.some(({ id }) => !current.turnIds.includes(id));
-    if (!unknownTurn && !current.partial) return;
-    this.update(key, (now) => fromSnapshot(now, threadId, snapshot));
+    if (current.rewinding || current.rewound !== before.rewound) return;
+    const turns = snapshot.thread?.turns.map(({ id }) => id) ?? current.turnIds;
+    const same =
+      turns.length === current.turnIds.length && turns.every((id) => current.turnIds.includes(id));
+    if (!same || current.partial) this.update(key, (now) => fromSnapshot(now, threadId, snapshot));
+    else if (snapshot.thread) {
+      const rewound = rewoundOf(snapshot.thread);
+      if (rewound?.at !== current.rewound?.at) this.update(key, (now) => ({ ...now, rewound }));
+    }
   }
 
   private async read(threadId: string) {
@@ -732,6 +814,11 @@ export function isUntouched(before?: Conversation, now?: Conversation): boolean 
   return before?.key === now?.key && before?.draft === now?.draft && sent(before) === sent(now);
 }
 
+/** A turn can start. */
+function isFree({ busy, interactions, rewinding }: Conversation): boolean {
+  return !busy && !rewinding && interactions.length === 0;
+}
+
 /** No thread and none on the way: it exists only in this window. */
 function isUnsent(conversation: Conversation): boolean {
   return conversation.threadId === null && !conversation.busy;
@@ -740,6 +827,62 @@ function isUnsent(conversation: Conversation): boolean {
 function unseenOutcome(stopReason: string | undefined): Conversation['unseen'] {
   if (stopReason === 'aborted') return null; // Someone stopped it; that is not news.
   return stopReason === 'error' ? 'failed' : 'finished';
+}
+
+function rewoundOf(thread: ThreadSnapshot, removed?: Msg[]): Conversation['rewound'] {
+  const rewound = undoableRewind(thread);
+  if (!rewound) return null;
+  const { at, turns, files } = rewound;
+  return { at, turns: turns.length, files, ...(removed && { removed }) };
+}
+
+/** What a conversation has from its thread, apart from the transcript. */
+function factsOf(thread: ThreadSnapshot) {
+  const { findings, actions } = threadReviewItems(thread);
+  const measured = [...thread.turns].reverse().find((turn) => turn.usage)?.usage;
+  return {
+    findings,
+    reviewActions: actions,
+    turnIds: thread.turns.map(({ id }) => id),
+    contextTokens: measured?.contextTokens ?? 0,
+  };
+}
+
+/** After a rewind. The message it went back to is in the composer again. */
+function withoutTurns(current: Conversation, thread: ThreadSnapshot): Conversation {
+  const left = new Set(thread.turns.map(({ id }) => id));
+  const cut = current.messages.findIndex(
+    (m) => m.role === 'user' && m.turnId !== undefined && !left.has(m.turnId),
+  );
+  const removed = cut < 0 ? [] : current.messages.slice(cut);
+  const kept = cut < 0 ? current.messages : current.messages.slice(0, cut);
+  const [first] = removed;
+  return {
+    // Notes alone are no conversation.
+    ...withMessages(current, kept.some(({ role }) => role !== 'system') ? kept : []),
+    ...factsOf(thread),
+    outcome: 'Ready',
+    draft: [first?.role === 'user' ? first.text : '', current.draft].filter(Boolean).join('\n'),
+    rewound: rewoundOf(thread, removed),
+  };
+}
+
+/** After that was undone. */
+function withTurnsAgain(current: Conversation, thread: ThreadSnapshot): Conversation {
+  const { removed } = current.rewound ?? {};
+  if (!removed) return fromSnapshot(current, thread.id, { history: [], thread });
+  const [first] = removed;
+  const returned = first?.role === 'user' ? first.text : '';
+  const draft =
+    returned && current.draft.startsWith(returned)
+      ? current.draft.slice(returned.length).replace(/^\n/, '')
+      : current.draft;
+  return {
+    ...withMessages(current, [...current.messages, ...removed]),
+    ...factsOf(thread),
+    draft,
+    rewound: null,
+  };
 }
 
 function fromSnapshot(
@@ -760,7 +903,8 @@ function fromSnapshot(
   return {
     ...base,
     contextTokens: measured?.contextTokens ?? base.contextTokens,
-    spent: spentBy(threadId, turns),
+    spent: spentBy(threadId, thread ? allTurns(thread) : []),
+    rewound: thread ? rewoundOf(thread) : null,
     threadId,
     cwd: thread?.cwd || base.cwd,
     messages:

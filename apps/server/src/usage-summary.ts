@@ -2,7 +2,12 @@
 // the only record, so a session that was deleted is no longer counted.
 
 import { estimateCost } from '@deepcode/core';
-import type { ThreadSnapshot, UsageRow, UsageSummaryResult } from '@deepcode/protocol';
+import {
+  allTurns,
+  type ThreadSnapshot,
+  type UsageRow,
+  type UsageSummaryResult,
+} from '@deepcode/protocol';
 
 export function usageSummary(threads: ThreadSnapshot[]): UsageSummaryResult {
   const rows = new Map<string, UsageRow>();
@@ -10,7 +15,7 @@ export function usageSummary(threads: ThreadSnapshot[]): UsageSummaryResult {
   const seen = new Set<string>();
   let unrecordedTurns = 0;
   for (const thread of threads) {
-    for (const turn of thread.turns) {
+    for (const turn of allTurns(thread)) {
       if (turn.status === 'in_progress' || seen.has(turn.id)) continue;
       seen.add(turn.id);
       if (!turn.usage) unrecordedTurns++;

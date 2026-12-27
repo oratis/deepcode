@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The change ledger, `/rewind` and **Revert** in a review know which files a command changed: created, changed and deleted ones, uncommitted files, and commands that failed or were stopped. This needs a Git repository. See [what is covered](docs/change-ledger.md#what-a-command-changed).
 - The changes of sub-agents are recorded and can be undone. The ledger names the sub-agent.
+- Desktop: **Rewind** on each of your messages goes back to before it, in the conversation, the files, or both, after a form that lists every file. Files that somebody else changed stay as they are. **Undo** brings it all back until you send the next message. `/rewind` does the same for the last one. See [going back in the desktop app](docs/change-ledger.md#in-the-desktop-app).
 - `deepcode ledger rollback --and-later` also undoes what came after a change, and `--skip-conflicts` leaves out files that are in the way. A rollback can be rolled back.
 - Desktop: **Always allow** in an approval. It stores one narrow rule for this project and shows that rule before you agree: this exact command, this file, this host, or this MCP tool. It is not offered for payments, in a directory you have not trusted, or when an `ask` rule, the file contract or a hook is what asked.
 - Desktop: **Settings → Models** stores keys for Kimi and GLM, and replaces the DeepSeek key or address. Before, those two worked only with an environment variable, which an app opened from the Finder usually does not have. The model list says which models have no stored key.
@@ -40,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop: commit the files you tick, push the branch, and open a pull request, each after a form that says what will happen. Nothing is done if a file, the branch or the address has changed since you looked. DeepCode never forces a push, and it does not run the repository's Git hooks; the form names the ones it skipped.
 - Desktop: the checks of the branch on GitHub, and one click to hand a failed one to the agent with the end of its log. This and pull requests need the GitHub CLI, signed in.
 - Permission rules can name one exact input: `Bash(=npm test)` matches `npm test` and nothing else. `Bash(npm test)` is a prefix and also matches `npm test; rm -rf dist`.
-- App-server: `rule` in `approval.requested`, `compaction` items in a thread, `usage` in a finished turn, and the optional methods `usage/summary` and `changes/*`. See [the protocol](docs/design/app-server-v1.md).
+- App-server: `rule` in `approval.requested`, `compaction` items in a thread, `usage` in a finished turn, and the optional methods `usage/summary`, `changes/*` and `rewind/*`. See [the protocol](docs/design/app-server-v1.md).
 - `deepseek-flash` in the model lists. See [models and thinking](docs/multi-model.md#deepseek).
 
 ### Security

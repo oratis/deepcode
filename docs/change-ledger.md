@@ -196,9 +196,30 @@ rollback changes nothing and names each file with the reason:
 are put back: a commit, a branch or a push that a command made stays, and the
 plan says so.
 
-### `/rewind`
+### In the desktop app
 
-In the CLI, `/rewind` lists the changes of the session, the newest first.
+Point at one of your messages and choose **Rewind**, or type `/rewind` for the last
+one. A form shows what going back to before that message means, and you choose
+either part or both:
+
+- **The conversation**: that message and everything after it are taken out. The
+  model no longer sees them, and the text of the message is in the composer again.
+- **The files**: every file DeepCode has changed since then is put back, whichever
+  turn or background task changed it. Files that somebody else changed are listed
+  with the reason and stay as they are.
+
+Nothing happens if the files or the conversation have changed since the form was
+drawn; it shows the new state instead. **Undo** at the end of the conversation
+brings everything back, also after a restart, until you send the next message.
+
+It isn't available while a turn runs. If you put back only the files, tell the
+model: the conversation still says that it made those changes. What was taken
+out still counts under **Usage**, and it stays in the session's log on your disk
+until you delete the session.
+
+### `/rewind` in the CLI
+
+There, `/rewind` lists the changes of the session, the newest first.
 
 | Command                    | Effect                                                  |
 | -------------------------- | ------------------------------------------------------- |
@@ -223,7 +244,8 @@ checkpoint of the whole folder instead of the files the command changed, and
 restoring that would have overwritten your work as well. Edits by older versions
 can still be undone.
 
-How this works inside: [ADR 0008](adr/0008-exact-change-records.md).
+How this works inside: [ADR 0008](adr/0008-exact-change-records.md) and, for the
+desktop app, [ADR 0009](adr/0009-desktop-rewind.md).
 
 ## It is not an authority
 

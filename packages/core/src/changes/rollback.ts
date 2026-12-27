@@ -10,7 +10,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { SessionManager } from '../sessions/manager.js';
 import { newChangeId, readSnapshot, type Snapshot } from '../sessions/snapshots.js';
 import { readState, replaceState, same, type FileMark, type KnownFileState } from './file-state.js';
-import { canonicalPath } from './recorder.js';
+import { canonicalPath, noteWritten } from './recorder.js';
 
 export type RollbackSelection =
   /** One tool call. */
@@ -274,7 +274,9 @@ async function apply(
     try {
       for (const entry of work) {
         signal?.throwIfAborted();
-        await replaceState(cwd, entry.from, entry.current, entry.state);
+        const { state } = entry;
+        noteWritten(join(cwd, entry.from), state.type === 'absent' ? undefined : state.hash);
+        await replaceState(cwd, entry.from, entry.current, state);
         done.push(entry);
       }
       const change = newChangeId();

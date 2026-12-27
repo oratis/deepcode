@@ -726,8 +726,8 @@ too, with mode 0600. That includes files you never committed, but not those that
 
 A rollback only replaces files that are as DeepCode left them, inside the workspace folder, and
 does not follow links. When the agent does it, for **Revert** in a review, the file contract and `denyWrite`
-apply as they do to `Write`. `deepcode ledger rollback` and `/rewind` are commands of the user, whom
-they tell what they will do or did.
+apply as they do to `Write`. `deepcode ledger rollback`, `/rewind` and **Rewind** in the desktop app are
+commands of the user, whom they tell what they will do or did. The agent has no tool for them.
 
 The records describe what happened; they are not a boundary. A command that wants to hide a change
 can make it in a place that is [not covered](change-ledger.md#what-a-command-changed), or from a

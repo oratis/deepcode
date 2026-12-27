@@ -414,15 +414,20 @@ describe('optional capabilities', () => {
       workspaces: false,
       attention: false,
       changes: false,
+      rewind: false,
     });
     transport.initialized = {
       ...FakeTransport.server(),
-      capabilities: { ...FakeTransport.server().capabilities, workspaces: true, changes: true },
+      capabilities: {
+        ...FakeTransport.server().capabilities,
+        ...{ workspaces: true, changes: true, rewind: true },
+      },
     };
     await expect(agent.capabilities()).resolves.toEqual({
       workspaces: true,
       attention: false,
       changes: true,
+      rewind: true,
     });
   });
 
