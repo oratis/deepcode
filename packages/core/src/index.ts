@@ -350,6 +350,9 @@ export {
 
 // MCP client (M3c — stdio transport; http/sse → M3c-ext) + server (`mcp serve`)
 export {
+  McpConnections,
+  McpTools,
+  selectMcpServers,
   connectMcpServer,
   connectAllMcpServers,
   closeAllMcpServers,
@@ -368,6 +371,9 @@ export {
   createMcpOAuthProvider,
   startLoopbackReceiver,
   mcpAuthPath,
+  type McpInUse,
+  type McpSelection,
+  type McpServerStatus,
   type McpClientHandle,
   type McpToolMeta,
   type McpResourceMeta,

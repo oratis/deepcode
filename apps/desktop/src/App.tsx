@@ -584,7 +584,7 @@ export function App(): JSX.Element {
         )}
         {SETTINGS_FAMILY.includes(screen) && (
           <SettingsLayout active={screen} onChange={setScreen}>
-            {renderSettingsPane(screen)}
+            {renderSettingsPane(screen, activeSessionId, projectPath)}
           </SettingsLayout>
         )}
       </main>
@@ -681,7 +681,7 @@ export function App(): JSX.Element {
 }
 
 /** The right-hand pane for a settings-family screen (hosted by SettingsLayout). */
-function renderSettingsPane(screen: ScreenName): JSX.Element {
+function renderSettingsPane(screen: ScreenName, threadId: string | null, cwd: string): JSX.Element {
   switch (screen) {
     case 'plugins':
       return <PluginsScreen />;
@@ -696,7 +696,7 @@ function renderSettingsPane(screen: ScreenName): JSX.Element {
     case 'permissions':
       return <PermissionsScreen />;
     case 'mcp':
-      return <MCPManagerScreen />;
+      return <MCPManagerScreen threadId={threadId} cwd={cwd} />;
     case 'about':
       return <AboutScreen />;
     case 'settings':

@@ -10,15 +10,22 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { CallToolResultSchema, ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  CallToolResultSchema,
+  ElicitRequestSchema,
+  ToolListChangedNotificationSchema,
+  type Tool,
+} from '@modelcontextprotocol/sdk/types.js';
 import {
   UnauthorizedError,
   type OAuthClientProvider,
 } from '@modelcontextprotocol/sdk/client/auth.js';
+import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { McpServerConfig } from '../config/types.js';
 import { MCP_PAYMENT_META, type McpToolResult } from '../payments/port.js';
 import type { ToolContext, ToolDefinition, ToolHandler, ToolResult } from '../types.js';
+import { LocalServerTransport } from './local-transport.js';
 import { createMcpOAuthProvider, type DeepCodeOAuthProvider } from './oauth.js';
 
 const execFileAsync = promisify(execFile);
@@ -89,6 +96,14 @@ export interface ConnectMcpOpts {
   directory?: string;
   /** Diagnostics sink for the OAuth flow (browser-open prompt, etc.). */
   log?: (msg: string) => void;
+  /** Where a local server runs. Default: where DeepCode was started. */
+  cwd?: string;
+  /** Stops connecting. A connection that stands is ended with `close()`. */
+  signal?: AbortSignal;
+  /** The connection is over, whoever ended it. */
+  onClosed?: () => void;
+  /** The server has other tools now, and `handle.tools` is up to date. */
+  onToolsChanged?: () => void;
 }
 
 export interface McpClientHandle {
@@ -145,12 +160,16 @@ export function parseHelperOutput(stdout: string): Record<string, string> {
 }
 
 /** Merge static `headers` with the dynamic `headersHelper` output (helper wins). */
-async function resolveAuthHeaders(config: McpServerConfig): Promise<Record<string, string>> {
+async function resolveAuthHeaders(
+  config: McpServerConfig,
+  signal?: AbortSignal,
+): Promise<Record<string, string>> {
   const headers: Record<string, string> = { ...(config.headers ?? {}) };
   if (config.headersHelper) {
     try {
       const { stdout } = await execFileAsync('/bin/sh', ['-c', config.headersHelper], {
         timeout: 10_000,
+        signal,
       });
       Object.assign(headers, parseHelperOutput(stdout));
     } catch (err) {
@@ -164,24 +183,29 @@ async function buildTransport(
   serverName: string,
   config: McpServerConfig,
   kind: McpTransportKind,
+  { cwd, signal }: ConnectMcpOpts,
   authProvider?: OAuthClientProvider,
 ): Promise<Transport> {
   if (kind === 'stdio') {
     if (!config.command) {
       throw new Error(`MCP server "${serverName}" (stdio) must specify a command`);
     }
-    return new StdioClientTransport({
+    const server = {
       command: config.command,
       args: config.args ?? [],
       env: { ...(process.env as Record<string, string>), ...(config.env ?? {}) },
-    });
+      cwd,
+    };
+    return process.platform === 'win32'
+      ? new StdioClientTransport({ ...server, stderr: 'ignore' })
+      : new LocalServerTransport(server);
   }
   // http / sse
   if (!config.url) {
     throw new Error(`MCP server "${serverName}" (${kind}) must specify a url`);
   }
   const url = new URL(config.url);
-  const headers = await resolveAuthHeaders(config);
+  const headers = await resolveAuthHeaders(config, signal);
   const requestInit: RequestInit = Object.keys(headers).length > 0 ? { headers } : {};
   const options = { requestInit, authProvider, fetch: fetchWithoutLeakingPayments };
   return kind === 'sse'
@@ -217,6 +241,48 @@ export function capMcpOutput(text: string, cap = MCP_OUTPUT_CAP): string {
   );
 }
 
+/** A tool may take this long, counted again from each sign of progress. */
+const CALL_TIMEOUT_MS = 10 * 60_000;
+/** Of a server that never stops listing tools, no more pages than this. */
+const MAX_PAGES = 100;
+
+/** `work`, unless `signal` comes first. What still runs then is not waited for. */
+export async function unlessAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  let abort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason as Error);
+  });
+  work.catch(() => undefined);
+  if (signal.aborted) abort();
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+/** A local server that can't be used. */
+export class McpServerError extends Error {
+  constructor(
+    message: string,
+    /** The end of what it wrote to stderr. */
+    readonly output: string,
+    cause: unknown,
+  ) {
+    super(message, { cause });
+  }
+}
+
+/** Says what became of a local server that ended instead of answering. */
+function explained(error: unknown, transport: Transport): Error {
+  if (!(transport instanceof LocalServerTransport)) return error as Error;
+  const { ended, output } = transport;
+  const message = ended ? `the server ${ended}` : (error as Error).message;
+  return new McpServerError(message, output, error);
+}
+
 /**
  * Connect to one MCP server (stdio / http / sse). Returns a handle containing
  * the registered tools (qualified as `mcp__<server>__<tool>`).
@@ -246,7 +312,7 @@ export async function connectMcpServer(
   }
   let transport: Transport;
   try {
-    transport = await buildTransport(serverName, config, kind, oauthProvider);
+    transport = await buildTransport(serverName, config, kind, opts, oauthProvider);
   } catch (error) {
     oauthProvider?.closeReceiver();
     throw error;
@@ -267,16 +333,18 @@ export async function connectMcpServer(
       });
     });
   }
+  const { signal } = opts;
+  client.onclose = () => opts.onClosed?.();
   try {
-    await client.connect(transport);
+    await unlessAborted(client.connect(transport, { signal }), signal);
   } catch (err) {
     // First connect with no/expired token throws UnauthorizedError after opening
     // the browser. Wait for the loopback redirect, finish the exchange, retry.
     if (oauthProvider && err instanceof UnauthorizedError) {
       try {
-        const code = await oauthProvider.waitForCode();
+        const code = await unlessAborted(oauthProvider.waitForCode(), signal);
         await (transport as FinishableTransport).finishAuth(code);
-        await client.connect(transport);
+        await unlessAborted(client.connect(transport, { signal }), signal);
       } catch (authError) {
         await client.close().catch(() => undefined);
         throw authError;
@@ -284,16 +352,15 @@ export async function connectMcpServer(
     } else {
       oauthProvider?.closeReceiver();
       await client.close().catch(() => undefined);
-      throw err;
+      await transport.close().catch(() => undefined);
+      throw explained(err, transport);
     }
   } finally {
     oauthProvider?.closeReceiver();
   }
 
   try {
-    // List the tools the server exposes
-    const listed = await client.listTools();
-    const tools: ToolHandler[] = listed.tools.map((t) => {
+    const handlerFor = (t: Tool): ToolHandler => {
       const qualified = `mcp__${serverName}__${t.name}`;
       const def: ToolDefinition = {
         name: qualified,
@@ -319,7 +386,7 @@ export async function connectMcpServer(
                         params: { name: t.name, arguments: input, ...(meta && { _meta: meta }) },
                       },
                       CallToolResultSchema,
-                      { signal: ctx.signal },
+                      callOptions(ctx.signal),
                     ) as Promise<McpToolResult>,
                   {
                     server: serverName,
@@ -330,10 +397,11 @@ export async function connectMcpServer(
                   ctx.signal,
                 )
               : {
-                  result: (await client.callTool({
-                    name: t.name,
-                    arguments: input,
-                  })) as McpToolResult,
+                  result: (await client.callTool(
+                    { name: t.name, arguments: input },
+                    undefined,
+                    callOptions(ctx?.signal),
+                  )) as McpToolResult,
                   note: undefined,
                 };
             // MCP returns { content: [{type:'text', text:'...'}, ...] }
@@ -358,7 +426,45 @@ export async function connectMcpServer(
           }
         },
       };
+    };
+    const listTools = async (signal?: AbortSignal): Promise<ToolHandler[]> => {
+      const found = new Map<string, ToolHandler>();
+      let cursor: string | undefined;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const listing = unlessAborted(client.listTools({ cursor }, { signal }), signal);
+        // Some servers have tools without saying so, and others have none.
+        const listed = client.getServerCapabilities()?.tools
+          ? await listing
+          : await listing.catch(() => ({ tools: [], nextCursor: undefined }));
+        // The first of two with the same name counts.
+        for (const tool of listed.tools)
+          if (!found.has(tool.name)) found.set(tool.name, handlerFor(tool));
+        cursor = listed.nextCursor;
+        if (!cursor) break;
+      }
+      return [...found.values()];
+    };
+    const handle: McpClientHandle = {
+      ...{ serverName, client, transport, transportKind: kind },
+      ...{ tools: [], resources: [], resourceTemplates: [], prompts: [] },
+      async close() {
+        await client.close();
+        await transport.close();
+      },
+    };
+    // One after the other, so that the latest list is the one that stays.
+    let reading: Promise<void> = Promise.resolve();
+    const readTools = (signal?: AbortSignal): Promise<void> => {
+      const read = async (): Promise<void> => {
+        handle.tools = await listTools(signal);
+      };
+      return (reading = reading.then(read, read));
+    };
+    client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
+      await readTools();
+      opts.onToolsChanged?.();
     });
+    await readTools(signal);
 
     // Resources (best-effort, capability-gated). A server without the `resources`
     // capability — or one that errors on resources/list — just yields [].
@@ -366,7 +472,7 @@ export async function connectMcpServer(
     let resourceTemplates: McpResourceTemplateMeta[] = [];
     if (client.getServerCapabilities()?.resources) {
       try {
-        const r = await client.listResources();
+        const r = await client.listResources(undefined, { signal });
         resources = (r.resources ?? []).map((res) => ({
           uri: res.uri,
           name: res.name,
@@ -377,7 +483,7 @@ export async function connectMcpServer(
         /* server advertised resources but list failed — degrade to none */
       }
       try {
-        const rt = await client.listResourceTemplates();
+        const rt = await client.listResourceTemplates(undefined, { signal });
         resourceTemplates = (rt.resourceTemplates ?? []).map((t) => ({
           uriTemplate: t.uriTemplate,
           name: t.name,
@@ -393,7 +499,7 @@ export async function connectMcpServer(
     let prompts: McpPromptMeta[] = [];
     if (client.getServerCapabilities()?.prompts) {
       try {
-        const p = await client.listPrompts();
+        const p = await client.listPrompts(undefined, { signal });
         prompts = (p.prompts ?? []).map((pr) => ({
           name: pr.name,
           description: pr.description,
@@ -404,23 +510,23 @@ export async function connectMcpServer(
       }
     }
 
-    return {
-      serverName,
-      client,
-      transport,
-      transportKind: kind,
-      tools,
-      resources,
-      resourceTemplates,
-      prompts,
-      async close() {
-        await client.close();
-      },
-    };
+    signal?.throwIfAborted();
+    return Object.assign(handle, { resources, resourceTemplates, prompts });
   } catch (error) {
     await client.close().catch(() => undefined);
-    throw error;
+    await transport.close().catch(() => undefined);
+    throw explained(error, transport);
   }
+}
+
+function callOptions(signal: AbortSignal | undefined): RequestOptions {
+  return {
+    signal,
+    timeout: CALL_TIMEOUT_MS,
+    // The SDK asks the server for signs of progress only if somebody listens.
+    onprogress: () => undefined,
+    resetTimeoutOnProgress: true,
+  };
 }
 
 /**
@@ -602,7 +708,7 @@ export async function expandMcpResourceRefs(
 }
 
 /**
- * Connect to many MCP servers — used at session start by the CLI.
+ * Connect to many MCP servers at once. `McpConnections` also keeps them going.
  * Failures are individual (one bad server doesn't kill the rest).
  */
 export interface ConnectAllResult {
@@ -626,21 +732,22 @@ export async function connectAllMcpServers(
   const enabled = opts.enabledOnly ? new Set(opts.enabledOnly) : null;
   const disabled = new Set(opts.disabled ?? []);
 
-  for (const [name, cfg] of Object.entries(servers)) {
-    if (enabled && !enabled.has(name)) continue;
-    if (disabled.has(name)) continue;
-    try {
-      const handle = await connectMcpServer(name, cfg, {
-        elicit: opts.elicit,
-        home: opts.home,
-        directory: opts.directory,
-        log: opts.log,
-      });
-      handles.push(handle);
-    } catch (err) {
-      errors.push({ serverName: name, error: (err as Error).message });
+  const wanted = Object.entries(servers).filter(
+    ([name]) => (!enabled || enabled.has(name)) && !disabled.has(name),
+  );
+  const { elicit, home, directory, log } = opts;
+  const settled = await Promise.allSettled(
+    wanted.map(([name, config]) =>
+      connectMcpServer(name, config, { elicit, home, directory, log }),
+    ),
+  );
+  settled.forEach((result, index) => {
+    if (result.status === 'fulfilled') handles.push(result.value);
+    else {
+      const { message } = result.reason as Error;
+      errors.push({ serverName: wanted[index]![0], error: message });
     }
-  }
+  });
   return { handles, errors };
 }
 

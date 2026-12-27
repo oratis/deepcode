@@ -868,3 +868,62 @@ textarea:focus-visible {
 .sb-find:hover {
   background: var(--bg-3);
 }
+
+/* Settings → MCP servers */
+.mcp-servers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+.mcp-servers li {
+  padding: 14px 16px;
+  overflow-wrap: anywhere;
+}
+.mcp-servers li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.mcp-servers li > * + * {
+  margin: 6px 0 0;
+}
+.mcp-server {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.mcp-server b {
+  color: var(--text-0);
+  font-size: 13px;
+}
+.mcp-server button {
+  margin-left: auto;
+  padding: 5px 12px;
+  font-size: 12px;
+}
+.mcp-error {
+  color: var(--error);
+}
+.mcp-output {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--text-1);
+  font:
+    11.5px/1.5 'JetBrains Mono',
+    monospace;
+}
+.mcp-none {
+  padding: 32px;
+  color: var(--text-3);
+  font-size: 13px;
+  text-align: center;
+}
+.mcp-none p {
+  margin: 10px 0 0;
+  font-size: 11px;
+}

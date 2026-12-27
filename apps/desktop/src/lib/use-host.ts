@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type {
+  McpServer,
   SessionShell,
   WorkspaceArchiveResult,
   WorkspaceCreateParams,
@@ -21,6 +22,7 @@ const NONE: OptionalCapabilities = {
   changes: false,
   rewind: false,
   shells: false,
+  mcp: false,
 };
 
 export function useCapabilities(): OptionalCapabilities {
@@ -113,6 +115,53 @@ export function useShells(enabled: boolean, threadId: string | null): Shells {
     [threadId],
   );
   return { list, close };
+}
+
+export interface McpServers {
+  /** `null` until read. */
+  servers: McpServer[] | null;
+  error: string | null;
+  reconnect: (server: string) => Promise<void>;
+}
+
+/** The MCP servers of a session, or of its folder before the first message. */
+export function useMcpServers(threadId: string | null, cwd: string): McpServers {
+  const [servers, setServers] = useState<McpServer[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let latest = 0;
+    const read = (): void => {
+      const mine = ++latest;
+      window.deepcode.mcp.list(threadId ? { threadId } : { cwd }).then(
+        (next) => {
+          if (mine !== latest) return;
+          setServers(next);
+          setError(null);
+        },
+        (cause) => mine === latest && setError(reasonOf(cause)),
+      );
+    };
+    read();
+    const off = window.deepcode.agent.onEvent((raw) => {
+      const event = raw as DesktopAgentEvent;
+      const mine = event.kind === 'mcp' && event.threadId === threadId;
+      if (mine || event.kind === 'connected') read();
+    });
+    return () => {
+      latest = -1;
+      off();
+      setServers(null);
+      setError(null);
+    };
+  }, [threadId, cwd]);
+  const reconnect = useCallback(
+    async (server: string) => {
+      // What becomes of it is announced like any other change.
+      if (threadId) await window.deepcode.mcp.reconnect({ threadId, server });
+    },
+    [threadId],
+  );
+  return { servers, error, reconnect };
 }
 
 export interface Workspaces {

@@ -67,6 +67,8 @@ by expecting partial deltas to replay.
 | `rewind/undo`          | see below                       | the thread as it was, or the files that are in the way              |
 | `shells/list`          | `threadId`                      | the shells the agent left open in this session                      |
 | `shells/close`         | `threadId`, `shellId`           | whether there was such a shell                                      |
+| `mcp/list`             | `threadId` or `cwd`             | the MCP servers, their state, and why one isn't connected           |
+| `mcp/reconnect`        | `threadId`, `server`            | the same, once connecting is under way                              |
 
 `turn/start` returns before model work finishes. The server emits transient deltas while the turn
 runs, then persists new provider-history messages as completed items before emitting exactly one
@@ -141,6 +143,20 @@ line) and `busy`. `shells.changed` names only the `threadId`; ask again with `sh
 belongs to no turn, and like `attention.changed` it is not replayed. Archiving or deleting a thread,
 archiving its workspace, and taking back the turn that used a shell close it. See
 [ADR 0010](../adr/0010-owned-background-work.md).
+
+### MCP servers
+
+They stay connected between the turns of a thread, in every host. `initialize` declares `mcp`.
+
+A server has a `name`, a `source` (`settings` or `plugin`), a `transport` and a `state`: `off`,
+`untrusted`, `idle`, `connecting`, `connected` or `failed`. `idle` means that the next turn connects
+it. `tools` is there while it is connected, `error` when it isn't, and `output` is the end of what a
+server on this computer wrote to stderr: text by the server, to be shown as such. Commands, addresses,
+headers and environment are never sent.
+
+With `cwd` instead of `threadId`, `mcp/list` says what a first turn in that folder would connect.
+`mcp/reconnect` is refused while a call to the server runs. `mcp.changed` names only the `threadId`; it
+belongs to no turn and is not replayed. See [ADR 0011](../adr/0011-session-mcp-connections.md).
 
 A turn that used up the user's token budget ends as `failed` with the error code `budget`.
 
@@ -249,8 +265,8 @@ includes shallow schema issues.
 The default executor composes `DEEPCODE.md`, `AGENTS.md`, project rules, persistent memory,
 user/project skills, output styles, hooks, and model/effort/mode defaults inside the backend for
 every workspace turn. `RuntimeHostExecutor` accepts a turn-scoped lease containing the host and
-composed prompt, and releases it in `finally`. Trusted plugin contributions and MCP servers now live
-inside that boundary: tools share the registry, deferred MCP tools sit behind `ToolSearch`, resource
+composed prompt, and releases it in `finally`. Trusted plugin contributions live
+inside that boundary. MCP servers belong to the thread and are lent to the turn: tools share the registry, deferred MCP tools sit behind `ToolSearch`, resource
 references expand before provider input, and connection/plugin failures are persisted as value-free
 diagnostics without aborting healthy peers. Plugin capability RPC goes through mode, permission,
 hook, approval, and sandbox gates. Explicit client model/effort/mode values still override trusted

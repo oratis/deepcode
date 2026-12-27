@@ -1,10 +1,10 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { promises as fs } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { access, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseFileContract } from '../config/file-contract.js';
 import { buildMcpGate, buildMcpServer, MCP_SERVE_EXCLUDE, mcpServableTools } from './serve.js';
 
@@ -74,6 +74,19 @@ describe('buildMcpServer over an in-memory transport', () => {
     })) as { content: Array<{ type: string; text: string }>; isError?: boolean };
     expect(readRes.isError ?? false).toBe(false);
     expect(readRes.content[0]!.text).toContain('hello from mcp');
+  });
+
+  it('stops a call that the peer cancels, with everything it started', async () => {
+    const stop = new AbortController();
+    const command = '(sleep 1; echo late > late) & echo > started; sleep 5';
+    const running = client.callTool({ name: 'Bash', arguments: { command } }, undefined, {
+      signal: stop.signal,
+    });
+    await vi.waitFor(() => access(join(dir, 'started')), 5_000);
+    stop.abort();
+    await expect(running).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
+    expect(await readdir(dir)).toEqual(['started']);
   });
 
   it('returns isError for an unknown tool', async () => {

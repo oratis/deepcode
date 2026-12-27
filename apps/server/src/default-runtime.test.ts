@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { DirectoryTrustStore, evaluatePermission, loadSettings } from '@deepcode/core/config';
 import { SessionManager } from '@deepcode/core/sessions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { alive, fakeServers } from '../../../packages/core/src/mcp/fake-server.test-util.js';
 import { createDefaultTurnExecutor } from './default-runtime.js';
 
 describe('the default runtime', () => {
@@ -126,6 +127,16 @@ describe('the default runtime', () => {
       event: 'Notification',
       payload: { stopReason: 'end_turn' },
     });
+  });
+
+  it('leaves no MCP server behind when a wrong setting stops the turn', async () => {
+    const fake = await fakeServers(root);
+    const wrong = { mcpServers: { a: fake.server('a') }, limits: { tokenBudget: '1M' } };
+    await writeFile(join(home, 'settings.json'), JSON.stringify(wrong));
+    await expect(turn()).rejects.toThrow('tokenBudget');
+    const pids = await fake.started('a');
+    expect(pids).toHaveLength(1);
+    expect(pids.filter(alive)).toEqual([]);
   });
 
   it('neither offers nor stores a rule in a directory that is not trusted', async () => {

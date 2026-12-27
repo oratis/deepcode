@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop: **Rewind** on each of your messages goes back to before it, in the conversation, the files, or both, after a form that lists every file. Files that somebody else changed stay as they are. **Undo** brings it all back until you send the next message. `/rewind` does the same for the last one. See [going back in the desktop app](docs/change-ledger.md#in-the-desktop-app).
 - **A token budget for each turn**, sub-agents included: **Settings → General → Tokens per turn** in the desktop app, `limits.tokenBudget`, or `--token-budget` in the CLI. The turn stops when it is used up, and your next message goes on. Projects cannot change it. See [the budget](docs/background-work.md#a-token-budget-for-each-turn).
 - Desktop: a shell the agent opens stays open in the next turns, as in the CLI, and is listed above the message box with a button to close it. See [what closes it](docs/background-work.md#open-shells).
+- **MCP servers stay connected for the whole session** in the desktop app and in editors, so an open page or a login is still there with your next message, and the message does not wait for them to start again. See [how long they stay](docs/mcp.md#how-long-they-stay).
+- Desktop: **Settings → MCP servers** shows which servers are connected, how many tools they have, and what a server said before it ended. **Reconnect** tries again at once. In the CLI, `/mcp` shows the same and `/mcp reconnect <name>` reconnects.
 - At most 4 background tasks run at once (`limits.backgroundTasks`). `/tasks stop <id>` in the CLI ends one.
 - `deepcode cron list` and `cron status` show how the last run of a job ended, and what is running.
 - `deepcode ledger rollback --and-later` also undoes what came after a change, and `--skip-conflicts` leaves out files that are in the way. A rollback can be rolled back.
@@ -48,7 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop: commit the files you tick, push the branch, and open a pull request, each after a form that says what will happen. Nothing is done if a file, the branch or the address has changed since you looked. DeepCode never forces a push, and it does not run the repository's Git hooks; the form names the ones it skipped.
 - Desktop: the checks of the branch on GitHub, and one click to hand a failed one to the agent with the end of its log. This and pull requests need the GitHub CLI, signed in.
 - Permission rules can name one exact input: `Bash(=npm test)` matches `npm test` and nothing else. `Bash(npm test)` is a prefix and also matches `npm test; rm -rf dist`.
-- App-server: `rule` in `approval.requested`, `compaction` items in a thread, `usage` in a finished turn, and the optional methods `usage/summary`, `changes/*`, `rewind/*` and `shells/*`. See [the protocol](docs/design/app-server-v1.md).
+- App-server: `rule` in `approval.requested`, `compaction` items in a thread, `usage` in a finished turn, and the optional methods `usage/summary`, `changes/*`, `rewind/*`, `shells/*` and `mcp/*`. See [the protocol](docs/design/app-server-v1.md).
 - `deepseek-flash` in the model lists. See [models and thinking](docs/multi-model.md#deepseek).
 
 ### Security
@@ -60,6 +62,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Stopping a turn did not stop its background tasks.** They went on asking the model and changing files.
+- **Stopping a turn did not stop a running MCP call.** The server was not told, and could go on changing files. A server on this computer that ignores it is ended now.
+- MCP servers started with `npx` or another wrapper stayed behind when DeepCode closed them. Everything they started ends with them now, also after a crash.
+- An MCP server that was lost stayed lost for the rest of a CLI session. It is connected again before the next call. A call that was under way is not repeated.
+- MCP calls were cut off after 60 seconds in most cases, although the server was still at work. They may take 10 minutes now, and longer while the server reports progress.
+- MCP servers were connected one after the other, and one that did not answer held up the turn for a minute. They are connected at the same time, and a message waits at most 30 seconds.
+- In the desktop app and in editors, MCP servers ran in the folder of the app instead of the project's.
+- Two MCP tools with the same full name kept the CLI from starting and a turn from running. Of servers with many tools, only the first page was read.
+- In the desktop app and in editors, a wrong value under `limits` left the plugins and MCP servers of every attempted turn running.
+- Desktop: **Settings → MCP servers** called every server "configured", whether it worked or not, and left out those of plugins and projects.
 - **Two schedulers ran the same scheduled job twice**, for instance launchd and one started by hand. A job added while another ran was lost, and one that was deleted came back.
 - Stopping a turn while it waited for a background task or for a command in a persistent shell made the session unusable (`cleanup_incomplete`).
 - What ran in a persistent shell could go on after `exit`, after a stop, and after DeepCode crashed.

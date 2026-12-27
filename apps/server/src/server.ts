@@ -28,6 +28,7 @@ import {
 import type { AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
 import type { RewindRequests } from './rewind-requests.js';
+import type { SessionMcp } from './session-mcp.js';
 import type { SessionShells } from './session-shells.js';
 import type { WorkspaceRequests } from './workspace-requests.js';
 import { RequestValidationError, requiredId, requiredString } from './request-params.js';
@@ -94,6 +95,8 @@ export interface AppServerOptions {
   rewind?: RewindRequests;
   /** Without it `shells/*` is neither served nor advertised, and shells end with their turn. */
   shells?: SessionShells;
+  /** Without it `mcp/*` is neither served nor advertised, and connections end with their turn. */
+  mcp?: SessionMcp;
   /** Without it `workspaces/*` is neither served nor advertised. */
   workspaces?: WorkspaceRequests;
   /** Without it `attention/*` is neither served nor advertised, and sends no events. */
@@ -183,6 +186,7 @@ export class AppServer {
       changes: options.changes !== undefined,
       rewind: options.rewind !== undefined,
       shells: options.shells !== undefined,
+      mcp: options.mcp !== undefined,
     });
   }
 
@@ -248,6 +252,7 @@ export class AppServer {
     await Promise.allSettled(active.map(([, { task }]) => task));
     await Promise.all([
       this.options.shells?.close(),
+      this.options.mcp?.close(),
       this.options.workspaces?.close(),
       this.options.changes?.close(),
     ]);
@@ -319,7 +324,10 @@ export class AppServer {
           ? this.lifecycle.archiveThread(threadId)
           : this.lifecycle.deleteThread(threadId));
         this.attention?.forget(threadId);
-        await this.options.shells?.forget(threadId);
+        await Promise.all([
+          this.options.shells?.forget(threadId),
+          this.options.mcp?.forget(threadId),
+        ]);
         return result;
       }
       case 'turn/start':
@@ -334,8 +342,20 @@ export class AppServer {
       case 'workspaces/create':
       case 'workspaces/status':
       case 'workspaces/archive':
-        return handledBy(this.options.workspaces, 'Workspaces are').handle(request, (folder) =>
-          Promise.resolve(this.options.shells?.leave(folder)),
+        return handledBy(this.options.workspaces, 'Workspaces are').handle(
+          request,
+          async (folder) => {
+            await Promise.all([
+              this.options.shells?.leave(folder),
+              this.options.mcp?.leave(folder),
+            ]);
+          },
+        );
+      case 'mcp/list':
+      case 'mcp/reconnect':
+        return handledBy(this.options.mcp, 'MCP servers are').handle(
+          request,
+          async (threadId) => (await this.lifecycle.resumeThread(threadId)).cwd,
         );
       case 'shells/list':
       case 'shells/close':

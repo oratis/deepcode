@@ -8,6 +8,9 @@ import {
   type ChangesStatusResult,
   type ConfigDiagnosticsResult,
   type InitializeResult,
+  type McpListParams,
+  type McpListResult,
+  type McpReconnectParams,
   type ProtocolEvent,
   type ProtocolMethod,
   type ReviewFindingPayload,
@@ -59,6 +62,8 @@ export type DesktopAgentEvent =
   | { kind: 'attention'; revision: number }
   /** A shell of this thread was opened, used or closed; read them again. */
   | { kind: 'shells'; threadId: string }
+  /** An MCP server of this thread was connected or lost; read them again. */
+  | { kind: 'mcp'; threadId: string }
   /** A server is on the line. `reconnected` means an earlier one went away. */
   | { kind: 'connected'; reconnected: boolean };
 
@@ -68,6 +73,7 @@ export interface OptionalCapabilities {
   changes: boolean;
   rewind: boolean;
   shells: boolean;
+  mcp: boolean;
 }
 
 /** `changes/*`: what each request says beside the thread, and what comes back. */
@@ -176,6 +182,7 @@ export class DesktopProtocolAgent {
       changes: capabilities.changes === true,
       rewind: capabilities.rewind === true,
       shells: capabilities.shells === true,
+      mcp: capabilities.mcp === true,
     };
   }
 
@@ -375,6 +382,16 @@ export class DesktopProtocolAgent {
     return this.transport.request('shells/close', { ...params });
   }
 
+  async mcpServers(params: McpListParams): Promise<McpListResult> {
+    await this.connect();
+    return this.transport.request('mcp/list', { ...params });
+  }
+
+  async reconnectMcp(params: McpReconnectParams): Promise<McpListResult> {
+    await this.connect();
+    return this.transport.request('mcp/reconnect', { ...params });
+  }
+
   async acknowledge(id: string): Promise<void> {
     await this.connect();
     await this.transport.request('attention/ack', { id });
@@ -448,6 +465,10 @@ export class DesktopProtocolAgent {
     }
     if (event.type === 'shells.changed') {
       this.emit({ kind: 'shells', threadId: event.threadId });
+      return;
+    }
+    if (event.type === 'mcp.changed') {
+      this.emit({ kind: 'mcp', threadId: event.threadId });
       return;
     }
     const turnId = turnIdOf(event);
@@ -608,7 +629,7 @@ export class DesktopProtocolAgent {
 
 type TurnEvent = Exclude<
   ProtocolEvent,
-  { type: 'thread.started' | 'attention.changed' | 'shells.changed' }
+  { type: 'thread.started' | 'attention.changed' | 'shells.changed' | 'mcp.changed' }
 >;
 
 function turnIdOf(event: TurnEvent): string {
@@ -720,6 +741,14 @@ export function listShells(threadId: string) {
 
 export function closeShell(params: ShellsCloseParams) {
   return defaultAgent.closeShell(params);
+}
+
+export function listMcpServers(params: McpListParams) {
+  return defaultAgent.mcpServers(params);
+}
+
+export function reconnectMcpServer(params: McpReconnectParams) {
+  return defaultAgent.reconnectMcp(params);
 }
 
 export function getUsageSummary() {

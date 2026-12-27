@@ -1,7 +1,8 @@
 # Work in the background
 
-Three things go on without you watching: shells that stay open, tasks that run
-next to a turn, and scheduled jobs. Each belongs to somebody, and ends with them.
+Some things go on without you watching: shells that stay open, tasks that run
+next to a turn, scheduled jobs, and MCP servers. Each belongs to somebody, and ends
+with them.
 
 | What                                        | Belongs to                 | Ends                                                                   |
 | ------------------------------------------- | -------------------------- | ---------------------------------------------------------------------- |
@@ -9,6 +10,7 @@ next to a turn, and scheduled jobs. Each belongs to somebody, and ends with them
 | A task the agent started                    | the turn that started it   | when it is done: the turn waits for it. Stopping the turn stops it too |
 | A task you started with `/background` (CLI) | the session                | when it is done, with `/tasks stop <id>`, or with the session          |
 | A scheduled run                             | the scheduler that took it | when it is done. See [scheduled jobs](triggers.md#two-schedulers)      |
+| An MCP server                               | the session                | with the session. See [MCP servers](mcp.md#how-long-they-stay)         |
 
 Why it works this way: [ADR 0010](adr/0010-owned-background-work.md).
 

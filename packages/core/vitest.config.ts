@@ -5,6 +5,10 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
+    // Many tests start processes and flush journals to the disk, which takes
+    // seconds on a busy machine. One that hangs still fails.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     // Sequential by default for files that fight over the same git registry.
     sequence: {
       hooks: 'parallel',

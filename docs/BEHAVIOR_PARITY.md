@@ -138,7 +138,8 @@ Specific deviations:
 - ✅ stdio transport
 - ✅ http (Streamable HTTP) / sse transports
 - ✅ list_tools + call_tool with `mcp__<server>__<tool>` qualification
-- ✅ `/mcp` slash + auto-connect from settings + per-server enabled/disabled
+- ✅ `/mcp` slash + auto-connect from settings + per-server enabled/disabled; `/mcp reconnect <name>`
+- ✅ servers stay connected for the whole session, are connected again after a loss, and update their tools ([guide](mcp.md))
 - ✅ `alwaysLoad: false` opt-out defers a server's tools behind ToolSearch
 - ✅ static `headers` + dynamic `headersHelper` auth
 - ✅ OAuth 2.0 (authorization-code + PKCE, dynamic client registration) via `oauth: true`; tokens persist under `~/.deepcode/mcp-auth/` + auto-refresh

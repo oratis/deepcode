@@ -10,20 +10,17 @@ import {
 import { HookDispatcher } from '@deepcode/core/hooks';
 import { loadMemory } from '@deepcode/core/memory';
 import {
-  closeAllMcpServers,
-  connectAllMcpServers,
   expandMcpResourceRefs,
-  type McpClientHandle,
+  McpConnections,
+  McpTools,
+  selectMcpServers,
+  type McpConnectionsOptions,
+  type McpInUse,
 } from '@deepcode/core/mcp';
 import { applyStyle, findStyle, loadOutputStyles } from '@deepcode/core/output-styles';
 import { collectPluginContributions, wirePlugins, type WireResult } from '@deepcode/core/plugins';
 import { buildSkillsDescriptionBlock, loadSkills, makeSkillTool } from '@deepcode/core/skills';
-import {
-  BUILTIN_TOOLS,
-  installToolSearch,
-  RestoreReviewActionTool,
-  ToolRegistry,
-} from '@deepcode/core/tools';
+import { BUILTIN_TOOLS, RestoreReviewActionTool, ToolRegistry } from '@deepcode/core/tools';
 
 import { withWorkspaceVariables, workspacePrompt } from './workspace-tools.js';
 
@@ -32,6 +29,9 @@ export const DEFAULT_APP_SERVER_SYSTEM_PROMPT =
   'codebase using the available tools. Be concise and accurate. When you modify files, briefly ' +
   'explain what you changed and why. For code review, call SubmitReviewFinding once for each ' +
   'actionable issue, using a precise workspace-relative path and line range.';
+
+/** Of a session's first message. A server that takes longer is there for the next. */
+const SESSION_WAIT_MS = 30_000;
 
 export interface RuntimeCompositionDiagnostic {
   source: 'mcp' | 'plugin' | 'config';
@@ -47,16 +47,14 @@ export interface RuntimePreparedMessage {
 
 export interface RuntimeCompositionServices {
   collectPluginContributions: typeof collectPluginContributions;
-  connectAllMcpServers: typeof connectAllMcpServers;
-  closeAllMcpServers: typeof closeAllMcpServers;
+  mcpConnections: (options: McpConnectionsOptions) => Pick<McpConnections, 'use' | 'close'>;
   expandMcpResourceRefs: typeof expandMcpResourceRefs;
   wirePlugins: typeof wirePlugins;
 }
 
 const DEFAULT_SERVICES: RuntimeCompositionServices = {
   collectPluginContributions,
-  connectAllMcpServers,
-  closeAllMcpServers,
+  mcpConnections: (options) => new McpConnections(options),
   expandMcpResourceRefs,
   wirePlugins,
 };
@@ -69,6 +67,8 @@ export interface RuntimeCompositionOptions {
   provider?: Provider;
   requestApproval?: (toolName: string, reason: string) => Promise<'allow' | 'deny' | 'always'>;
   signal?: AbortSignal;
+  /** The MCP servers a session keeps between turns. Without it they end with this one. */
+  mcp?: McpConnections;
   services?: Partial<RuntimeCompositionServices>;
   includeReviewRestore?: boolean;
   /** Set when `cwd` is a parallel workspace. */
@@ -171,17 +171,17 @@ export async function composeRuntime(
     allowedHttpHookUrls: settings.allowedHttpHookUrls,
   });
 
-  const allMcpServers = { ...pluginMcpServers, ...(settings.mcpServers ?? {}) };
-  let mcpServers: McpClientHandle[] = [];
-  if (Object.keys(allMcpServers).length > 0) {
+  const { use: mcpServers } = selectMcpServers(settings, pluginMcpServers);
+  const ownMcp = options.mcp ? undefined : services.mcpConnections({ cwd, directory });
+  let mcp: McpInUse | undefined;
+  // A session may still have servers that were configured until now.
+  if (options.mcp || Object.keys(mcpServers).length > 0) {
     try {
-      const connected = await services.connectAllMcpServers(allMcpServers, {
-        enabledOnly: settings.enabledMcpjsonServers,
-        disabled: settings.disabledMcpjsonServers ?? [],
-        directory,
+      mcp = await (options.mcp ?? ownMcp)!.use(mcpServers, {
+        signal: options.signal,
+        ...(options.mcp && { waitMs: SESSION_WAIT_MS }),
       });
-      mcpServers = connected.handles;
-      for (const error of connected.errors) {
+      for (const error of mcp.errors) {
         diagnostics.push({
           source: 'mcp',
           code: 'mcp_connect_failed',
@@ -189,29 +189,25 @@ export async function composeRuntime(
           message: `MCP server "${error.serverName}" failed: ${error.error}`,
         });
       }
-      const deferred = [];
-      for (const handle of mcpServers) {
-        const defer = allMcpServers[handle.serverName]?.alwaysLoad === false;
-        for (const tool of handle.tools) {
-          if (defer) {
-            deferred.push({
-              name: tool.name,
-              description: tool.definition.description,
-              expand: () => tool,
-            });
-          } else {
-            tools.register(tool);
-          }
-        }
+      const deferred = (name: string): boolean => mcpServers[name]?.alwaysLoad === false;
+      const { taken } = new McpTools(tools, deferred).sync(mcp.handles);
+      if (taken.length > 0) {
+        diagnostics.push({
+          source: 'mcp',
+          code: 'mcp_tool_name_taken',
+          severity: 'warning',
+          message: `Two MCP servers have a tool of the same name, and the first is used: ${taken.join(', ')}`,
+        });
       }
-      installToolSearch(tools, deferred);
     } catch (error) {
-      diagnostics.push({
-        source: 'mcp',
-        code: 'mcp_composition_failed',
-        severity: 'error',
-        message: `MCP composition failed: ${(error as Error).message}`,
-      });
+      // A turn that was stopped has nothing to report.
+      if (!options.signal?.aborted)
+        diagnostics.push({
+          source: 'mcp',
+          code: 'mcp_composition_failed',
+          severity: 'error',
+          message: `MCP composition failed: ${(error as Error).message}`,
+        });
     }
   }
 
@@ -280,8 +276,8 @@ export async function composeRuntime(
     pluginDirs,
     diagnostics,
     prepareUserMessage: async (text) => {
-      if (mcpServers.length === 0) return { text, diagnostics: [] };
-      const expanded = await services.expandMcpResourceRefs(text, mcpServers);
+      if (!mcp?.handles.length) return { text, diagnostics: [] };
+      const expanded = await services.expandMcpResourceRefs(text, mcp.handles);
       return {
         text: expanded.text,
         diagnostics: expanded.errors.map((error) => ({
@@ -295,9 +291,10 @@ export async function composeRuntime(
     close: async () => {
       if (closed) return;
       closed = true;
+      mcp?.release();
       const settled = await Promise.allSettled([
         pluginsWire?.shutdown() ?? Promise.resolve(),
-        services.closeAllMcpServers(mcpServers),
+        ownMcp?.close() ?? Promise.resolve(),
       ]);
       const failures = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
       if (failures.length)

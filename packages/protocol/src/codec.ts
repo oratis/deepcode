@@ -46,6 +46,8 @@ const protocolMethods = {
   'rewind/undo': true,
   'shells/list': true,
   'shells/close': true,
+  'mcp/list': true,
+  'mcp/reconnect': true,
 } satisfies Record<ProtocolMethod, true>;
 
 export function encodeProtocolMessage(

@@ -176,7 +176,8 @@ export async function discoverPlugins(opts: DiscoverOptions = {}): Promise<{
   const root = pluginsDir(home, opts.directory);
   let entries: string[];
   try {
-    entries = await fs.readdir(root);
+    // In the same order everywhere: of two that bring the same, the last one counts.
+    entries = (await fs.readdir(root)).sort();
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT')
       return { plugins: [], hashMismatches: [] };

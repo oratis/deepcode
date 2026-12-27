@@ -1,22 +1,21 @@
 // MCP server manager — design-aligned per spec screen #15.
-// List / show status of MCP servers wired in settings.json#mcpServers.
+// The servers a session has, whether they are connected, and why not.
 
-import { type Phrase, rich, t } from '../lib/i18n.js';
-import { useEffect, useState, type JSX } from 'react';
+import { useState, type JSX } from 'react';
+import type { McpServer } from '@deepcode/protocol';
 import { Badge, type BadgeKind } from '../components/Badge.js';
 import { Card, Screen, SectionTitle } from '../components/Screen.js';
+import { reasonOf } from '../lib/errors.js';
+import { rich, t, type Phrase } from '../lib/i18n.js';
+import { useMcpServers } from '../lib/use-host.js';
 
-interface McpServerStatus {
-  name: string;
-  status: 'connected' | 'failed' | 'disabled';
-  toolCount?: number;
-  error?: string;
-}
-
-const STATUS_BADGE: Record<McpServerStatus['status'], { kind: BadgeKind; label: Phrase }> = {
+const STATES: Record<McpServer['state'], { kind: BadgeKind; label: Phrase; hint?: Phrase }> = {
   connected: { kind: 'ok', label: '● connected' },
-  failed: { kind: 'err', label: '✕ failed' },
-  disabled: { kind: 'warn', label: '○ configured' },
+  connecting: { kind: 'info', label: '… connecting' },
+  failed: { kind: 'err', label: '✕ failed', hint: 'Tried again with your next message.' },
+  idle: { kind: 'info', label: '○ not connected', hint: 'Connected with your next message.' },
+  off: { kind: 'warn', label: '○ switched off', hint: 'A setting in settings.json leaves it out.' },
+  untrusted: { kind: 'warn', label: '○ not trusted' },
 };
 
 const EXAMPLE_JSON = `{
@@ -28,141 +27,135 @@ const EXAMPLE_JSON = `{
   }
 }`;
 
-export function MCPManagerScreen(): JSX.Element {
-  const [servers, setServers] = useState<McpServerStatus[] | null>(null);
+interface McpManagerProps {
+  /** The session on screen, once it has had a message. */
+  threadId: string | null;
+  cwd: string;
+}
 
-  useEffect(() => {
-    if (window.deepcode?.mcp?.list) {
-      void window.deepcode.mcp
-        .list()
-        .then((rows) => setServers(rows as McpServerStatus[]))
-        .catch(() => setServers([]));
-    } else {
-      setServers([]);
-    }
-  }, []);
-
-  if (servers === null) {
-    return (
-      <Screen title={t('MCP servers')}>
-        <div style={{ padding: 20, color: 'var(--text-2)' }}>{t('Loading…')}</div>
-      </Screen>
-    );
-  }
+export function MCPManagerScreen({ threadId, cwd }: McpManagerProps): JSX.Element {
+  const { servers, error, reconnect } = useMcpServers(threadId, cwd);
 
   return (
     <Screen
       title={t('MCP servers')}
       subtitle={
-        servers.length === 0
-          ? t('none configured')
-          : t('{count} configured in settings.json', { count: servers.length })
+        servers === null
+          ? undefined
+          : servers.length === 0
+            ? t('none configured')
+            : t('{connected} of {count} connected', {
+                connected: servers.filter(({ state }) => state === 'connected').length,
+                count: servers.length,
+              })
       }
     >
       <div style={{ maxWidth: 820, margin: '0 auto' }}>
-        <Card title={t('Configured ({count})', { count: servers.length })} flush padding={0}>
-          {servers.length === 0 ? (
-            <div
-              style={{
-                padding: 32,
-                textAlign: 'center',
-                color: 'var(--text-3)',
-                fontSize: 13,
-              }}
-            >
-              {t('No MCP servers configured.')}{' '}
-              <div style={{ marginTop: 10, fontSize: 11 }}>
-                {rich('Add the snippet below to {file} and relaunch DeepCode.', {
-                  file: <code>~/.deepcode/settings.json</code>,
-                })}
+        {error && (
+          <p role="alert" style={{ color: 'var(--error)' }}>
+            {t('Could not read the MCP servers: {reason}', { reason: error })}
+          </p>
+        )}
+        {!servers && !error && (
+          <p role="status" className="muted">
+            {t('Loading…')}
+          </p>
+        )}
+        {servers && (
+          <Card title={t('In this session')} flush padding={0}>
+            {servers.length === 0 ? (
+              <div className="mcp-none">
+                {t('No MCP servers configured.')}
+                <p>
+                  {rich('Add the snippet below to {file}. It counts from your next message.', {
+                    file: <code>~/.deepcode/settings.json</code>,
+                  })}
+                </p>
               </div>
-            </div>
-          ) : (
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-              {servers.map((s, i) => {
-                const badge = STATUS_BADGE[s.status];
-                return (
-                  <li
-                    key={s.name}
-                    style={{
-                      padding: '14px 16px',
-                      borderBottom:
-                        i === servers.length - 1 ? 'none' : '1px solid var(--line-soft)',
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 10,
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontWeight: 600,
-                          color: 'var(--text-0)',
-                          fontSize: 13,
-                        }}
-                      >
-                        {s.name}
-                      </span>
-                      <Badge kind={badge.kind}>{t(badge.label)}</Badge>
-                      {s.toolCount !== undefined && s.status === 'connected' && (
-                        <span
-                          style={{
-                            fontSize: 11,
-                            color: 'var(--text-2)',
-                            marginLeft: 'auto',
-                          }}
-                        >
-                          {t('{count} tools', { count: s.toolCount })}
-                        </span>
-                      )}
-                    </div>
-                    {s.error && (
-                      <div
-                        style={{
-                          marginTop: 6,
-                          fontSize: 11,
-                          color: 'var(--error)',
-                          fontFamily: 'JetBrains Mono, monospace',
-                        }}
-                      >
-                        {s.error}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </Card>
+            ) : (
+              <ul className="mcp-servers">
+                {servers.map((server) => (
+                  <ServerRow
+                    key={server.name}
+                    server={server}
+                    onReconnect={threadId ? () => reconnect(server.name) : undefined}
+                  />
+                ))}
+              </ul>
+            )}
+          </Card>
+        )}
 
         <Card title={t('Example settings snippet')}>
-          <pre
-            style={{
-              background: 'var(--bg-0)',
-              color: 'var(--text-1)',
-              border: '1px solid var(--line-soft)',
-              padding: '12px 14px',
-              borderRadius: 'var(--radius-sm)',
-              fontSize: 11.5,
-              fontFamily: 'JetBrains Mono, monospace',
-              margin: 0,
-              overflowX: 'auto',
-            }}
-          >
-            {EXAMPLE_JSON}
-          </pre>
+          <pre className="mcp-output">{EXAMPLE_JSON}</pre>
         </Card>
 
         <SectionTitle>{t('About MCP')}</SectionTitle>
         <div style={{ fontSize: 11, color: 'var(--text-3)', lineHeight: 1.6 }}>
           {t(
-            'Model Context Protocol servers expose tools, resources, and prompts that DeepCode can route into via JSON-RPC. Failures show their stderr inline — most issues are a missing binary on $PATH or an arg typo.',
+            'Model Context Protocol servers give the agent more tools, resources and prompts. They stay connected between the messages of a session, run with your rights and outside the sandbox, and end with the session.',
           )}
         </div>
       </div>
     </Screen>
+  );
+}
+
+function ServerRow({
+  server,
+  onReconnect,
+}: {
+  server: McpServer;
+  onReconnect?: () => Promise<void>;
+}): JSX.Element {
+  const { name, source, state, tools, error, output } = server;
+  const [refused, setRefused] = useState<string | null>(null);
+  const { kind, label, hint } = STATES[state];
+  const again = state === 'failed' || state === 'idle';
+  return (
+    <li>
+      <div className="mcp-server">
+        <b>{name}</b>
+        <Badge kind={kind}>{t(label)}</Badge>
+        {source === 'plugin' && <span className="muted">{t('from a plugin')}</span>}
+        {tools !== undefined && (
+          <span className="muted">{t('{count} tools', { count: tools })}</span>
+        )}
+        {onReconnect && (again || state === 'connected') && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            aria-label={t(again ? 'Connect {name}' : 'Reconnect {name}', { name })}
+            onClick={() => {
+              setRefused(null);
+              onReconnect().catch((cause: unknown) => setRefused(reasonOf(cause)));
+            }}
+          >
+            {t(again ? 'Connect' : 'Reconnect')}
+          </button>
+        )}
+      </div>
+      {error && <p className="mcp-error">{error}</p>}
+      {refused && (
+        <p className="mcp-error" role="alert">
+          {refused}
+        </p>
+      )}
+      {output && state !== 'connected' && (
+        <details open={state === 'failed'}>
+          <summary>{t('What the server said')}</summary>
+          <pre className="mcp-output">{output}</pre>
+        </details>
+      )}
+      {state === 'untrusted' ? (
+        <p className="muted">
+          {rich('Only this project asks for it. Run {command} in its folder if you trust it.', {
+            command: <code>deepcode trust</code>,
+          })}
+        </p>
+      ) : (
+        hint && <p className="muted">{t(hint)}</p>
+      )}
+    </li>
   );
 }

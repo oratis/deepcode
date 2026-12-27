@@ -532,6 +532,15 @@ also ends what still ran under the old one, at the next turn.
 - What a background task reports is given to the model as a report, not as
   something you said. It can still contain instructions that somebody planted in a
   file; the same rules apply to what the model does with it as to any tool result.
+- MCP servers stay connected between turns too ([how long](mcp.md#how-long-they-stay)).
+  They run outside the sandbox with your rights and your environment. Which ones a
+  session has is worked out again for every message: a server that is no longer in
+  the settings, or whose plugin was switched off, or whose project lost its trust,
+  is ended before the turn begins.
+- A server on this computer that is stopped in the middle of a call is ended with
+  its process group. A remote server is only told to cancel.
+- What a server writes to stderr is shown to you, without terminal codes. It is not
+  given to the model.
 - `limits` is read from user settings only, so a repository cannot raise your token
   budget. It is a limit on cost, not a security boundary.
 - Scheduled jobs are taken under a lock in `~/.deepcode/cron-lock`. Whoever can

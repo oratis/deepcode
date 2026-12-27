@@ -14,6 +14,7 @@ import {
   defaultModel,
   type LoadedSettings,
   type RuntimePayments,
+  type McpConnections,
   type ShellRegistry,
 } from '@deepcode/core';
 import {
@@ -46,6 +47,8 @@ export function createDefaultTurnExecutor(
     payments?: PaymentsFactory;
     /** The shells a session keeps between turns. Without it they end with the turn. */
     shells?: (threadId: string) => ShellRegistry;
+    /** The same for the MCP servers of a session. */
+    mcp?: (threadId: string, cwd: string) => McpConnections;
   } = {},
 ): RuntimeHostExecutor {
   const trustStore = new DirectoryTrustStore({ directory: home });
@@ -88,37 +91,40 @@ export function createDefaultTurnExecutor(
         provider,
         requestApproval: context.requestApproval,
         signal: context.signal,
+        mcp: options.mcp?.(context.threadId, cwd),
         includeReviewRestore: context.reviewAction?.kind === 'revert',
         workspaceVariables: await options.workspaceVariables?.(cwd),
       });
-      const host = new RuntimeHost({
-        profileId,
-        profileLayers,
-        profileStateDirectory: `${home ?? `${homedir()}/.deepcode`}/runtime-generations`,
-        toolExecutionBinding: composition.toolExecutionBinding,
-        engine: configuredEngine(
-          settings,
-          new CredentialsStore({ directory: home, forceFile: options.forceFileCredentials }),
-        ),
-        provider,
-        tools: composition.tools,
-        cwd,
-        mode: effectiveMode,
-        permissions: effectivePermissions(settings.permissions),
-        hooks: composition.hooks,
-        autoMode: settings.autoMode,
-        sandboxConfig: withAdditionalWritableDirs(
-          settings.sandbox,
-          settings.permissions?.additionalDirectories,
-          cwd,
-        ),
-        pluginDirs: composition.pluginDirs,
-        limits: settings.limits,
-        payments: options.payments?.(loaded, home ?? `${homedir()}/.deepcode`),
-      });
+      let host: RuntimeHost;
       try {
+        host = new RuntimeHost({
+          profileId,
+          profileLayers,
+          profileStateDirectory: `${home ?? `${homedir()}/.deepcode`}/runtime-generations`,
+          toolExecutionBinding: composition.toolExecutionBinding,
+          engine: configuredEngine(
+            settings,
+            new CredentialsStore({ directory: home, forceFile: options.forceFileCredentials }),
+          ),
+          provider,
+          tools: composition.tools,
+          cwd,
+          mode: effectiveMode,
+          permissions: effectivePermissions(settings.permissions),
+          hooks: composition.hooks,
+          autoMode: settings.autoMode,
+          sandboxConfig: withAdditionalWritableDirs(
+            settings.sandbox,
+            settings.permissions?.additionalDirectories,
+            cwd,
+          ),
+          pluginDirs: composition.pluginDirs,
+          limits: settings.limits,
+          payments: options.payments?.(loaded, home ?? `${homedir()}/.deepcode`),
+        });
         await host.bootstrap.start();
       } catch (error) {
+        // Its plugins and MCP servers run already.
         await composition.close();
         throw error;
       }

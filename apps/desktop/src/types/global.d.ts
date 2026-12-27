@@ -4,6 +4,9 @@
 import type {
   AttentionListResult,
   ConfigDiagnosticsResult,
+  McpListParams,
+  McpReconnectParams,
+  McpServer,
   SessionShell,
   ShellsCloseParams,
   UsageSummaryResult,
@@ -33,13 +36,6 @@ export interface PluginRow {
   sourceHash: string;
   trustedBy: 'user' | 'marketplace' | 'official';
   contributedHookEvents: string[];
-}
-
-export interface McpServerRow {
-  name: string;
-  status: 'connected' | 'failed' | 'disabled';
-  toolCount?: number;
-  error?: string;
 }
 
 export interface SkillRow {
@@ -111,7 +107,10 @@ export interface DeepCodeAPI {
     setEnabled: (args: { name: string; enabled: boolean }) => Promise<boolean>;
   };
   mcp: {
-    list: () => Promise<McpServerRow[]>;
+    /** Of a session, or of a folder before it has one. */
+    list: (args: McpListParams) => Promise<McpServer[]>;
+    /** Resolves once it is under way. */
+    reconnect: (args: McpReconnectParams) => Promise<void>;
   };
   skills: {
     list: () => Promise<SkillRow[]>;

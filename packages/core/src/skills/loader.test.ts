@@ -109,6 +109,30 @@ describe('loadSkills', () => {
     expect(skills).toHaveLength(0);
   });
 
+  it('takes the first of the same name: built-in, user, Claude Code, project', async () => {
+    const builtinDir = join(home, 'builtin');
+    const places = {
+      builtin: builtinDir,
+      user: join(home, '.deepcode', 'skills'),
+      claude: join(home, '.claude', 'skills'),
+      project: join(cwd, '.deepcode', 'skills'),
+    };
+    const found = async (): Promise<string> => {
+      const skills = await loadSkills({ cwd, home, builtinDir });
+      expect(skills).toHaveLength(1);
+      return skills[0]!.frontmatter.description;
+    };
+    for (const [place, folder] of Object.entries(places).reverse()) {
+      await writeSkill(folder, 'same', { name: 'same', description: place });
+      expect(await found()).toBe(place);
+    }
+    // One of a plugin goes by the name of the plugin too, so both are there.
+    const plugin = join(home, 'plugins', 'extra');
+    await writeSkill(join(plugin, 'skills'), 'same', { name: 'same', description: 'plugin' });
+    const all = await loadSkills({ cwd, home, builtinDir, pluginDirs: [plugin] });
+    expect(all.map(({ qualifiedName }) => qualifiedName)).toEqual(['same', 'extra:same']);
+  });
+
   it('qualifies plugin skills with plugin name', async () => {
     const plugDir = await mkdtemp(join(tmpdir(), 'dc-plugin-'));
     await writeSkill(join(plugDir, 'skills'), 'plug-skill', {
