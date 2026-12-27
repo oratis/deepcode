@@ -73,6 +73,7 @@ decreasing order of operator severity:
 | 10  | User cannot audit or undo what the agent wrote                                 | Mitigated        | Change ledger + `deepcode ledger rollback` through the apply ceremony                                                      |
 | 11  | An MCP peer calls DeepCode's own tools without any policy                      | Mitigated        | `mcp serve` routes every call through `ToolExecutionService`; `ask` is refused (see below)                                 |
 | 12  | A server, a repository or the model spends the user's money                    | Partly mitigated | Payment broker: user-layer settings, per-payment approval, limits (see below); Bash can still run the signer               |
+| 13  | An agent uses another session for what it may not do itself, or without end    | Mitigated        | A message begins a turn in `default` mode, is marked as not the user's, and has limits ([guide](session-messages.md))      |
 
 ### `deepcode mcp serve` runs with nobody attached
 

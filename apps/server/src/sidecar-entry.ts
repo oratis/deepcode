@@ -8,6 +8,7 @@ import { ChangeRequests } from './change-requests.js';
 import { PluginRequests } from './plugin-requests.js';
 import { RewindRequests } from './rewind-requests.js';
 import { runAppServer } from './run.js';
+import { SessionMessages } from './session-messages.js';
 import { SessionShells } from './session-shells.js';
 import { usageSummary } from './usage-summary.js';
 import { WorkspaceRequests } from './workspace-requests.js';
@@ -24,6 +25,7 @@ runAppServer({
   changes: new ChangeRequests(new ChangeManager(home)),
   rewind: RewindRequests,
   shells: SessionShells,
+  messages: SessionMessages,
   plugins: new PluginRequests(home),
   attention: AttentionQueue,
   usage: usageSummary,

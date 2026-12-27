@@ -554,12 +554,21 @@ describe('conversations', () => {
     const thread = stored('completed');
     const turns = Array.from({ length: 60 }, (_, n) => ({
       ...thread.turns[0]!,
-      ...{ id: `t${n}`, items: [item(`i${n}`, 'user_message', { text: `Message ${n}` })] },
+      ...{
+        id: `t${n}`,
+        items: [
+          item(`i${n}`, 'user_message', { text: `Message ${n}`, ...(n === 12 && { from: {} }) }),
+        ],
+      },
     }));
     await s.panel.open(async () => ({ ...thread, turns }));
     const texts = s.messages.flatMap((m) => (m.kind === 'message' ? [m.text] : []));
-    expect(texts).toHaveLength(51);
-    expect(texts.slice(0, 2)).toEqual(['10 earlier turns are not shown here.', 'Message 10']);
+    expect(texts).toHaveLength(52);
+    expect(texts.slice(0, 5)).toEqual([
+      '10 earlier turns are not shown here.',
+      ...['Message 10', 'Message 11'],
+      ...['Written by the agent of another session:', 'Message 12'],
+    ]);
   });
 
   it('sends nothing while one is read, and does not switch during a turn', async () => {

@@ -363,6 +363,20 @@ export async function findRepository(
   };
 }
 
+/**
+ * Every checkout of the repository that `folder` is in. Just the folder itself
+ * if it is in none.
+ */
+export async function repositoryFolders(folder: string): Promise<string[]> {
+  const cwd = await realpath(folder).catch(() => resolve(folder));
+  const list = await gitOr('', cwd, ['worktree', 'list', '--porcelain']);
+  const folders = list
+    .split('\n')
+    .filter((line) => line.startsWith('worktree '))
+    .map((line) => line.slice('worktree '.length));
+  return folders.length ? folders : [cwd];
+}
+
 async function resolveCommit(cwd: string, ref: string): Promise<string> {
   const commit = ref.startsWith('-')
     ? ''

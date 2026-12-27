@@ -1098,6 +1098,16 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
       if (!turn) throw new Error(`No active fixture turn in ${threadId}`);
       await endTurn(turn, status);
     },
+    /** The agent of another session writes to one, which begins a turn there. */
+    async message({ to, from, text }: { to: string; from: string; text: string }) {
+      const { title } = threadRecord(from);
+      const turn = newTurn('turn', to);
+      const origin = { threadId: from, turnId: 'theirs', title, root: 'theirs', hop: 1 };
+      turn.items.push(item('user_message', { text, mode: 'default', from: origin }));
+      latestThreadId = to;
+      await sendEvent({ type: 'turn.started', threadId: to, turn });
+      await say(turn, 'I look into it.');
+    },
     /** The agent, or anybody else, writes to a file. */
     editFile(path: string) {
       rewind.edited.add(path);

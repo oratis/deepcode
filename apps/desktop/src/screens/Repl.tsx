@@ -86,6 +86,8 @@ interface ReplScreenProps {
   onClear: () => void;
   /** Open a file (from a tool card's "preview" affordance) in the file panel. */
   onOpenFile?: (path: string) => void;
+  /** Go to the session that a message came from. */
+  onOpenSession?: (threadId: string) => void;
 }
 
 // ─── Types ────────────────────────────────────────────────────────────
@@ -107,6 +109,7 @@ export function ReplScreen({
   onNavigate,
   onClear,
   onOpenFile,
+  onOpenSession,
 }: ReplScreenProps): JSX.Element {
   const conversation = useConversation(store, key);
   const { messages, busy, cancelling, activeTurnId, contextTokens, spent, model, mode, effort } =
@@ -569,7 +572,9 @@ export function ReplScreen({
             </div>
           </div>
         )}
-        {messages.map((m, i) => renderMessage(m, i, i === activeAssistantIdx, rewind, onOpenFile))}
+        {messages.map((m, i) =>
+          renderMessage(m, i, i === activeAssistantIdx, rewind, onOpenFile, onOpenSession),
+        )}
         {rewind && rewound && (
           <RewoundNotice
             key={rewound.at}
@@ -905,9 +910,11 @@ function renderMessage(
   isActive: boolean,
   rewind: RewindControls | undefined,
   onOpenFile?: (path: string) => void,
+  onOpenSession?: (threadId: string) => void,
 ): JSX.Element | null {
   if (m.role === 'user') {
-    return <UserMessage key={i} text={m.text} turnId={m.turnId} controls={rewind} />;
+    const { text, turnId, from } = m;
+    return <UserMessage key={i} {...{ text, turnId, from, onOpenSession }} controls={rewind} />;
   }
   if (m.role === 'system') {
     // One-liners are a thin centred hint. Command output (/help, /diff, /cost)

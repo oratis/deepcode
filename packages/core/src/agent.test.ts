@@ -592,6 +592,28 @@ describe('runAgent', () => {
     }
   });
 
+  it('does not let a sub-agent write to other sessions', async () => {
+    const tools = new ToolRegistry();
+    const execute = vi.fn(async () => ({ content: 'sent' }));
+    for (const name of ['SessionSend', 'SessionList']) {
+      const definition = { name, description: '', inputSchema: { type: 'object' as const } };
+      tools.register({ name, definition, execute });
+    }
+    const provider = new MockProvider([
+      toolUse('', { type: 'tool_use', id: 't', name: 'Task', input: { prompt: 'help' } }),
+      toolUse('', { type: 'tool_use', id: 's', name: 'SessionSend', input: {} }),
+      endTurn('could not'),
+      endTurn('done'),
+    ]);
+    const { tools: _all, ...rest } = { provider, tools, model: 'deepseek-chat', cwd };
+    await runAgent({ ...rest, tools, systemPrompt: '', userMessage: 'go' });
+    const offered = provider.received.map(({ tools }) => tools.map(({ name }) => name));
+    expect(offered[0]).toContain('SessionSend');
+    expect(offered[1]).not.toContain('SessionSend');
+    expect(offered[1]).not.toContain('SessionList');
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it('does not auto-compact on cumulative usage when each turn is below threshold', async () => {
     // Regression: shouldCompact must use the *current* turn's input tokens, not
     // the cumulative sum across turns. contextWindow 100, threshold 0.8 → trigger

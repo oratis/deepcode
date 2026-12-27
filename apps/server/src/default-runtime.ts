@@ -25,6 +25,7 @@ import { SessionManager } from '@deepcode/core/sessions';
 
 import { ClaudeSdkEngine } from './engines/claude-sdk.js';
 import { RuntimeHostExecutor } from './runtime-executor.js';
+import type { SessionMessages } from './session-messages.js';
 import { withWorkspaceVariables, workspacePrompt } from './workspace-tools.js';
 
 /** Clients of the app-server show findings next to the lines they are about. */
@@ -57,6 +58,8 @@ export function createDefaultTurnExecutor(
     mcpServers?: (threadId: string) => Record<string, McpServerConfig> | undefined;
     /** Tools that the client has no way to serve. Read for each turn. */
     deniedTools?: () => string[];
+    /** Gives agents the tools to write to other sessions. */
+    messages?: SessionMessages;
     /** The folder with the skills that ship with DeepCode, if this host has it. */
     builtinSkills?: string;
   } = {},
@@ -87,22 +90,28 @@ export function createDefaultTurnExecutor(
       const tools = variables
         ? withWorkspaceVariables(BUILTIN_TOOLS, variables, settings.sandbox?.excludedCommands)
         : BUILTIN_TOOLS;
+      const running = context.modeExplicit ? mode : (settings.permissions?.defaultMode ?? mode);
+      const { threadId, turnId, input, signal } = context;
+      const messages = options.messages;
       const runtime = await openRuntime({
         ...{ cwd, directory: home, config, provider },
         engines: [new ClaudeSdkEngine({ settings, store })],
-        mode: context.modeExplicit ? mode : (settings.permissions?.defaultMode ?? mode),
-        tools:
-          context.reviewAction?.kind === 'revert' ? [...tools, RestoreReviewActionTool] : tools,
+        mode: running,
+        tools: [
+          ...tools,
+          ...(context.reviewAction?.kind === 'revert' ? [RestoreReviewActionTool] : []),
+          ...(messages?.tools({ threadId, turnId, cwd, mode: running, signal, input }) ?? []),
+        ],
         prompt: [
           `${DEFAULT_SYSTEM_PROMPT} ${REVIEW_PROMPT}`,
           ...(variables ? [workspacePrompt(variables)] : []),
         ].join('\n\n'),
         builtinSkills: options.builtinSkills,
-        mcp: options.mcp?.(context.threadId, cwd),
-        mcpServers: options.mcpServers?.(context.threadId),
+        mcp: options.mcp?.(threadId, cwd),
+        mcpServers: options.mcpServers?.(threadId),
         deniedTools: options.deniedTools?.(),
         payments: options.payments?.(loaded, directory),
-        signal: context.signal,
+        signal,
       });
       return {
         host: runtime.host,
@@ -113,6 +122,7 @@ export function createDefaultTurnExecutor(
         contextWindow: (model) => provider.contextWindow(model),
         diagnostics: runtime.diagnostics,
         prepareUserMessage: runtime.withResources,
+        describe: messages && ((tool, call) => messages.describe(tool, call)),
         // The rules of a directory that isn't trusted are not read, and a rule
         // for all projects would let that directory decide what a command does.
         // As the CLI does: the turn is over and it is up to the user again.

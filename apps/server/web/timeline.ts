@@ -2,7 +2,12 @@
 // still shows, as what it is: a newer server must not lose text here.
 
 import { readResultCard, type ResultCard } from '@deepcode/core/dist/tools/presentation.js';
-import type { ProtocolEvent, ThreadSnapshot } from '@deepcode/protocol';
+import {
+  messageOrigin,
+  type MessageOrigin,
+  type ProtocolEvent,
+  type ThreadSnapshot,
+} from '@deepcode/protocol';
 
 interface Result {
   content: string;
@@ -12,7 +17,9 @@ interface Result {
 }
 
 export type Entry =
-  | { kind: 'user' | 'assistant' | 'thinking' | 'error'; text: string }
+  | { kind: 'assistant' | 'thinking' | 'error'; text: string }
+  /** `from`: the session whose agent wrote it, if the user did not. */
+  | { kind: 'user'; text: string; from?: MessageOrigin }
   | { kind: 'note'; note: 'summary' | 'pruned' }
   | {
       kind: 'tool';
@@ -34,10 +41,12 @@ export function fromThread(thread: ThreadSnapshot): Entry[] {
 
 function add(entries: Entry[], type: string, payload: Record<string, unknown>): Entry[] {
   switch (type) {
-    case 'user_message':
-      return typeof payload.text === 'string' && payload.text
-        ? [...entries, { kind: 'user', text: payload.text }]
-        : entries;
+    case 'user_message': {
+      const { text } = payload;
+      if (typeof text !== 'string' || !text) return entries;
+      const from = messageOrigin(payload);
+      return [...entries, { kind: 'user', text, ...(from && { from }) }];
+    }
     case 'assistant_message':
     case 'tool_result': {
       const { content } = (payload.message ?? {}) as { content?: unknown };

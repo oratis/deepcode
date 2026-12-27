@@ -12,6 +12,22 @@ const stored = (...items: Array<[type: string, payload: Record<string, unknown>]
     turns: [{ items: items.map(([type, payload]) => ({ type, payload })) }],
   } as unknown as ThreadSnapshot);
 
+describe('a message', () => {
+  it('of another session says so', () => {
+    const from = { threadId: 'a', turnId: 'b', title: 'Client', root: 'b', hop: 1 };
+    const payload = { text: 'What now?', from };
+    const entry = { kind: 'user', text: 'What now?', from };
+    expect(stored(['user_message', payload])).toEqual([entry]);
+    expect(
+      play({ type: 'turn.started', turn: { items: [{ type: 'user_message', payload }] } }),
+    ).toEqual([entry]);
+    // Damaged: better the user's than nobody's.
+    expect(stored(['user_message', { text: 'Hi', from: { threadId: 7 } }])).toEqual([
+      { kind: 'user', text: 'Hi' },
+    ]);
+  });
+});
+
 describe('a running turn', () => {
   it('joins what is written, and closes the call that a result is for', () => {
     const input = { command: 'npm test' };

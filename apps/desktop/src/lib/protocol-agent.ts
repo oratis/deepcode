@@ -1,4 +1,5 @@
 import {
+  messageOrigin,
   turnIdOf,
   type AttentionListResult,
   type ConfigDiagnosticsResult,
@@ -485,9 +486,15 @@ export class DesktopProtocolAgent {
   private project(event: TurnEvent): void {
     const { threadId } = event;
     switch (event.type) {
-      case 'turn.started':
-        this.emit({ kind: 'event', threadId, turnId: event.turn.id, type: 'turn_started' });
+      case 'turn.started': {
+        const input = event.turn.items[0]?.payload;
+        const from = messageOrigin(input);
+        this.emit({
+          ...{ kind: 'event', threadId, turnId: event.turn.id, type: 'turn_started' },
+          ...(from && { text: String(input?.text ?? ''), from }),
+        });
         break;
+      }
       case 'turn.steered':
         this.emit({
           kind: 'event',

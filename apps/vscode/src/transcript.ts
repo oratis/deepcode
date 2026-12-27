@@ -18,8 +18,11 @@ export function transcriptOf(thread: ThreadSnapshot): ChatPanelMessage[] {
   for (const { id: turnId, status, items } of turns) {
     const open = new Set<string>();
     for (const { id, type, payload } of items) {
-      if (type === 'user_message') say(id, 'user', String(payload.text ?? ''));
-      else if (type === 'assistant_message') {
+      if (type === 'user_message') {
+        // An agent wrote it, not the user.
+        if (payload.from) say(`${id}:from`, 'notice', 'Written by the agent of another session:');
+        say(id, 'user', String(payload.text ?? ''));
+      } else if (type === 'assistant_message') {
         say(id, 'assistant', assistantText(payload));
         for (const block of blocks(payload)) {
           if (block.type !== 'tool_use') continue;

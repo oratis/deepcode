@@ -594,6 +594,8 @@ export const zh = {
   'Agent question': '智能体的提问',
   YO: '你',
   You: '你',
+  'Another session': '另一个会话',
+  'Written by the agent of another session:': '由另一个会话的代理所写：',
   thinking: '思考',
   '1 line': '1 行',
   '{lines} lines': '{lines} 行',

@@ -545,6 +545,7 @@ export {
   PORT_BLOCK,
   enterWorkspace,
   findRepository,
+  repositoryFolders,
   workspaceVariables,
   reviewSetup,
   approveSetup,

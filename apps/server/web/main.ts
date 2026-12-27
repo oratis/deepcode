@@ -469,9 +469,21 @@ function summaryOf(item: AttentionItem): string {
 
 function drawEntry(entry: Entry): HTMLElement {
   switch (entry.kind) {
-    case 'user':
+    case 'user': {
+      const { from } = entry;
+      const origin =
+        from &&
+        h(
+          'div',
+          { className: 'from' },
+          t('Written by the agent of another session:'),
+          ' ',
+          button(from.title, () => go(from.threadId), 'link'),
+        );
+      return h('div', { className: 'entry user' }, origin, entry.text);
+    }
     case 'assistant':
-      return h('div', { className: `entry ${entry.kind}` }, entry.text);
+      return h('div', { className: 'entry assistant' }, entry.text);
     case 'error':
       return h('div', { className: 'entry error' }, entry.text);
     case 'thinking':

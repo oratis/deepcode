@@ -888,6 +888,30 @@ describe('opening a session', () => {
     expect(spoken(store.active())).toBe('storedwritten in a terminal');
   });
 
+  it('shows what another session wrote, and keeps it out of the composer', async () => {
+    const a = await run('A', 'one');
+    server.end('A', 'completed', 'first reply');
+    const from = { threadId: 'B', turnId: 'b', title: 'The other', root: 'b', hop: 1 };
+    const turn = server.begin('A', { text: 'What now?', mode: 'default', from });
+    server.say('A', turn.id, 'This now.');
+    expect(store.active()).toMatchObject({ busy: true, activeTurnId: turn.id });
+    expect(store.active()!.messages.at(-2)).toEqual({
+      ...{ role: 'user', text: 'What now?', turnId: turn.id, from },
+    });
+    server.end('A', 'completed', 'This now.');
+    expect(asked(store.active())).toEqual(['one', 'What now?']);
+
+    // Going back to before it does not make it something the user wants to say.
+    const thread = server.threads.get('A')!;
+    server.on['rewind/apply'] = () => ({
+      thread: { ...structuredClone(thread), turns: structuredClone(thread.turns.slice(0, 1)) },
+      files: [],
+    });
+    await store.rewind(a.key, { turnId: turn.id, turns: [turn.id], files: [] });
+    expect(store.active()).toMatchObject({ draft: '' });
+    expect(asked(store.active())).toEqual(['one']);
+  });
+
   it('joins a running turn after a reload and completes its transcript at the end', async () => {
     const turn = server.begin('A');
     server.say('A', turn.id, 'said before the reload. ');
@@ -1033,10 +1057,14 @@ describe('the mode a session reopens in', () => {
 
   it('takes the last turn’s mode when nothing was chosen since', async () => {
     const plan = userMessage({ text: 'from another window', mode: 'plan' });
+    const from = { threadId: 'B', turnId: 'b', title: 'The other', root: 'b', hop: 1 };
+    const message = userMessage({ text: 'from another session', mode: 'default', from });
     server.threads.get('A')!.turns.push(
       { id: 't1', threadId: 'A', status: 'completed', startedAt: '', items: [plan] },
       // A review action carries no mode of its own.
       { id: 't2', threadId: 'A', status: 'completed', startedAt: '', items: [] },
+      // The user did not choose what a message of another session runs in.
+      { id: 't2b', threadId: 'A', status: 'completed', startedAt: '', items: [message] },
     );
     const { key, mode } = await reopen('A', { mode: 'acceptEdits' });
     expect(mode).toBe('plan');

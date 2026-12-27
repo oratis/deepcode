@@ -11,6 +11,7 @@ import type { AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
 import type { PluginRequests } from './plugin-requests.js';
 import type { RewindRequests } from './rewind-requests.js';
+import type { SessionMessages } from './session-messages.js';
 import type { SessionShells } from './session-shells.js';
 import type { usageSummary } from './usage-summary.js';
 import { capabilitiesFor } from './capabilities.js';
@@ -48,6 +49,11 @@ export interface AppServerParts {
    * may install a plugin decides what runs on this computer.
    */
   plugins?: PluginRequests;
+  /**
+   * Pass `SessionMessages` to let agents write to other sessions. Only for a
+   * host whose client shows a turn that nobody began there.
+   */
+  messages?: typeof SessionMessages;
   /** Pass `AttentionQueue` to serve `attention/*`. Editors have no screen for it either. */
   attention?: typeof AttentionQueue;
   /** Pass `usageSummary` to serve `usage/summary`. */
@@ -105,6 +111,7 @@ export function createAppServer(
   const mcp = new SessionMcp(options.home, (threadId) =>
     publish({ type: 'mcp.changed', threadId }),
   );
+  const messages = options.messages && new options.messages();
   const server = new AppServer({
     executor:
       options.executor ??
@@ -118,6 +125,7 @@ export function createAppServer(
         mcp: (threadId, cwd) => mcp.of(threadId, cwd),
         mcpServers: (threadId) => mcp.offered(threadId),
         deniedTools: options.deniedTools,
+        messages,
       }),
     store,
     configDiagnostics: diagnosticsFor,
@@ -138,6 +146,7 @@ export function createAppServer(
     shells,
     mcp,
     plugins: options.plugins,
+    messages,
     attention: options.attention,
     usage: summarize && (async () => summarize(await store.recorded())),
     enterWorkspace: (cwd) => enterWorkspace(options.home, cwd),
