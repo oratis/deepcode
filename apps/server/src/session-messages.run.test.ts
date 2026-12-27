@@ -24,6 +24,7 @@ let root: string;
 let cwd: string;
 let model: Server;
 let app: AppServer;
+let flush: () => Promise<void>;
 let events: ProtocolEvent[];
 /** Gets what the model got, and says what it answers. */
 let answer: (asked: Asked) => Reply;
@@ -66,13 +67,14 @@ beforeEach(async () => {
     JSON.stringify({ apiKey: 'sk-test', baseURL: `http://127.0.0.1:${port}/v1` }),
   );
   events = [];
-  app = createAppServer(
+  ({ server: app, flush } = createAppServer(
     { home, profileId: 'desktop', forceFileCredentials: true, messages: SessionMessages },
     (event) => events.push(event),
-  ).server;
+  ));
 });
 afterEach(async () => {
   await app.shutdown();
+  await flush();
   vi.unstubAllEnvs();
   await new Promise((done) => model.close(done));
   await rm(root, { recursive: true, force: true });
