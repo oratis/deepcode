@@ -17,6 +17,8 @@ const home = join(temporary, 'home');
 const workspace = join(temporary, 'workspace');
 const install = join(temporary, 'install');
 const environment = { HOME: home, PATH: '', DEEPCODE_HOME: join(home, '.deepcode') };
+const compiler = createRequire(import.meta.url).resolve('typescript/bin/tsc');
+const strict = '--strict --noUncheckedIndexedAccess --target es2022 --module nodenext'.split(' ');
 try {
   await Promise.all([home, workspace, install].map((path) => mkdir(path)));
   await writeFile(join(install, 'package.json'), '{"private":true}\n');
@@ -127,6 +129,7 @@ try {
   await webJourney(bin);
   await acpJourney(bin);
   await sdkJourney();
+  await pluginJourney(run);
 
   const settings = join(temporary, 'sdk-settings.json');
   await writeFile(settings, JSON.stringify({ engine: 'claude-sdk' }));
@@ -237,6 +240,27 @@ async function webJourney(bin) {
   }
 }
 
+/** Node in the folder that has the package, without anything else to find. */
+function node(args) {
+  return execFileSync(process.execPath, args, {
+    cwd: install,
+    env: { ...environment, PATH: '/usr/bin:/bin' },
+    encoding: 'utf8',
+    timeout: 60_000,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+}
+
+/** What `plugins new` writes has to pass the types of the package, and run. */
+async function pluginJourney(run) {
+  const folder = join(install, 'word-tools');
+  run(['plugins', 'new', folder]);
+  node([compiler, ...strict, '--allowJs', '--checkJs', '--noEmit', join(folder, 'index.js')]);
+  await writeFile(join(workspace, 'three.md'), 'three words here');
+  const input = JSON.stringify({ file: 'three.md' });
+  assert.equal(run(['plugins', 'test', folder, 'count_words', input]), 'three.md has 3 words.\n');
+}
+
 async function sdkJourney() {
   await writeFile(
     join(install, 'consumer.mts'),
@@ -257,18 +281,8 @@ if (status !== 'failed') throw new Error(\`Without a key a turn is \${status}\`)
 console.log('done');
 `,
   );
-  const compiler = createRequire(import.meta.url).resolve('typescript/bin/tsc');
-  const settings = '--strict --noUncheckedIndexedAccess --target es2022 --module nodenext';
-  const node = (args) =>
-    execFileSync(process.execPath, args, {
-      cwd: install,
-      env: { ...environment, PATH: '/usr/bin:/bin' },
-      encoding: 'utf8',
-      timeout: 60_000,
-      stdio: ['ignore', 'pipe', 'inherit'],
-    });
   const roots = join(cliRoot, 'node_modules/@types');
-  node([compiler, ...settings.split(' '), '--typeRoots', roots, '--types', 'node', 'consumer.mts']);
+  node([compiler, ...strict, '--typeRoots', roots, '--types', 'node', 'consumer.mts']);
   assert.equal(node(['consumer.mjs', workspace, environment.DEEPCODE_HOME]), 'done\n');
 }
 

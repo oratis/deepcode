@@ -35,6 +35,7 @@ import {
   readPermissions,
   type PluginPermission,
 } from './permissions.js';
+import { pluginToolName } from './runtime/program.js';
 import { compareVersions, inVersionRange } from './versions.js';
 
 /** Far above any real plugin: it is about a folder chosen by mistake. */
@@ -93,6 +94,8 @@ export async function preparePlugin(
     await copyPlugin(await fetched.into(join(staging, 'fetched')), files);
     const manifest = await readManifest(files);
     checkManifest(manifest, options.version);
+    if (manifest.contributes?.tools?.length && !(await exists(join(files, 'index.js'))))
+      throw new Error('plugin.json lists tools, but there is no index.js to run them');
     const hashes = await hashFiles(files);
     const permissions = await readPermissions(files, manifest);
     const before = await installedNow(root, home, directory, manifest.name);
@@ -379,7 +382,21 @@ function checkManifest(manifest: PluginManifest, version?: string): void {
   )
     wrong(`"permissions" can list ${PLUGIN_REQUESTS.map((name) => `"${name}"`).join(', ')}`);
   if (!isRecord(contributes)) wrong('"contributes" must be an object');
-  const { hooks = {}, mcpServers = {} } = contributes;
+  const { tools = [], hooks = {}, mcpServers = {} } = contributes;
+  if (!Array.isArray(tools)) wrong('"contributes.tools" must be a list');
+  const names = new Set<string>();
+  for (const tool of tools) {
+    if (!isRecord(tool) || !/^[a-z][a-z0-9_-]*$/i.test(String(tool.name)))
+      wrong('a tool needs a "name" of letters, digits, "_" and "-"');
+    const name = pluginToolName(manifest.name, tool.name);
+    if (name.length > 64) wrong(`the name of the tool "${tool.name}" is too long`);
+    if (names.has(name)) wrong(`there are two tools named "${tool.name}"`);
+    names.add(name);
+    if (typeof tool.description !== 'string' || !tool.description)
+      wrong(`the tool "${tool.name}" needs a "description"`);
+    if (tool.inputSchema !== undefined && tool.inputSchema?.type !== 'object')
+      wrong(`"inputSchema" of the tool "${tool.name}" must have the type "object"`);
+  }
   if (!isRecord(hooks)) wrong('"contributes.hooks" must be an object');
   for (const [event, matchers] of Object.entries(hooks)) {
     if (!HOOK_EVENTS.includes(event)) wrong(`there is no hook event "${event}"`);

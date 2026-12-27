@@ -71,6 +71,8 @@ const manifest = {
   exports: {
     '.': './dist/cli.js',
     './sdk': { types: './dist/sdk.d.ts', default: './dist/sdk.js' },
+    // For who writes a plugin. Types only: a plugin runs without the package.
+    './plugin': { types: './dist/plugin.d.ts' },
     // As before there were exports.
     './*': './*',
   },
@@ -140,6 +142,7 @@ async function sdkTypes() {
   const protocol = join(root, 'packages/protocol/dist');
   await mkdir(join(staging, 'dist/protocol'));
   await write(join(root, 'apps/server/dist/sdk.d.ts'), 'sdk.d.ts');
+  await write(join(root, 'packages/core/dist/plugins/author.d.ts'), 'plugin.d.ts');
   for (const file of await readdir(protocol))
     if (file.endsWith('.d.ts')) await write(join(protocol, file), `protocol/${file}`);
 }

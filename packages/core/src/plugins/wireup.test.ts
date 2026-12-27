@@ -284,6 +284,21 @@ describe('external command hook protocol through real Bash', () => {
     }
   });
 
+  it('knows where the files of the plugin are', async () => {
+    const context = await fixture(`echo "$DEEPCODE_PLUGIN_ROOT" >&2; exit 7`);
+    try {
+      const { stderr } = await context.hooks.dispatch({
+        event: 'PreToolUse',
+        cwd: home,
+        triggeredAt: '',
+        payload: { tool: 'Write' },
+      });
+      expect(stderr).toContain(join(pluginsDir(home), 'command-hook'));
+    } finally {
+      await context.close();
+    }
+  });
+
   it('keeps stderr separate from a successful JSON stdout decision', async () => {
     const context = await fixture(
       `printf '%s' '{"decision":"allow"}'; printf '%s' '{"decision":"deny"}' >&2`,

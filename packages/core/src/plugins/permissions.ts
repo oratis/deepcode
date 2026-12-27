@@ -13,7 +13,7 @@ export const PLUGIN_REQUESTS = ['read', 'write', 'run', 'fetch'] as const;
 export type PluginRequest = (typeof PLUGIN_REQUESTS)[number];
 
 export interface PluginPermission {
-  kind: 'program' | 'request' | 'hook' | 'server' | 'skill' | 'agent' | 'command';
+  kind: 'program' | 'request' | 'tool' | 'hook' | 'server' | 'skill' | 'agent' | 'command';
   /** Which one, in full: two are the same permission only if this is the same. */
   value: string;
 }
@@ -24,6 +24,8 @@ export function describePermission({ kind, value }: PluginPermission): string {
       return `Runs its own program (${value}), without direct access to your files and the network`;
     case 'request':
       return `The program can ask to ${REQUEST_TEXT[value as PluginRequest] ?? value}`;
+    case 'tool':
+      return `Gives the model the tool ${value}, run by its program`;
     case 'hook':
       return `Runs on ${value}`;
     case 'server':
@@ -58,6 +60,7 @@ export async function readPermissions(
     add('program', 'index.js');
     for (const request of pluginRequests(manifest)) add('request', request);
   }
+  for (const { name } of manifest.contributes?.tools ?? []) add('tool', name);
   for (const [event, matchers] of Object.entries(manifest.contributes?.hooks ?? {}))
     for (const { matcher, hooks } of matchers as Array<{ matcher?: string; hooks: unknown[] }>)
       for (const handler of hooks)

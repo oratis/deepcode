@@ -1,4 +1,5 @@
 // External plugin code is isolated by default and talks only through a revocable broker.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -8,9 +9,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { SandboxConfig } from '../../config/types.js';
 import type { InstalledPlugin } from '../manifest.js';
 import { pluginRequests, type PluginRequest } from '../permissions.js';
-import type { ToolHandler } from '../../types.js';
 import type { PluginCapabilityBridge } from '../wireup.js';
 import { pluginSpawnPlan } from './isolation.js';
+import { TOOL_HOST } from './tool-host.js';
 
 export interface RpcRequest {
   id: string;
@@ -28,6 +29,15 @@ export interface PluginSubprocessOpts {
   host: PluginCapabilityBridge;
   /** Default isolation; only explicit danger-full-access / enabled:false opts out. */
   sandbox?: SandboxConfig;
+  /** Run the tools it exports. Without this, the program speaks the protocol itself. */
+  tools?: boolean;
+}
+/** A tool that runs. Its requests count as made by it, and end with it. */
+interface ToolCall {
+  signal: AbortSignal;
+  /** Runs something as if the tool had done it: the same turn, mode and caller. */
+  within: <T>(work: () => T) => T;
+  requests: Set<Promise<void>>;
 }
 const FRAME_LIMIT = 1024 * 1024;
 const REQUEST_LIMIT = 64;
@@ -35,6 +45,8 @@ const STARTUP_MS = 5_000;
 /** A module that takes longer to load than this is taken to be at work. */
 const LOAD_MS = 2_000;
 const CLEANUP_MS = 1_500;
+/** For a tool that was cancelled to end by itself. */
+const CANCEL_MS = 300;
 const READY = '__deepcode_ready__';
 const LOADED = '__deepcode_loaded__';
 const BOOTSTRAP = `const tell=(id,rest)=>process.stdout.write(JSON.stringify({id,...rest})+'\\n');
@@ -57,6 +69,7 @@ export class PluginSubprocess {
     { resolve: (r: unknown) => void; reject: (e: Error) => void }
   >();
   private readonly inbound = new Set<Promise<void>>();
+  private readonly calls = new Map<string, ToolCall>();
   private buffer = '';
   private nextId = 1;
   private alive = false;
@@ -91,8 +104,9 @@ export class PluginSubprocess {
           ...plan.args,
           '--input-type=commonjs',
           '-e',
-          BOOTSTRAP,
+          this.opts.tools ? TOOL_HOST : BOOTSTRAP,
           resolve(this.opts.plugin.path, 'index.js'),
+          ...(this.opts.tools ? toolNames(this.opts.plugin) : []),
         ],
         {
           stdio: ['pipe', 'pipe', 'pipe'],
@@ -219,8 +233,56 @@ export class PluginSubprocess {
       signal?.removeEventListener('abort', abort);
     }
   }
-  toolHandlers(): ToolHandler[] {
-    return [];
+  /**
+   * Call a tool of the program. Resolves when it has ended and nothing it asked
+   * for is still under way. A cancelled one gets a moment to end; then the whole
+   * process is stopped.
+   */
+  async callTool(
+    name: string,
+    input: Record<string, unknown>,
+    { signal, cwd }: { signal?: AbortSignal; cwd?: string } = {},
+  ): Promise<unknown> {
+    signal?.throwIfAborted();
+    if (!this.child || !this.alive) throw new Error('plugin not running');
+    if (this.pendingRequests.size >= REQUEST_LIMIT)
+      throw new Error('plugin request limit exceeded');
+    const id = `call-${this.nextId++}`;
+    const over = new AbortController();
+    const call: ToolCall = {
+      signal: AbortSignal.any([over.signal, this.controller.signal, ...(signal ? [signal] : [])]),
+      within: AsyncLocalStorage.snapshot(),
+      requests: new Set(),
+    };
+    this.calls.set(id, call);
+    const answer = new Promise<unknown>((resolveResult, reject) => {
+      this.pendingRequests.set(id, { resolve: resolveResult, reject });
+    });
+    const ended = answer.catch(() => undefined);
+    const send = (message: object): boolean =>
+      this.alive && this.child!.stdin!.write(JSON.stringify(message) + '\n');
+    let cancelled: Promise<void> | undefined;
+    const cancel = (): void => {
+      send({ id, method: 'cancel' });
+      cancelled = Promise.race([ended, sleep(CANCEL_MS, 'late')]).then((result) =>
+        result === 'late' ? this.stop() : undefined,
+      );
+      cancelled.catch(() => undefined);
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      send({ id, method: 'tool', params: { name, input, cwd } });
+      await ended;
+      await cancelled;
+      signal?.throwIfAborted();
+      return await answer;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      this.pendingRequests.delete(id);
+      this.calls.delete(id);
+      over.abort();
+      await Promise.allSettled(call.requests);
+    }
   }
 
   private failProtocol(): void {
@@ -255,21 +317,30 @@ export class PluginSubprocess {
         this.failProtocol();
         return;
       }
-      const work = this.handlePluginRequest(msg as unknown as RpcRequest);
+      const request = msg as unknown as RpcRequest;
+      const call = this.calls.get(String(request.params.call));
+      const work = call
+        ? call.within(() => this.handlePluginRequest(request, call))
+        : this.handlePluginRequest(request);
       this.inbound.add(work);
-      void work.finally(() => this.inbound.delete(work));
+      call?.requests.add(work);
+      void work.finally(() => {
+        this.inbound.delete(work);
+        call?.requests.delete(work);
+      });
       return;
     }
     const pending = this.pendingRequests.get(id);
     if (!pending) return;
     this.pendingRequests.delete(id);
-    if (id === LOADED && msg.error) {
+    // What the program says about itself. Of the protocol itself there is nothing to say.
+    if ((id === LOADED || this.opts.tools) && msg.error) {
       const { message } = msg.error as { message?: unknown };
-      pending.reject(new Error(String(message).slice(0, 500)));
+      pending.reject(new Error(String(message).slice(0, 4_000)));
     } else if (msg.error) pending.reject(new Error('plugin RPC error'));
     else pending.resolve(msg.result);
   }
-  private async handlePluginRequest(req: RpcRequest): Promise<void> {
+  private async handlePluginRequest(req: RpcRequest, call?: ToolCall): Promise<void> {
     if (req.params.token !== this.opts.token) {
       this.respond(req.id, undefined, { code: -32001, message: 'invalid token' });
       return;
@@ -280,12 +351,14 @@ export class PluginSubprocess {
       return value;
     };
     try {
-      this.controller.signal.throwIfAborted();
+      if (this.opts.tools && !call)
+        throw new Error('Only a tool that is running can ask for something');
+      const signal = call?.signal ?? this.controller.signal;
+      signal.throwIfAborted();
       const need = Object.hasOwn(NEEDS, req.method) ? NEEDS[req.method] : undefined;
       if (need && !this.requests.has(need))
         throw new Error(`plugin.json does not list the permission "${need}"`);
       let result: unknown;
-      const signal = this.controller.signal;
       switch (req.method) {
         case 'fs_read':
           result = await this.opts.host.fs_read(str('path'), signal);
@@ -336,6 +409,9 @@ async function bounded<T>(promise: Promise<T>, ms: number, message: string): Pro
     clearTimeout(timer);
   }
 }
+function toolNames({ manifest }: InstalledPlugin): string[] {
+  return (manifest.contributes?.tools ?? []).map(({ name }) => name);
+}
 export function generatePluginToken(): string {
   return randomBytes(32).toString('hex');
 }
@@ -367,7 +443,7 @@ export async function spawnAllPlugins(
   }
   return out;
 }
-export async function shutdownAllPlugins(handles: PluginSubprocess[]): Promise<void> {
+export async function shutdownAllPlugins(handles: Array<{ stop(): Promise<void> }>): Promise<void> {
   const results = await Promise.allSettled(handles.map((h) => h.stop()));
   const errors = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
   if (errors.length)

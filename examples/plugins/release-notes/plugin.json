@@ -1,0 +1,6 @@
+{
+  "name": "release-notes",
+  "version": "1.0.0",
+  "description": "Writes release notes from the commits since the last tag",
+  "engines": { "deepcode": ">=0.6.0" }
+}

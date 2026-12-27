@@ -5,6 +5,7 @@ export {
   discoverPlugins,
   collectPluginContributions,
   readManifest,
+  isPluginName,
   computeSourceHash,
   loadTrustState,
   saveTrustState,
@@ -27,6 +28,15 @@ export {
   type PluginSubprocessOpts,
   type SpawnAllOpts,
 } from './runtime/subprocess.js';
+
+export { PluginProgram, pluginToolName } from './runtime/program.js';
+export type {
+  Plugin,
+  PluginCommandResult,
+  PluginToolContext,
+  PluginToolFunction,
+  PluginToolResult,
+} from './author.js';
 
 export {
   wirePlugins,

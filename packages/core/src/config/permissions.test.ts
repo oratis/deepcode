@@ -204,7 +204,8 @@ describe('exact rules and "always allow"', () => {
     const fetch = { tool: 'WebFetch', input: { url: 'https://docs.a.test/x' } };
     expect(allowRuleFor(fetch)).toBe('WebFetch(domain:docs.a.test)');
     expect(matchRule('WebFetch(domain:docs.a.test)', fetch)).toBe(true);
-    expect(allowRuleFor({ tool: 'mcp__db__query', input: { sql: 'x' } })).toBe('mcp__db__query');
+    for (const tool of ['mcp__db__query', 'plugin__db__query'])
+      expect(allowRuleFor({ tool, input: { sql: 'x' } })).toBe(tool);
   });
 
   it.each([

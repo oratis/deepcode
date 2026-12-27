@@ -1,0 +1,26 @@
+{
+  "name": "csv-tools",
+  "version": "1.0.0",
+  "description": "Looks at CSV files without putting all of them in front of the model",
+  "engines": { "deepcode": ">=0.6.1" },
+  "permissions": ["read"],
+  "contributes": {
+    "tools": [
+      {
+        "name": "csv_summary",
+        "description": "Summarize a CSV file: how many rows it has and, for each column, how many values are filled in, how many are different, and the range of numbers. Use this instead of reading a large CSV file.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "file": { "type": "string", "description": "Path of the CSV file" },
+            "separator": {
+              "type": "string",
+              "description": "Between two values, by default a comma"
+            }
+          },
+          "required": ["file"]
+        }
+      }
+    ]
+  }
+}

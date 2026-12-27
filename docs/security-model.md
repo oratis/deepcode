@@ -374,6 +374,10 @@ See [Plugins](plugins.md) and [ADR 0019](adr/0019-plugin-installation.md).
 - **Requests to the host** — reading, writing, commands and fetching go over JSON-RPC, with a token
   per process. What `permissions` in `plugin.json` does not list is refused; the rest passes mode,
   permission rules, hooks, approval and sandbox like a tool call of the agent.
+- **Tools** of a plugin are called like any other, under the same policy, as `plugin__<plugin>__<tool>`.
+  What a tool asks for while it runs is checked again as a call of its own, belongs to the turn that
+  called it, and ends with it. The question to the user names the tool. Plan mode has none of them. See
+  [ADR 0020](adr/0020-plugin-tools.md).
 - **Hooks** of a plugin run through Bash, with the same rules.
 
 **Acknowledged gaps**:
