@@ -171,6 +171,8 @@ transient事件：token delta、未结算progress、短期连接状态；重连�
 
 ### 5.2 请求可重建
 
+> 2026-12-27：native 引擎的主对话已实现，见 [ADR 0013](../adr/0013-request-record.md)。能力版本、插件图和附件引用随 H06 补上；profile generation 记在同一轮的 `turn.started` 里。
+
 native engine的每个step在provider调用前固化 `engine/provider/model/effort`、能力版本、profile generation、prompt sections、admitted tool schema、journal范围、context checkpoint、附件引用和有效参数。native模型可见的新输入必须有对应事件或有来源的受保护artifact。
 
 SDK等外部loop仅承诺记录host可观察的输入、工具桥事件、有效配置、engine版本/绑定及受保护私有session引用；内部prompt、压缩和逐次模型请求可能不对host公开。其capability明确标记requestReplay不支持或部分支持，不伪造完整请求快照。SDK私有恢复依赖其版本和会话接口，公共journal只重建可观察timeline。

@@ -41,6 +41,7 @@ import { helpText, parseArgs } from './parse-args.js';
 import { startRepl } from './repl.js';
 import { runContractCommand } from './contract-cmd.js';
 import { runLedgerCommand } from './ledger-cmd.js';
+import { runRequestsCommand } from './requests-cmd.js';
 import { runPaymentsCommand } from './payments-cmd.js';
 import { runCronCommand, runSchedulerRun } from './scheduler.js';
 import { dataDirectories, runTrustCommand } from './trust-cmd.js';
@@ -181,6 +182,14 @@ async function main(): Promise<number> {
   }
   if (args.positional[0] === 'ledger') {
     return runLedgerCommand(args.positional.slice(1), {
+      cwd: process.cwd(),
+      output: process.stdout,
+      errOutput: process.stderr,
+      json: args.json,
+    });
+  }
+  if (args.positional[0] === 'requests') {
+    return runRequestsCommand(args.positional.slice(1), {
       cwd: process.cwd(),
       output: process.stdout,
       errOutput: process.stderr,

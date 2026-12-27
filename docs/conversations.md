@@ -53,3 +53,22 @@ This only changes what the model gets. The conversation on your screen keeps
 everything, and says when it happened. `/compact` in the CLI makes a summary at once.
 
 A long sub-agent makes room in the same way if it uses the model of the conversation.
+
+## See what was sent to the model
+
+DeepCode keeps a record of each request of a conversation: the model, its settings, the
+system prompt, the tools and every message, as they were at that step.
+
+```bash
+deepcode requests                   # the latest session in this directory
+deepcode requests <session>         # the steps of another one, also from the desktop app
+deepcode requests <session> <n>     # one request in full, as JSON
+```
+
+The list also says how each step ended and how many tokens it used. Nothing is sent
+again. The record is in the folder of the session, readable only for you, and is deleted
+with it. It has the same content as the conversation, so look through it before you
+pass it on.
+
+Requests of sub-agents and for summaries are not on record, nor are those of the
+Claude Agent SDK engine. How it works: [ADR 0013](adr/0013-request-record.md).

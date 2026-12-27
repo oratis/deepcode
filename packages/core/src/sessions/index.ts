@@ -35,4 +35,11 @@ export {
   type JournalInput,
   type SessionProjection,
 } from './journal.js';
+export {
+  recordedSteps,
+  rebuildRequest,
+  type ModelRequest,
+  type RecordedStep,
+  type StepOutcome,
+} from './requests.js';
 export { importLegacySession } from './importer.js';
