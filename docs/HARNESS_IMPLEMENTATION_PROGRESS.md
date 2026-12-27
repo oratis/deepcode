@@ -448,7 +448,7 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 | H13     | [#330](https://github.com/oratis/deepcode/pull/330)                                                                                                                                                                | 真实模型任务、打好的 Mac 安装包；不做两套 runtime 并存的灰度  |
 | H14     | [#331](https://github.com/oratis/deepcode/pull/331)                                                                                                                                                                | 两个版本的观察期                                              |
 
-借鉴方案的四期在 [#303](https://github.com/oratis/deepcode/pull/303)–[#308](https://github.com/oratis/deepcode/pull/308)、[#324](https://github.com/oratis/deepcode/pull/324)–[#329](https://github.com/oratis/deepcode/pull/329)，状态见[借鉴方案](DSH_ADOPTION_PLAN.md)与上面“多代理协作”一节。
+借鉴方案的四期在 [#303](https://github.com/oratis/deepcode/pull/303)–[#308](https://github.com/oratis/deepcode/pull/308)、[#324](https://github.com/oratis/deepcode/pull/324)–[#329](https://github.com/oratis/deepcode/pull/329)，方案见 [Orca 与 Mira 借鉴方案](ORCA_MIRA_ADOPTION_PLAN.md)，状态见“多代理协作”一节。
 
 ### 方案第 10 节的验收矩阵
 
