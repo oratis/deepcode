@@ -1,145 +1,495 @@
-// Plugin install — git clone (gh:user/repo) + npm (pkg@npm) + marketplace install paths.
-// Spec: docs/DEVELOPMENT_PLAN.md §3.14 (M5.2)
+// Installing a plugin: fetch, look at it, ask, put it in place as a whole.
+// Decision: docs/adr/0019-plugin-installation.md
 //
-// Three install sources:
-//   1. Local path                       (M5; see installLocal in manifest.ts)
-//   2. gh:user/repo                      (M5.2; git clone into staging + verify + move)
-//   3. <pkg>@npm                         (M5.2; `npm pack` + extract + verify)
+//   plugins/.staging/<process>-<id>/   what is being looked at; never loaded
+//   plugins/<name>/                    the version in use
+//   plugins/.previous/<name>/          the one before, for `rollback`
+//   plugins-trust.json                 what the user approved, replaced as a whole
+//
+// Nothing of a plugin runs before the user has approved it, and neither do the
+// install scripts of its npm package.
 
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { installLocal, pluginsDir, type InstalledPlugin } from './manifest.js';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { processAlive, withLock } from '../process-lock.js';
+import { git } from '../workspaces/git.js';
+import {
+  hashFiles,
+  isPluginName,
+  loadTrustState,
+  matchesTrust,
+  pluginsDir,
+  readManifest,
+  saveTrustState,
+  type InstalledPlugin,
+  type PluginManifest,
+  type PluginTrust,
+  type TrustState,
+} from './manifest.js';
+import {
+  missingPermissions,
+  PLUGIN_REQUESTS,
+  readPermissions,
+  type PluginPermission,
+} from './permissions.js';
+import { compareVersions, inVersionRange } from './versions.js';
 
-export interface RemoteInstallOpts {
+/** Far above any real plugin: it is about a folder chosen by mistake. */
+const MAX_FILES = 20_000;
+const MAX_BYTES = 256 * 1024 * 1024;
+
+export interface PluginInstallOptions {
   /** Override HOME for tests. */
   home?: string;
-  /** Override the parent dir for staging clones. */
-  stagingDir?: string;
+  /** Direct DeepCode data directory (contains plugins/ and plugins-trust.json). */
+  directory?: string;
+  /** What a path is relative to. */
+  cwd?: string;
+  /** The version of DeepCode, to compare with `engines.deepcode`. */
+  version?: string;
   /** Trust origin label — recorded in plugins-trust.json. */
-  trustedBy?: 'user' | 'marketplace' | 'official';
+  trustedBy?: PluginTrust['trustedBy'];
+  signal?: AbortSignal;
 }
 
-/**
- * Install from a GitHub repo (`gh:owner/repo` or `gh:owner/repo@ref`).
- * Steps:
- *   1. git clone --depth 1 [--branch <ref>] into staging dir
- *   2. installLocal(staging) → copies to ~/.deepcode/plugins/<name>/
- *   3. Remove staging dir
- */
-export async function installFromGithub(
+/** A plugin that was fetched and looked at, but is not installed. */
+export interface PluginCandidate {
+  manifest: PluginManifest;
+  source: string;
+  integrity: string;
+  permissions: PluginPermission[];
+  /** The version that is installed now. */
+  installed?: { version: string; integrity?: string; permissions?: PluginPermission[] };
+  /** What it can do that the installed version can't. Everything if there is none. */
+  added: PluginPermission[];
+  /** What only the installed version can do. */
+  removed: PluginPermission[];
+  /** What deserves a second look, in plain words. */
+  warnings: string[];
+  /** Put it in place. Fails if anything changed since it was looked at. */
+  install(): Promise<InstalledPlugin>;
+  /** Remove what was fetched. Does nothing after `install`. */
+  discard(): Promise<void>;
+}
+
+/** Fetch `spec` and look at it: `gh:owner/repo[@ref]`, `<package>[@version]@npm` or a folder. */
+export async function preparePlugin(
   spec: string,
-  opts: RemoteInstallOpts = {},
-): Promise<InstalledPlugin> {
-  const m = /^gh:([\w-]+)\/([\w.-]+)(?:@(.+))?$/.exec(spec);
-  if (!m) throw new Error(`Invalid GitHub spec: ${spec} (expected gh:owner/repo[@ref])`);
-  const [, owner, repo, ref] = m;
-  const url = `https://github.com/${owner}/${repo}.git`;
-  const staging = await fs.mkdtemp(join(opts.stagingDir ?? tmpdir(), `dc-plug-staging-${repo}-`));
+  options: PluginInstallOptions = {},
+): Promise<PluginCandidate> {
+  const { home = homedir(), directory } = options;
+  const root = pluginsDir(home, directory);
+  const fetched = fetchPlan(spec, options);
+  const stagingRoot = join(root, '.staging');
+  await removeAbandoned(stagingRoot);
+  const staging = join(stagingRoot, `${process.pid}-${randomUUID()}`);
+  await fs.mkdir(staging, { recursive: true, mode: 0o700 });
+  const discard = () => fs.rm(staging, { recursive: true, force: true });
   try {
-    const args = ['clone', '--depth', '1'];
-    if (ref) args.push('--branch', ref);
-    args.push(url, staging);
-    await runCommand('git', args);
-    return await installLocal({
-      sourcePath: staging,
-      home: opts.home,
-      trustedBy: opts.trustedBy ?? 'user',
-    });
-  } finally {
-    await fs.rm(staging, { recursive: true, force: true });
+    const files = join(staging, 'plugin');
+    await copyPlugin(await fetched.into(join(staging, 'fetched')), files);
+    const manifest = await readManifest(files);
+    checkManifest(manifest, options.version);
+    const hashes = await hashFiles(files);
+    const permissions = await readPermissions(files, manifest);
+    const before = await installedNow(root, home, directory, manifest.name);
+    const { source } = fetched;
+
+    return {
+      ...{ manifest, source, permissions, discard },
+      integrity: hashes.integrity,
+      ...(before.trust && {
+        installed: {
+          version: before.trust.version,
+          ...(before.intact && { integrity: before.integrity }),
+          permissions: before.permissions,
+        },
+      }),
+      added: missingPermissions(permissions, before.permissions ?? []),
+      removed: missingPermissions(before.permissions ?? [], permissions),
+      warnings: warningsFor(manifest, hashes.integrity, source, before),
+      install: () =>
+        withLock(join(root, '.lock'), async () => {
+          options.signal?.throwIfAborted();
+          const now = await installedNow(root, home, directory, manifest.name);
+          if (now.key !== before.key)
+            throw new Error(`"${manifest.name}" was changed in the meantime. Look at it again.`);
+          if ((await hashFiles(files)).integrity !== hashes.integrity)
+            throw new Error('The files changed after you looked at them. Nothing was installed.');
+          const state = await loadTrustState(home, directory);
+          const path = join(root, manifest.name);
+          const old = join(root, '.previous', manifest.name);
+          const { previous: _, ...last } = now.trust ?? ({} as PluginTrust);
+          state.plugins[manifest.name] = {
+            ...{ version: manifest.version, installedAt: new Date().toISOString() },
+            ...hashes,
+            trustedBy: options.trustedBy ?? 'user',
+            ...{ permissions, source },
+            // Only files the user approved are worth going back to.
+            ...(now.intact && { previous: last }),
+          };
+          // From here on, stopping at any point leaves the old version, or the new
+          // one, or files nobody approved, which are not loaded.
+          await saveTrustState(home, state, directory);
+          await fs.rm(old, { recursive: true, force: true });
+          if (now.present) {
+            await fs.mkdir(join(root, '.previous'), { recursive: true });
+            await fs.rename(path, old);
+          }
+          await fs.rename(files, path);
+          if (!now.intact) await fs.rm(old, { recursive: true, force: true });
+          await discard();
+          return { manifest, path, sourceHash: hashes.sourceHash, enabled: true };
+        }),
+    };
+  } catch (error) {
+    await discard();
+    throw error;
   }
 }
 
-/**
- * Install from an npm package (`<name>@npm` or `<name>@<version>@npm`).
- * Uses `npm pack <name>` to produce a tarball, extracts it, and runs the
- * local install flow. Doesn't write to the global npm registry.
- */
-export async function installFromNpm(
-  spec: string,
-  opts: RemoteInstallOpts = {},
-): Promise<InstalledPlugin> {
-  const m = /^(.+)@npm$/.exec(spec);
-  if (!m) throw new Error(`Invalid npm spec: ${spec} (expected <name>@npm or <name>@<ver>@npm)`);
-  const pkg = m[1];
-  const staging = await fs.mkdtemp(
-    join(opts.stagingDir ?? tmpdir(), `dc-plug-npm-${pkg.replace(/[@/]/g, '_')}-`),
-  );
-  try {
-    // npm pack <pkg> --pack-destination=staging
-    await runCommand('npm', ['pack', pkg, '--pack-destination', staging]);
-    // Find the tarball (one .tgz in staging)
-    const entries = await fs.readdir(staging);
-    const tarball = entries.find((e) => e.endsWith('.tgz'));
-    if (!tarball) throw new Error(`npm pack produced no tarball in ${staging}`);
-    // Extract to staging/extracted/
-    const extracted = join(staging, 'extracted');
-    await fs.mkdir(extracted, { recursive: true });
-    await runCommand('tar', ['-xzf', join(staging, tarball), '-C', extracted]);
-    // tar yields `package/` inside extracted/
-    const pkgRoot = join(extracted, 'package');
-    return await installLocal({
-      sourcePath: pkgRoot,
-      home: opts.home,
-      trustedBy: opts.trustedBy ?? 'user',
-    });
-  } finally {
-    await fs.rm(staging, { recursive: true, force: true });
-  }
+/** Back to the version before. That one becomes the one to go back to. */
+export async function rollbackPlugin(
+  name: string,
+  options: Pick<PluginInstallOptions, 'home' | 'directory'> = {},
+): Promise<{ from: string; to: string }> {
+  const { home = homedir(), directory } = options;
+  const root = pluginsDir(home, directory);
+  return withLock(join(root, '.lock'), async () => {
+    const state = await loadTrustState(home, directory);
+    const trust = entryOf(state, name);
+    if (!trust) throw new Error(`No plugin named "${name}".`);
+    const { previous, ...current } = trust;
+    const path = join(root, name);
+    const old = join(root, '.previous', name);
+    if (!previous || !(await isIntact(old, previous)))
+      throw new Error(`There is no earlier version of "${name}" to go back to.`);
+
+    const aside = join(root, '.previous', `.${name}`);
+    await fs.rm(aside, { recursive: true, force: true });
+    const present = await exists(path);
+    const intact = present && (await isIntact(path, current));
+    state.plugins[name] = { ...previous, ...(intact && { previous: current }) };
+    await saveTrustState(home, state, directory);
+    if (present) await fs.rename(path, aside);
+    await fs.rename(old, path);
+    if (intact) await fs.rename(aside, old);
+    else await fs.rm(aside, { recursive: true, force: true });
+    return { from: current.version, to: previous.version };
+  });
 }
 
-/**
- * Polymorphic entry point: detects spec format and dispatches.
- */
+/** Remove the plugin with everything there is of it. Its approval goes first. */
+export async function uninstallPlugin(
+  name: string,
+  home: string = homedir(),
+  directory?: string,
+): Promise<boolean> {
+  // The name is part of a path that is about to be deleted.
+  if (!isPluginName(name)) return false;
+  const root = pluginsDir(home, directory);
+  const path = join(root, name);
+  if (!(await exists(root))) return false;
+  return withLock(join(root, '.lock'), async () => {
+    const state = await loadTrustState(home, directory);
+    const known = entryOf(state, name) !== undefined;
+    if (known) {
+      delete state.plugins[name];
+      await saveTrustState(home, state, directory);
+    }
+    const existed = await exists(path);
+    await fs.rm(path, { recursive: true, force: true });
+    await fs.rm(join(root, '.previous', name), { recursive: true, force: true });
+    return existed || known;
+  });
+}
+
+/** Where the installed version came from; nothing for one from an older DeepCode. */
+export async function pluginSource(
+  name: string,
+  { home = homedir(), directory }: Pick<PluginInstallOptions, 'home' | 'directory'> = {},
+): Promise<{ known: boolean; source?: string }> {
+  const trust = entryOf(await loadTrustState(home, directory), name);
+  return { known: trust !== undefined, source: trust?.source };
+}
+
+// ── The same without looking at it first, for programs that install their own ──
+
+export type RemoteInstallOpts = PluginInstallOptions;
+export interface InstallOptions extends PluginInstallOptions {
+  sourcePath: string;
+}
+
 export async function installFromSpec(
   spec: string,
-  opts: RemoteInstallOpts = {},
+  options: PluginInstallOptions = {},
 ): Promise<InstalledPlugin> {
-  if (spec.startsWith('gh:')) return installFromGithub(spec, opts);
-  if (spec.endsWith('@npm')) return installFromNpm(spec, opts);
-  // Otherwise: treat as local path
-  return installLocal({
-    sourcePath: spec,
-    home: opts.home,
-    trustedBy: opts.trustedBy ?? 'user',
-  });
+  const candidate = await preparePlugin(spec, options);
+  try {
+    return await candidate.install();
+  } finally {
+    await candidate.discard();
+  }
 }
 
-function runCommand(cmd: string, args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { stdio: 'pipe' });
+export function installLocal({ sourcePath, ...options }: InstallOptions): Promise<InstalledPlugin> {
+  return installFromSpec(resolve(options.cwd ?? '.', sourcePath), options);
+}
+
+export async function installFromGithub(
+  spec: string,
+  options: RemoteInstallOpts = {},
+): Promise<InstalledPlugin> {
+  if (!spec.startsWith('gh:')) throw new Error(invalidGithub(spec));
+  return installFromSpec(spec, options);
+}
+
+export async function installFromNpm(
+  spec: string,
+  options: RemoteInstallOpts = {},
+): Promise<InstalledPlugin> {
+  if (!spec.endsWith('@npm')) throw new Error(invalidNpm(spec));
+  return installFromSpec(spec, options);
+}
+
+// ── Where the files come from ─────────────────────────────────────────────────
+
+const invalidGithub = (spec: string): string =>
+  `Invalid GitHub spec: ${spec} (expected gh:owner/repo[@ref])`;
+const invalidNpm = (spec: string): string =>
+  `Invalid npm spec: ${spec} (expected <name>@npm or <name>@<version>@npm)`;
+
+interface FetchPlan {
+  source: string;
+  /** Fetch into this new folder; resolves to the folder of the plugin. */
+  into(folder: string): Promise<string>;
+}
+
+function fetchPlan(spec: string, { cwd = '.', signal }: PluginInstallOptions): FetchPlan {
+  if (spec.startsWith('gh:')) {
+    const [, owner, repo, ref] =
+      /^gh:([a-z\d][\w-]*)\/([\w.-]+?)(?:@([\w][\w./-]*))?$/i.exec(spec) ?? [];
+    if (!owner || !repo || /^\.+$/.test(repo)) throw new Error(invalidGithub(spec));
+    return {
+      source: spec,
+      into: async (folder) => {
+        await fs.mkdir(folder);
+        const branch = ref ? ['--branch', ref] : [];
+        const url = `https://github.com/${owner}/${repo}.git`;
+        await git(folder, ['clone', '--quiet', '--depth', '1', ...branch, '--', url, '.'], {
+          signal,
+        });
+        return folder;
+      },
+    };
+  }
+  if (spec.endsWith('@npm')) {
+    const wanted = spec.slice(0, -'@npm'.length);
+    // A package of the registry. npm also takes folders and Git addresses, whose
+    // scripts it would run to pack them.
+    if (!/^(@[a-z\d][\w.-]*\/)?[a-z\d][\w.-]*(@[\w.^~<>=*-]+)?$/i.test(wanted))
+      throw new Error(invalidNpm(spec));
+    return {
+      source: spec,
+      into: async (folder) => {
+        await fs.mkdir(folder);
+        const pack = ['pack', '--ignore-scripts', '--pack-destination', folder, '--', wanted];
+        await runCommand('npm', pack, folder, signal);
+        const tarball = (await fs.readdir(folder)).find((entry) => entry.endsWith('.tgz'));
+        if (!tarball) throw new Error('npm pack produced no tarball');
+        await runCommand('tar', ['-xzf', tarball], folder, signal);
+        return join(folder, 'package');
+      },
+    };
+  }
+  const path = resolve(cwd, spec);
+  return { source: path, into: async () => path };
+}
+
+function runCommand(
+  command: string,
+  args: string[],
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  return new Promise((done, reject) => {
+    const child = spawn(command, args, { cwd, signal, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
-    p.stderr.on('data', (c: Buffer) => (stderr += c.toString()));
-    p.on('error', reject);
-    p.on('close', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`${cmd} ${args.join(' ')} exited ${code}: ${stderr}`));
+    child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk).slice(-2_000)));
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) done();
+      else reject(new Error(`${command} ${args[0]} exited ${code}: ${stderr.trim()}`));
     });
   });
 }
 
-/**
- * Uninstall — remove the plugin dir from ~/.deepcode/plugins/<name>/
- * and the trust manifest entry. Idempotent.
- */
-export async function uninstallPlugin(name: string, home: string = homedir()): Promise<boolean> {
-  const dir = join(pluginsDir(home), name);
-  let existed = false;
-  try {
-    await fs.access(dir);
-    existed = true;
-  } catch {
-    /* nothing to remove */
+/** Plain files and folders only: a link could lead out of the plugin later. */
+async function copyPlugin(from: string, to: string): Promise<void> {
+  let files = 0;
+  let bytes = 0;
+  const copy = async (source: string, target: string, prefix: string): Promise<void> => {
+    await fs.mkdir(target, { recursive: true });
+    for (const entry of await fs.readdir(source, { withFileTypes: true })) {
+      // Not part of the hash, so it must not be there.
+      if (entry.name === '.git') continue;
+      const [path, copyPath] = [join(source, entry.name), join(target, entry.name)];
+      const shown = `${prefix}${entry.name}`;
+      if (entry.isDirectory()) await copy(path, copyPath, `${shown}/`);
+      else if (entry.isFile()) {
+        bytes += (await fs.stat(path)).size;
+        if (++files > MAX_FILES || bytes > MAX_BYTES)
+          throw new Error('This folder is too large for a plugin.');
+        await fs.copyFile(path, copyPath);
+      } else {
+        const what = entry.isSymbolicLink() ? 'symbolic link' : 'special file';
+        throw new Error(`Plugin contains unsupported ${what}: ${shown}`);
+      }
+    }
+  };
+  // First, so that a wrong folder is not copied to find that out.
+  await readManifest(from);
+  await copy(from, to, '');
+}
+
+// ── Looking at it ─────────────────────────────────────────────────────────────
+
+const HOOK_EVENTS = [
+  ...['PreToolUse', 'PostToolUse', 'Stop', 'SubagentStop', 'PreCompact', 'PostCompact'],
+  ...['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'Notification'],
+];
+
+/** What a session reads from it later has to have the right form. */
+function checkManifest(manifest: PluginManifest, version?: string): void {
+  const wrong = (what: string): never => {
+    throw new Error(`plugin.json: ${what}`);
+  };
+  if (typeof manifest.version !== 'string' || !/^\d[\w.+-]{0,63}$/.test(manifest.version))
+    wrong('"version" must be a version such as "1.0.0"');
+  const range = manifest.engines?.deepcode;
+  if (range !== undefined && version !== undefined && !inVersionRange(version, String(range)))
+    wrong(`it needs DeepCode ${range}, and this is ${version}`);
+  const { permissions, contributes = {} } = manifest;
+  if (
+    permissions !== undefined &&
+    !(Array.isArray(permissions) && permissions.every((name) => PLUGIN_REQUESTS.includes(name)))
+  )
+    wrong(`"permissions" can list ${PLUGIN_REQUESTS.map((name) => `"${name}"`).join(', ')}`);
+  if (!isRecord(contributes)) wrong('"contributes" must be an object');
+  const { hooks = {}, mcpServers = {} } = contributes;
+  if (!isRecord(hooks)) wrong('"contributes.hooks" must be an object');
+  for (const [event, matchers] of Object.entries(hooks)) {
+    if (!HOOK_EVENTS.includes(event)) wrong(`there is no hook event "${event}"`);
+    if (
+      !Array.isArray(matchers) ||
+      !matchers.every(
+        (entry) => isRecord(entry) && Array.isArray(entry.hooks) && entry.hooks.every(isRecord),
+      )
+    )
+      wrong(`"contributes.hooks.${event}" must be a list of {"matcher", "hooks"}`);
   }
-  if (existed) await fs.rm(dir, { recursive: true, force: true });
-  // Trust state cleanup
-  const { loadTrustState, saveTrustState } = await import('./manifest.js');
-  const state = await loadTrustState(home);
-  if (state.plugins[name]) {
-    delete state.plugins[name];
-    await saveTrustState(home, state);
-  }
-  return existed;
+  if (!isRecord(mcpServers)) wrong('"contributes.mcpServers" must be an object');
+  for (const [name, server] of Object.entries(mcpServers))
+    if (!isRecord(server) || typeof (server.command ?? server.url) !== 'string')
+      wrong(`"contributes.mcpServers.${name}" needs a "command" or a "url"`);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+interface Installed {
+  trust?: PluginTrust;
+  /** Some files are there. */
+  present: boolean;
+  /** They are those the user approved. */
+  intact: boolean;
+  integrity?: string;
+  permissions?: PluginPermission[];
+  /** Changes with every installation, rollback and removal. */
+  key: string;
+}
+
+async function installedNow(
+  root: string,
+  home: string,
+  directory: string | undefined,
+  name: string,
+): Promise<Installed> {
+  const path = join(root, name);
+  // On a file system that ignores case, this would replace the files of another.
+  const other = (await entries(root)).find(
+    (entry) => entry !== name && entry.toLowerCase() === name.toLowerCase(),
+  );
+  if (other) throw new Error(`There is already a plugin named "${other}".`);
+  const trust = entryOf(await loadTrustState(home, directory), name);
+  const present = await exists(path);
+  const files = present ? await hashFiles(path).catch(() => undefined) : undefined;
+  const intact = files !== undefined && trust !== undefined && matchesTrust(trust, files);
+  const key = JSON.stringify([trust?.installedAt, trust?.sourceHash, present, intact]);
+  // An older DeepCode did not write down what was approved; the files say it.
+  const permissions =
+    trust?.permissions ??
+    (intact ? await readPermissions(path, await readManifest(path)) : undefined);
+  return { trust, present, intact, integrity: files?.integrity, permissions, key };
+}
+
+function warningsFor(
+  { version }: PluginManifest,
+  integrity: string,
+  source: string,
+  { trust, present, intact }: Installed,
+): string[] {
+  const warnings: string[] = [];
+  if (present && !intact)
+    warnings.push(
+      trust
+        ? 'The installed files are not the ones you approved. They will be replaced.'
+        : 'There are files under this name that nobody approved. They will be replaced.',
+    );
+  if (!trust) return warnings;
+  const order = compareVersions(version, trust.version);
+  if (order < 0) warnings.push(`This is older than the installed version ${trust.version}.`);
+  if (order === 0 && trust.integrity && trust.integrity !== integrity)
+    warnings.push(`Its files differ from the installed ones, although both are ${version}.`);
+  if (trust.source !== undefined && origin(trust.source) !== origin(source))
+    warnings.push(`The installed version came from ${trust.source}.`);
+  return warnings;
+}
+
+/** A source without the version. */
+function origin(source: string): string {
+  if (source.startsWith('gh:')) return source.split('@')[0]!.toLowerCase();
+  return source.endsWith('@npm') ? source.replace(/(?<=.)@.*$/, '@npm') : source;
+}
+
+// ── Files ─────────────────────────────────────────────────────────────────────
+
+function entryOf(state: TrustState, name: string): PluginTrust | undefined {
+  return Object.hasOwn(state.plugins, name) ? state.plugins[name] : undefined;
+}
+
+async function isIntact(path: string, trust: PluginTrust): Promise<boolean> {
+  return hashFiles(path).then(
+    (files) => matchesTrust(trust, files),
+    () => false,
+  );
+}
+
+const exists = (path: string): Promise<boolean> =>
+  fs.lstat(path).then(
+    () => true,
+    () => false,
+  );
+
+const entries = (path: string): Promise<string[]> => fs.readdir(path).catch(() => []);
+
+/** What a process that is gone was looking at. */
+async function removeAbandoned(root: string): Promise<void> {
+  for (const name of await entries(root))
+    if (!processAlive(Number.parseInt(name, 10)))
+      await fs.rm(join(root, name), { recursive: true, force: true });
 }

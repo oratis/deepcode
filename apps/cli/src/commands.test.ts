@@ -363,7 +363,7 @@ describe('built-in command behavior', () => {
     const reg = new CommandRegistry();
     const out = await reg.match('/plugins')!.cmd.run([], makeContext());
     expect(out.join('\n')).toMatch(/No plugins installed/);
-    expect(out.join('\n')).toMatch(/deepcode plugin install/);
+    expect(out.join('\n')).toMatch(/deepcode plugins install/);
   });
 
   it('/plugins lists wired plugins + contributed hook events', async () => {

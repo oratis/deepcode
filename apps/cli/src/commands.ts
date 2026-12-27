@@ -660,8 +660,7 @@ export const PluginsCommand: SlashCommand = {
     if (plugins.length === 0 && warnings.length === 0) {
       lines.push('No plugins installed.');
       lines.push('');
-      lines.push('Install with:  deepcode plugin install <path>');
-      lines.push('(M5 = manifest + hash pin; M5.1 = subprocess + RPC; M5.2 = live wire-up.)');
+      lines.push('Install one in a terminal:  deepcode plugins install <spec>');
       return lines;
     }
     if (plugins.length > 0) {

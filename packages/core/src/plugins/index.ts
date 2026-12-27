@@ -1,27 +1,7 @@
-// Plugins subsystem entry — manifest parsing, hash pinning, local install, discovery.
-// Spec: docs/DEVELOPMENT_PLAN.md §3.14
-// Milestone: M5
-//
-// What's IN this milestone:
-//   - plugin.json manifest parsing
-//   - SHA-256 source hash + ~/.deepcode/plugins-trust.json
-//   - installLocal() — copy a directory + record trust
-//   - discoverPlugins() — scan ~/.deepcode/plugins/ + verify hashes
-//
-// What's NOT in this milestone (see docs/design/plugin-security.md):
-//   - Sandbox subprocess execution (RPC over stdio)
-//   - GitHub URL install (gh:user/repo)
-//   - Marketplace index + ed25519 signature verification
-//   - Revoke list pull + enforcement
-//   - "Trust ladder" UI tiers
-//
-// IMPORTANT: until subprocess sandbox lands (planned M5.1), plugins are
-// effectively untrusted code with full host access. The trust system records
-// what the user *thought* they were installing, but cannot enforce it.
-// Treat M5 as a foundation, not a security boundary.
+// Plugins: what is installed, how it gets there, and how a session runs it.
+// Decisions: docs/design/plugin-security.md, docs/adr/0019-plugin-installation.md
 
 export {
-  installLocal,
   discoverPlugins,
   collectPluginContributions,
   readManifest,
@@ -34,7 +14,6 @@ export {
   type InstalledPlugin,
   type PluginTrust,
   type TrustState,
-  type InstallOptions,
   type DiscoverOptions,
 } from './manifest.js';
 
@@ -62,9 +41,23 @@ export {
   installFromGithub,
   installFromNpm,
   installFromSpec,
+  installLocal,
+  pluginSource,
+  preparePlugin,
+  rollbackPlugin,
   uninstallPlugin,
+  type InstallOptions,
+  type PluginCandidate,
+  type PluginInstallOptions,
   type RemoteInstallOpts,
 } from './install.js';
+
+export {
+  describePermission,
+  PLUGIN_REQUESTS,
+  type PluginPermission,
+  type PluginRequest,
+} from './permissions.js';
 
 export {
   verifyEntrySignature,

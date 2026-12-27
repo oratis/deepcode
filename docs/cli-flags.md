@@ -12,24 +12,26 @@ deepcode --continue                     # most-recent session        [M3]
 deepcode doctor                         # diagnostic checks
 deepcode upgrade                        # CLI self-update
 deepcode workspace <cmd>                # parallel workspaces, see workspaces.md
+deepcode plugins <cmd>                  # inspect, install, update, see plugins.md
 deepcode web [--port <n>]               # your sessions in a browser, see web.md
 deepcode acp                            # an agent for editors, see acp.md
 ```
 
 ## Action triggers
 
-| Flag                     | Effect                                                              | Milestone |
-| ------------------------ | ------------------------------------------------------------------- | --------- |
-| `-h`, `--help`           | Print usage                                                         | M2 ✅     |
-| `-v`, `--version`        | Print version                                                       | M2 ✅     |
-| `doctor`                 | Health check (runtime, credentials, config provenance/trust/issues) | M2 ✅     |
-| `upgrade`                | Print `npm i -g @oratis/deepcode@latest` hint                       | M2 ✅     |
-| `requests [<id>] [<n>]`  | What was sent to the model, `--json` ([guide](conversations.md))    | ✅        |
-| `payments status`        | x402 payment settings, limits and use ([guide](web3-payments.md))   | ✅        |
-| `payments history [n]`   | The latest payments; both take `--json`                             | ✅        |
-| `web [--port <n>]`       | Your sessions in a browser, until Ctrl+C ([guide](web.md))          | ✅        |
-| `acp`                    | Agent Client Protocol over stdio, for editors ([guide](acp.md))     | ✅        |
-| `-p`, `--print <prompt>` | Headless one-shot                                                   | M8        |
+| Flag                     | Effect                                                                                | Milestone |
+| ------------------------ | ------------------------------------------------------------------------------------- | --------- |
+| `-h`, `--help`           | Print usage                                                                           | M2 ✅     |
+| `-v`, `--version`        | Print version                                                                         | M2 ✅     |
+| `doctor`                 | Health check (runtime, credentials, config provenance/trust/issues)                   | M2 ✅     |
+| `upgrade`                | Print `npm i -g @oratis/deepcode@latest` hint                                         | M2 ✅     |
+| `requests [<id>] [<n>]`  | What was sent to the model, `--json` ([guide](conversations.md))                      | ✅        |
+| `payments status`        | x402 payment settings, limits and use ([guide](web3-payments.md))                     | ✅        |
+| `payments history [n]`   | The latest payments; both take `--json`                                               | ✅        |
+| `plugins <cmd>`          | `list`, `inspect`, `install`, `update`, `rollback`, `uninstall` ([guide](plugins.md)) | ✅        |
+| `web [--port <n>]`       | Your sessions in a browser, until Ctrl+C ([guide](web.md))                            | ✅        |
+| `acp`                    | Agent Client Protocol over stdio, for editors ([guide](acp.md))                       | ✅        |
+| `-p`, `--print <prompt>` | Headless one-shot                                                                     | M8        |
 
 ## Session shaping
 

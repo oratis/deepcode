@@ -217,14 +217,26 @@ describe('helpText', () => {
   });
 });
 
-describe('flags of `trust` and `hooks`', () => {
+describe('flags of one subcommand', () => {
   it('reach the command', () => {
     for (const flag of ['--remove', '--list', '--plan-only'])
       expect(parseArgs(['trust', flag])).toMatchObject({
         positional: ['trust', flag],
         unknownFlags: [],
       });
-    expect(parseArgs(['hooks', 'trust', '--all']).positional).toEqual(['hooks', 'trust', '--all']);
+    for (const line of [
+      'hooks trust --all',
+      'contract init --force',
+      'ledger list --kind changes --limit 3',
+      'ledger export --out ledger.md',
+      'ledger rollback abc --and-later --skip-conflicts',
+      'plugins install ./it --yes',
+      'plugins update it -y',
+    ])
+      expect(parseArgs(line.split(' '))).toMatchObject({
+        positional: line.split(' '),
+        unknownFlags: [],
+      });
   });
 
   it('are refused when misspelled, which would otherwise grant trust, and elsewhere', () => {

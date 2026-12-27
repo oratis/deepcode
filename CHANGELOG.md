@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `deepcode scheduler run` makes up for a job it missed by up to an hour, once. See [a time that was missed](docs/triggers.md#a-time-that-was-missed).
 - Don't let an older version of DeepCode run the same scheduled jobs: it does not notice that another one is running them.
 - Commands that an earlier version recorded can no longer be undone. What it kept could only be restored together with your own changes. Edits still can be.
-- Desktop: a skill of your own that has the name of a built-in one, such as `review` or `verify`, is no longer used there. The built-in one is, as in the CLI. Give yours another name to keep it.
+- `deepcode plugins install` in a script now needs `--yes`. It shows what the plugin does and asks, and in a script there is nobody to ask.
 - `--disallowedTools` now also takes away tools of MCP servers.
 
 ### Added
@@ -60,6 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`deepcode acp`**: DeepCode as an agent inside Zed, the JetBrains IDEs and other editors with the Agent Client Protocol. You see its edits and commands there, approve them, and can go on with a session from the terminal or the desktop app. See [how to set it up](docs/acp.md).
 - **An SDK in the npm package**: `import { DeepCode } from '@oratis/deepcode/sdk'` runs turns from your own program, with their events, their result, and your function deciding what they may do. Without one, the answer is no. See [the guide](docs/sdk.md).
 - VS Code: the panel goes on with its conversation after the window was reloaded. **Open Conversation** lists those of the folder, also from the CLI and the desktop app, and **New Conversation** begins another one.
+- **Installing a plugin shows what it does first**: its program and what that can ask for, hooks, tool servers, skills, commands. An update shows what is new. `deepcode plugins inspect` shows it without installing, `update` gets the next version, and `rollback` goes back. See [Plugins](docs/plugins.md).
+- A plugin can say in `permissions` what its program asks for. Anything else is refused.
 - **Use any server with an OpenAI-compatible endpoint**: a gateway of your company, OpenRouter, or Ollama and LM Studio on your own computer. Add it under **Settings → Models** in the desktop app, or under `providers` in the settings. It gets its own key and never the one of DeepSeek. See [your own providers](docs/multi-model.md#自己的服务商).
 - `/model` without a name lists the models of each provider.
 - `deepseek-flash` in the model lists. See [models and thinking](docs/multi-model.md#deepseek).
@@ -72,6 +74,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An update of a plugin left files of the old version in the new one, and an interrupted one left a mix of both.
+- Installing a plugin could write outside the plugin folder, and `plugins uninstall` could delete there.
+- A plugin whose program does not load is now reported, with the reason.
+- `deepcode ledger` refused all of its options, such as `--limit`, `--out` and `--and-later`, and `deepcode contract init` refused `--force`.
+- A skill of your own in `~/.deepcode/skills` is now used instead of a built-in one of the same name.
 - **Always allow** in VS Code allowed a call only once. It now shows the rule and stores it, and is not offered for calls that can't be allowed for good. `deepcode.respondApproval` of the language server takes `rule`.
 - In VS Code and the language server, a request failed when the conversation had been deleted in another client. It now goes on in a new one.
 - A message for a turn that had just ended with an error was accepted, and nobody read it. The client is now told that it came too late.

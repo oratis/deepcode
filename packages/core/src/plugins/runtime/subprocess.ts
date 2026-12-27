@@ -4,8 +4,10 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { SandboxConfig } from '../../config/types.js';
 import type { InstalledPlugin } from '../manifest.js';
+import { pluginRequests, type PluginRequest } from '../permissions.js';
 import type { ToolHandler } from '../../types.js';
 import type { PluginCapabilityBridge } from '../wireup.js';
 import { pluginSpawnPlan } from './isolation.js';
@@ -30,9 +32,22 @@ export interface PluginSubprocessOpts {
 const FRAME_LIMIT = 1024 * 1024;
 const REQUEST_LIMIT = 64;
 const STARTUP_MS = 5_000;
+/** A module that takes longer to load than this is taken to be at work. */
+const LOAD_MS = 2_000;
 const CLEANUP_MS = 1_500;
-const BOOTSTRAP = `process.stdout.write(JSON.stringify({id:'__deepcode_ready__',result:true})+'\\n');
-import(require('node:url').pathToFileURL(process.argv[1]).href).catch(e=>{console.error(e.message);process.exitCode=1;});`;
+const READY = '__deepcode_ready__';
+const LOADED = '__deepcode_loaded__';
+const BOOTSTRAP = `const tell=(id,rest)=>process.stdout.write(JSON.stringify({id,...rest})+'\\n');
+tell('${READY}',{result:true});
+import(require('node:url').pathToFileURL(process.argv[1]).href).then(()=>tell('${LOADED}',{result:true}),
+e=>{console.error(e);process.exitCode=1;tell('${LOADED}',{error:{message:String(e?.message??e)}});process.exit();});`;
+/** What a request of the plugin needs; the others need nothing. */
+const NEEDS: Record<string, PluginRequest> = {
+  fs_read: 'read',
+  fs_write: 'write',
+  bash: 'run',
+  fetch: 'fetch',
+};
 
 export class PluginSubprocess {
   private child: ChildProcess | undefined;
@@ -51,7 +66,12 @@ export class PluginSubprocess {
   private stopping: Promise<void> | undefined;
   private exited: Promise<void> = Promise.resolve();
 
-  constructor(private readonly opts: PluginSubprocessOpts) {}
+  /** What it may ask for; the user saw this list before installing it. */
+  private readonly requests: Set<PluginRequest>;
+
+  constructor(private readonly opts: PluginSubprocessOpts) {
+    this.requests = new Set(pluginRequests(opts.plugin.manifest));
+  }
   get plugin(): InstalledPlugin {
     return this.opts.plugin;
   }
@@ -81,20 +101,25 @@ export class PluginSubprocess {
           env: { ...plan.env, DEEPCODE_PLUGIN_TOKEN: this.opts.token },
         },
       ));
-      const ready = new Promise<void>((resolveReady, rejectReady) => {
-        this.pendingRequests.set('__deepcode_ready__', {
-          resolve: () => resolveReady(),
-          reject: rejectReady,
+      const heard = (id: string): Promise<void> => {
+        const answer = new Promise<void>((done, reject) => {
+          this.pendingRequests.set(id, { resolve: () => done(), reject });
         });
-      });
+        answer.catch(() => undefined); // It may come after nobody waits for it.
+        return answer;
+      };
+      const ready = heard(READY);
+      const loaded = heard(LOADED);
       this.alive = true;
       this.exited = new Promise<void>((resolveExit) => {
         child.once('error', (error) => {
           this.revoke(error);
           resolveExit();
         });
-        child.once('exit', () => {
-          this.revoke(new Error('plugin subprocess exited'));
+        child.once('exit', (code) => {
+          // Of its own accord and without an error, a plugin may end at any time.
+          if (code === 0) this.pendingRequests.get(LOADED)?.resolve(true);
+          this.revoke(new Error(`plugin subprocess exited${code ? ` with code ${code}` : ''}`));
           this.killGroup('SIGKILL'); // Even a completed leader must not leave descendants.
         });
         child.once('close', () => resolveExit());
@@ -119,6 +144,7 @@ export class PluginSubprocess {
         process.stderr.write(`[plugin ${this.plugin.manifest.name}] ${chunk.toString('utf8')}`);
       });
       await bounded(ready, STARTUP_MS, 'Plugin failed to start under isolation');
+      await Promise.race([loaded, sleep(LOAD_MS, undefined, { ref: false })]);
     } catch (error) {
       await this.stop();
       throw error;
@@ -199,6 +225,7 @@ export class PluginSubprocess {
 
   private failProtocol(): void {
     process.stderr.write(`[plugin ${this.plugin.manifest.name}] invalid or oversized RPC frame\n`);
+    this.revoke(new Error('invalid or oversized RPC frame'));
     void this.stop().catch((error: unknown) =>
       process.stderr.write(`${(error as Error).message}\n`),
     );
@@ -236,7 +263,10 @@ export class PluginSubprocess {
     const pending = this.pendingRequests.get(id);
     if (!pending) return;
     this.pendingRequests.delete(id);
-    if (msg.error) pending.reject(new Error('plugin RPC error'));
+    if (id === LOADED && msg.error) {
+      const { message } = msg.error as { message?: unknown };
+      pending.reject(new Error(String(message).slice(0, 500)));
+    } else if (msg.error) pending.reject(new Error('plugin RPC error'));
     else pending.resolve(msg.result);
   }
   private async handlePluginRequest(req: RpcRequest): Promise<void> {
@@ -251,6 +281,9 @@ export class PluginSubprocess {
     };
     try {
       this.controller.signal.throwIfAborted();
+      const need = Object.hasOwn(NEEDS, req.method) ? NEEDS[req.method] : undefined;
+      if (need && !this.requests.has(need))
+        throw new Error(`plugin.json does not list the permission "${need}"`);
       let result: unknown;
       const signal = this.controller.signal;
       switch (req.method) {
@@ -311,7 +344,11 @@ export interface SpawnAllOpts {
   host: PluginSubprocessOpts['host'];
   sandbox?: SandboxConfig;
 }
-export async function spawnAllPlugins(opts: SpawnAllOpts): Promise<PluginSubprocess[]> {
+export async function spawnAllPlugins(
+  opts: SpawnAllOpts,
+  failed: (name: string, reason: string) => void = (name, reason) =>
+    void process.stderr.write(`[plugin ${name}] start failed: ${reason}\n`),
+): Promise<PluginSubprocess[]> {
   const out: PluginSubprocess[] = [];
   for (const plugin of opts.plugins) {
     if (!plugin.enabled) continue;
@@ -325,9 +362,7 @@ export async function spawnAllPlugins(opts: SpawnAllOpts): Promise<PluginSubproc
       await sub.start();
       out.push(sub);
     } catch (error) {
-      process.stderr.write(
-        `[plugin ${plugin.manifest.name}] start failed: ${(error as Error).message}\n`,
-      );
+      failed(plugin.manifest.name, (error as Error).message);
     }
   }
   return out;

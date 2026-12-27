@@ -96,6 +96,15 @@ const VALID_MODES: Mode[] = [
 ];
 const VALID_EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
+/** Flags of one subcommand, which reads them itself. */
+const COMMAND_FLAGS: Partial<Record<string, string[]>> = {
+  contract: ['--force'],
+  hooks: ['--all'],
+  ledger: ['--kind', '--limit', '--out', '--and-later', '--skip-conflicts'],
+  plugins: ['--yes', '-y'],
+  trust: ['--plan-only', '--remove', '--list'],
+};
+
 export function parseArgs(argv: string[]): ParsedArgs {
   const out: ParsedArgs = {
     showHelp: false,
@@ -140,8 +149,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
         out.workspace = argv.slice(i + 1);
         return out;
       // Known flags only: a misspelled `trust --remove` must not grant trust.
-      case out.positional[0] === 'trust' && ['--plan-only', '--remove', '--list'].includes(a):
-      case out.positional[0] === 'hooks' && a === '--all':
+      case COMMAND_FLAGS[out.positional[0] ?? '']?.includes(a):
         out.positional.push(a);
         break;
       case a === '-p' || a === '--print':
@@ -348,7 +356,10 @@ USAGE
   deepcode trust --remove | --list      Take that back, or list trusted directories
   deepcode hooks list|trust|revoke      Review exact project command-hook definitions
   deepcode plugins list [--json]        List installed plugins
-  deepcode plugins install <spec>       Install a plugin (gh:owner/repo | name@npm | ./path)
+  deepcode plugins inspect <spec>       What a plugin can do (gh:owner/repo | name@npm | ./path)
+  deepcode plugins install <spec>       Show that, ask, and install it (--yes: don't ask)
+  deepcode plugins update <name>        The same with its newest version
+  deepcode plugins rollback <name>      Back to the version before
   deepcode plugins uninstall <name>     Remove an installed plugin
   deepcode skills list [--json]         List available skills
   deepcode completion <shell>           Print a bash/zsh/fish shell-completion script

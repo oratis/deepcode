@@ -78,7 +78,7 @@ describe('a runtime', () => {
 
     const runtime = await open({ builtinSkills: join(root, 'shipped'), promptEnd: ['The end.'] });
     expect(runtime.systemPrompt).toMatch(
-      /^You are DeepCode[^]*User-level[^]*Project agent[^]*with DeepCode[^]*the result[^]*Be brief\.\n\nThe end\.$/,
+      /^You are DeepCode[^]*User-level[^]*Project agent[^]*the result[^]*with DeepCode[^]*Be brief\.\n\nThe end\.$/,
     );
     expect(runtime.tools.get('Skill')).toBeDefined();
     const context = { event: 'UserPromptSubmit' as const, cwd, triggeredAt: '', payload: {} };

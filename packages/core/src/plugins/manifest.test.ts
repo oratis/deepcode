@@ -7,11 +7,11 @@ import {
   collectPluginContributions,
   computeSourceHash,
   discoverPlugins,
-  installLocal,
   loadTrustState,
   readManifest,
   saveTrustState,
 } from './manifest.js';
+import { installLocal } from './install.js';
 
 async function fakePlugin(base: string, manifest: Record<string, unknown>): Promise<string> {
   const dir = join(base, 'src');

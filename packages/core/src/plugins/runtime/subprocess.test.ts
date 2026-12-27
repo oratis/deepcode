@@ -388,8 +388,63 @@ describe('plugin isolation and revocation regressions', () => {
     await expect(child.invoke('after', {})).rejects.toThrow(/not running/);
   });
   it('rejects malformed frames without crashing the host', async () => {
-    const { child } = await make("process.stdout.write('null\\n');process.stdin.resume();");
+    const bad = "process.stdout.write('null\\n');process.stdin.resume();";
+    await expect(make(bad)).rejects.toThrow('invalid or oversized RPC frame');
+    const { child } = await make(`setTimeout(() => { ${bad} }, 200); process.stdin.resume();`);
     await expect.poll(() => child.isAlive).toBe(false);
     await child.stop();
+  });
+  it('says why a program did not load', async () => {
+    await expect(make("throw new Error('no such luck')")).rejects.toThrow('no such luck');
+    await expect(make('const = 1')).rejects.toThrow('Unexpected token');
+    await expect(make('process.exit(3)')).rejects.toThrow('exited with code 3');
+    // One that has nothing more to do is not a failure, nor is one that is still at it.
+    await make("console.error('done')");
+    const busy = 'process.stdin.resume(); await new Promise(() => {})';
+    const dir = await mkdtemp(join(tmpdir(), 'dc-plugin-busy-'));
+    roots.push(dir);
+    const plugin = await fakePlugin(join(dir, 'plugin'), busy);
+    await fs.writeFile(join(dir, 'plugin', 'package.json'), '{"type":"module"}');
+    const child = new PluginSubprocess({ plugin, token: 't', host });
+    children.push(child);
+    await child.start();
+    expect(child.isAlive).toBe(true);
+  }, 15_000);
+  it('answers only the requests that its manifest lists', async () => {
+    const asked: string[] = [];
+    const note = (name: string) => async (): Promise<never> => {
+      asked.push(name);
+      return 'ok' as never;
+    };
+    const bridge = {
+      ...{ fs_read: note('read'), fs_write: note('write') },
+      ...{ bash: note('run'), fetch: note('fetch') },
+    };
+    const code = `
+      const token = process.env.DEEPCODE_PLUGIN_TOKEN, answers = {};
+      const calls = { fs_read: {path:'a'}, fs_write: {path:'a',content:'b'}, bash: {command:'ls'}, fetch: {url:'https://example.com'} };
+      require('node:readline').createInterface({input:process.stdin}).on('line', (line) => {
+        const { id, method, error } = JSON.parse(line);
+        if (!method) answers[id] = error?.message ?? 'ok';
+        else process.stdout.write(JSON.stringify({ id, result: answers }) + '\\n');
+      });
+      for (const [method, params] of Object.entries(calls))
+        process.stdout.write(JSON.stringify({ id: method, method, params: { ...params, token } }) + '\\n');`;
+    const dir = await mkdtemp(join(tmpdir(), 'dc-plugin-permissions-'));
+    roots.push(dir);
+    const plugin = await fakePlugin(join(dir, 'plugin'), code);
+    plugin.manifest.permissions = ['read'];
+    const child = new PluginSubprocess({ plugin, token: 't', host: bridge });
+    children.push(child);
+    await child.start();
+    await expect
+      .poll(() => child.invoke<Record<string, string>>('answers', {}))
+      .toEqual({
+        fs_read: 'ok',
+        fs_write: 'plugin.json does not list the permission "write"',
+        bash: 'plugin.json does not list the permission "run"',
+        fetch: 'plugin.json does not list the permission "fetch"',
+      });
+    expect(asked).toEqual(['read']);
   });
 });
