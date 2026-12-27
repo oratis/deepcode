@@ -459,7 +459,7 @@ describe.skipIf(!RUN)('bwrap sandbox (real-kernel integration)', () => {
           expect(stateOf(denied)).toEqual(before);
         }
         const rest = await run('cat top && echo ok > free/ok', { denyWrite: [path] });
-        expect(rest).toMatchObject({ code: 0, stdout: 'ORIGINAL top\n' });
+        expect(rest, rest.stderr).toMatchObject({ code: 0, stdout: 'ORIGINAL top\n' });
       });
     });
 
