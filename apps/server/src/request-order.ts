@@ -9,7 +9,7 @@ export class RequestOrder {
   /** The last request of each thread whose interrupted turn is still ending. */
   private readonly settling = new Map<unknown, Promise<unknown>>();
 
-  /** Everything but workspaces, attempts, changes and plugins, which nobody has to wait for. */
+  /** Everything but workspaces, attempts, goals, changes and plugins, which nobody has to wait for. */
   async settled(): Promise<void> {
     await this.tail;
     await Promise.all(this.settling.values());
@@ -21,7 +21,8 @@ export class RequestOrder {
     const threadId = request.params?.threadId;
     const earlier = this.settling.get(threadId);
     const before = this.tail;
-    if (/^(?:workspaces|attempts|changes|plugins)\//.test(request.method)) return before.then(work);
+    if (/^(?:workspaces|attempts|goals|changes|plugins)\//.test(request.method))
+      return before.then(work);
     if (!earlier && request.method !== 'turn/interrupt') {
       const task = before.then(work);
       this.tail = task.catch(() => undefined);

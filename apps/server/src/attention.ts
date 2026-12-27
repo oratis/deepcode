@@ -1,6 +1,7 @@
 import {
   compareAttention,
   isBlocking,
+  reachedLimit,
   threadTitle,
   type AttentionItem,
   type AttentionListResult,
@@ -24,7 +25,11 @@ export class AttentionQueue {
   private readonly items = new Map<string, AttentionItem>();
   private revision = 0;
 
-  constructor(private readonly changed: (revision: number) => void) {}
+  constructor(
+    private readonly changed: (revision: number) => void,
+    /** Whether another turn follows by itself there, so that the end of one is no news. */
+    private readonly goesOn: (threadId: string) => boolean = () => false,
+  ) {}
 
   /** Answers `attention/*`. */
   handle({ method, params }: ProtocolRequest): unknown {
@@ -39,7 +44,7 @@ export class AttentionQueue {
     if (event.type === 'turn.completed' || event.type === 'turn.failed')
       this.ended(
         event.turn.id,
-        event.type === 'turn.completed' ? 'finished' : 'failed',
+        event.type === 'turn.completed' || reachedLimit(event.turn) ? 'finished' : 'failed',
         event.turn.completedAt ?? now(),
       );
     else if (event.type === 'turn.interrupted') this.ended(event.turn.id, undefined, now());
@@ -53,6 +58,7 @@ export class AttentionQueue {
       revision: this.revision,
       items: items
         .filter((item) => item.kind !== 'running' || !blocked.has(item.turnId))
+        .filter((item) => !isOutcome(item) || !this.goesOn(item.threadId))
         .sort(compareAttention),
     };
   }
@@ -141,6 +147,11 @@ export class AttentionQueue {
     const items = [...this.items.values()].filter((item) => item.threadId === threadId);
     for (const item of items) item.title = title;
     if (items.length) this.bump();
+  }
+
+  /** What `goesOn` says has changed. */
+  refresh(): void {
+    this.bump();
   }
 
   private wait(turnId: string, build: (turn: TurnInfo) => AttentionItem): void {

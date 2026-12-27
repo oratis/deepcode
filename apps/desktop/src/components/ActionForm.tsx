@@ -21,7 +21,8 @@ export function ActionForm({
   working: string;
   disabled: boolean;
   action: () => Promise<void>;
-  onClose: () => void;
+  /** Without it there is nothing to cancel. */
+  onClose?: () => void;
   /** Where no field of its own does. */
   takesFocus?: boolean;
   children: ReactNode;
@@ -59,7 +60,7 @@ export function ActionForm({
         if (!running && !disabled) void run();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.nativeEvent.isComposing && !running) onClose();
+        if (e.key === 'Escape' && !e.nativeEvent.isComposing && !running) onClose?.();
       }}
     >
       <fieldset disabled={running}>{children}</fieldset>
@@ -72,9 +73,11 @@ export function ActionForm({
         <button type="submit" className="ch-btn primary" disabled={running || disabled}>
           {running ? working : submit}
         </button>
-        <button type="button" className="ch-btn" disabled={running} onClick={onClose}>
-          {t('Cancel')}
-        </button>
+        {onClose && (
+          <button type="button" className="ch-btn" disabled={running} onClick={onClose}>
+            {t('Cancel')}
+          </button>
+        )}
       </div>
     </form>
   );

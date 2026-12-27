@@ -11,6 +11,7 @@ import {
   type McpConnections,
   type McpServerConfig,
   type ShellRegistry,
+  type TurnLimits,
 } from '@deepcode/core';
 import { appendAllowMatcher, settingsPaths } from '@deepcode/core/config';
 import { CredentialsStore } from '@deepcode/core/credentials';
@@ -24,6 +25,7 @@ import {
 import { SessionManager } from '@deepcode/core/sessions';
 
 import { ClaudeSdkEngine } from './engines/claude-sdk.js';
+import type { Goals } from './goals.js';
 import { RuntimeHostExecutor } from './runtime-executor.js';
 import type { SessionMessages } from './session-messages.js';
 import { withWorkspaceVariables, workspacePrompt } from './workspace-tools.js';
@@ -60,6 +62,8 @@ export function createDefaultTurnExecutor(
     deniedTools?: () => string[];
     /** Gives agents the tools to write to other sessions. */
     messages?: SessionMessages;
+    /** Gives them the tools of the goal of their session, and its budget. */
+    goals?: Goals;
     /** The folder with the skills that ship with DeepCode, if this host has it. */
     builtinSkills?: string;
   } = {},
@@ -92,7 +96,9 @@ export function createDefaultTurnExecutor(
         : BUILTIN_TOOLS;
       const running = context.modeExplicit ? mode : (settings.permissions?.defaultMode ?? mode);
       const { threadId, turnId, input, signal } = context;
-      const messages = options.messages;
+      const goal = await options.goals?.turn(threadId, turnId, input);
+      // Its budget does not hold in another session, so it hands nothing over there.
+      const messages = goal?.tokens === undefined ? options.messages : undefined;
       const runtime = await openRuntime({
         ...{ cwd, directory: home, config, provider },
         engines: [new ClaudeSdkEngine({ settings, store })],
@@ -101,15 +107,18 @@ export function createDefaultTurnExecutor(
           ...tools,
           ...(context.reviewAction?.kind === 'revert' ? [RestoreReviewActionTool] : []),
           ...(messages?.tools({ threadId, turnId, cwd, mode: running, signal, input }) ?? []),
+          ...(goal?.tools ?? []),
         ],
         prompt: [
           `${DEFAULT_SYSTEM_PROMPT} ${REVIEW_PROMPT}`,
           ...(variables ? [workspacePrompt(variables)] : []),
+          ...(goal?.prompt ? [goal.prompt] : []),
         ].join('\n\n'),
         builtinSkills: options.builtinSkills,
         mcp: options.mcp?.(threadId, cwd),
         mcpServers: options.mcpServers?.(threadId),
         deniedTools: options.deniedTools?.(),
+        limits: goal?.tokens === undefined ? undefined : within(settings.limits, goal.tokens),
         payments: options.payments?.(loaded, directory),
         signal,
       });
@@ -144,4 +153,10 @@ export function createDefaultTurnExecutor(
     },
     sessionManager,
   });
+}
+
+/** The smaller of the two budgets. One that makes no sense stays, and is refused as always. */
+function within(limits: TurnLimits | undefined, tokens: number): TurnLimits {
+  const own = limits?.tokenBudget;
+  return { ...limits, tokenBudget: own === undefined || own >= tokens ? tokens : own };
 }

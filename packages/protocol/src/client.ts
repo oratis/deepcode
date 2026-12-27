@@ -31,6 +31,7 @@ const UNTIMED: ReadonlySet<ProtocolMethod> = new Set([
   'workspaces/archive',
   'attempts/start',
   'attempts/keep',
+  'goals/stop',
   'changes/commit',
   'changes/push',
   'changes/github',

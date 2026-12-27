@@ -123,6 +123,9 @@ export {
   type Snapshot,
 } from './sessions/index.js';
 
+export { replaceFile } from './sessions/lease.js';
+export { stillRuns, thisProcess, type ProcessId } from './process-lock.js';
+
 // Agent loop
 export { runAgent, AGENT_MODULE_VERSION } from './agent.js';
 export type { RunAgentOptions, RunAgentResult, TranscriptEntry } from './agent.js';

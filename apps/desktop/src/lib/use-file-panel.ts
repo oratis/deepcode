@@ -46,11 +46,15 @@ export interface UseFilePanel {
   setWidth: (width: number) => void;
 }
 
-export function useFilePanel(): UseFilePanel {
+/** `onOpen`: a file was opened, however that came about, and wants to be seen. */
+export function useFilePanel(onOpen: () => void): UseFilePanel {
   const [state, dispatch] = useReducer(filePanelReducer, loadWidth(), initialFilePanelState);
   // Per-path snapshot cache (with blob contents) so selectHistory can recompute
   // a diff without re-hitting Tauri. Refreshed on every open().
   const snapsByPath = useRef(new Map<string, SessionSnapshot[]>());
+
+  const opened = useRef(onOpen);
+  opened.current = onOpen;
 
   const open = useCallback(async (path: string): Promise<void> => {
     let source: string;
@@ -77,6 +81,7 @@ export function useFilePanel(): UseFilePanel {
       }
     }
     dispatch({ type: 'open', tab: { path, source, diff, history } });
+    opened.current();
   }, []);
 
   const selectHistory = useCallback(

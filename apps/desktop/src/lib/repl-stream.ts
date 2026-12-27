@@ -10,7 +10,14 @@
 
 // The card header's label comes from core, so the CLI and the extension read
 // the same answer rather than each keeping their own key list.
-import { messageOrigin, type MessageOrigin } from '@deepcode/protocol';
+import {
+  goalTurn,
+  messageOrigin,
+  reachedLimit,
+  type GoalTurn,
+  type MessageOrigin,
+  type TurnSnapshot,
+} from '@deepcode/protocol';
 
 import { t } from './i18n.js';
 import { pickTarget } from '@deepcode/core/dist/tools/presentation.js';
@@ -60,6 +67,8 @@ export interface UserMsg {
   turnId?: string;
   /** The session whose agent wrote it. Absent if the user did. */
   from?: MessageOrigin;
+  /** Set if it was not written by anybody: a goal began the turn. */
+  goal?: GoalTurn;
 }
 export interface AssistantMsg {
   role: 'assistant';
@@ -367,10 +376,12 @@ export function threadToMsgs(thread: ThreadLike): Msg[] {
         case 'user_message':
           if (str(item.payload.text)) {
             const from = messageOrigin(item.payload);
+            const goal = goalTurn(item.payload);
             msgs.push({
               ...{ role: 'user', text: str(item.payload.text) },
               ...(turnId && { turnId }),
               ...(from && { from }),
+              ...(goal && { goal }),
             });
           }
           turnId = undefined;
@@ -427,6 +438,7 @@ export function threadToMsgs(thread: ThreadLike): Msg[] {
           break;
 
         case 'error':
+          if (reachedLimit(turn as TurnSnapshot)) break;
           msgs.push({
             role: 'system',
             text: str(item.payload.message) || t('Turn failed.'),

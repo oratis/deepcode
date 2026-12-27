@@ -88,7 +88,7 @@ export interface SessionHost {
 export interface SessionsState {
   readonly conversations: Readonly<Record<string, Conversation>>;
   readonly activeKey: string | null;
-  /** Moves when the session index is worth re-reading: a thread appeared or a turn ended. */
+  /** Moves when the session index is worth re-reading: a thread appeared, got its name, or a turn ended. */
   readonly revision: number;
 }
 
@@ -112,6 +112,8 @@ export class SessionStore {
   private recency: string[] = [];
   /** Requests answered here, so an older queue reading cannot bring one back. */
   private readonly settled = new Set<string>();
+  /** Threads that are being made, by conversation. */
+  private readonly binding = new Map<string, Promise<string>>();
 
   /**
    * `host` is read at call time: `window.deepcode` is installed at startup.
@@ -297,8 +299,9 @@ export class SessionStore {
     for (const turn of [...(thread?.turns ?? [])].reverse()) {
       if (turn.id === chosen?.after) break;
       const input = turn.items.find(({ type }) => type === 'user_message')?.payload;
-      // A review action carries none, and another session's message not the user's.
-      if (!input?.mode || input.from) continue;
+      // A review action carries none. What another session sent, or a goal, says
+      // nothing about the messages of the user.
+      if (!input?.mode || input.from || input.goal) continue;
       left = input.mode;
       break;
     }
@@ -412,35 +415,55 @@ export class SessionStore {
     void this.send(key, next.text, next);
   }
 
+  /** Its thread on the server, which it may not have yet. */
+  threadOf(key: string): Promise<string> {
+    const known = this.binding.get(key);
+    if (known) return known;
+    const { threadId, cwd } = this.state.conversations[key]!;
+    if (threadId) return Promise.resolve(threadId);
+    const bound = this.host()
+      .agent.createSession({ cwd })
+      .then(({ sessionId }) => {
+        this.update(key, (current) => ({ ...current, threadId: sessionId }));
+        this.recordMode(key);
+        this.bump();
+        return sessionId;
+      })
+      .finally(() => this.binding.delete(key));
+    this.binding.set(key, bound);
+    return bound;
+  }
+
   /**
    * Start a turn. False when this conversation cannot take one now. A message
    * from the queue leaves the composer alone, and returns to the queue if the
    * turn does not start.
    */
-  async send(key: string, text: string, queued?: QueuedMessage): Promise<boolean> {
+  async send(
+    key: string,
+    text: string,
+    queued?: QueuedMessage,
+    /** For this turn only. The conversation keeps its own. */
+    inMode?: AgentMode,
+  ): Promise<boolean> {
     const conversation = this.state.conversations[key];
     if (!conversation || !isFree(conversation)) return false;
     const sent: Msg = { role: 'user', text };
     this.update(key, (current) => ({
       ...current,
       messages: [...current.messages, sent],
-      draft: queued ? current.draft : '',
+      // Unless it was not written there.
+      draft: queued || (inMode && current.draft.trim() !== text) ? current.draft : '',
       busy: true,
       activeTurnId: null,
       outcome: 'Starting',
     }));
     try {
-      let threadId = conversation.threadId;
-      if (!threadId) {
-        threadId = (await this.host().agent.createSession({ cwd: conversation.cwd })).sessionId;
-        // Bound before the turn starts, so its first event finds its way here,
-        // and kept if the start fails, so a retry continues the same thread.
-        const bound = threadId;
-        this.update(key, (current) => ({ ...current, threadId: bound }));
-        this.recordMode(key);
-        this.bump();
-      }
-      const { model, mode, effort } = conversation;
+      // Bound before the turn starts, so its first event finds its way here,
+      // and kept if the start fails, so a retry continues the same thread.
+      const threadId = await this.threadOf(key);
+      const { model, effort } = conversation;
+      const mode = inMode ?? conversation.mode;
       const { turnId } = await this.host().agent.start({
         sessionId: threadId,
         userMessage: text,
@@ -455,6 +478,7 @@ export class SessionStore {
           ? { ...current, messages }
           : { ...current, messages, activeTurnId: turnId, turnIds: [...current.turnIds, turnId] };
       });
+      if (inMode) this.recordMode(key);
       return true;
     } catch (error) {
       this.update(key, (current) =>
@@ -797,7 +821,10 @@ export class SessionStore {
     const current = this.state.conversations[key];
     if (!current) return;
     const next = change(current);
-    if (next !== current) this.put(next);
+    if (next === current) return;
+    this.put(next);
+    // Its first turn names a session.
+    if (!current.turnIds.length && next.activeTurnId) this.bump();
   }
 
   private updateInteraction(
@@ -901,8 +928,8 @@ function withoutTurns(current: Conversation, thread: ThreadSnapshot): Conversati
     ...withMessages(current, kept.some(({ role }) => role !== 'system') ? kept : []),
     ...factsOf(thread),
     outcome: 'Ready',
-    // What another session wrote does not become the user's words.
-    draft: [first?.role === 'user' && !first.from ? first.text : '', current.draft]
+    // What somebody else wrote does not become the user's words.
+    draft: [first?.role === 'user' && !first.from && !first.goal ? first.text : '', current.draft]
       .filter(Boolean)
       .join('\n'),
     rewound: rewoundOf(thread, removed),
@@ -914,7 +941,7 @@ function withTurnsAgain(current: Conversation, thread: ThreadSnapshot): Conversa
   const { removed } = current.rewound ?? {};
   if (!removed) return fromSnapshot(current, thread.id, { history: [], thread });
   const [first] = removed;
-  const returned = first?.role === 'user' ? first.text : '';
+  const returned = first?.role === 'user' && !first.from && !first.goal ? first.text : '';
   const draft =
     returned && current.draft.startsWith(returned)
       ? current.draft.slice(returned.length).replace(/^\n/, '')

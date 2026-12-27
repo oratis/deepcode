@@ -55,9 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop: commit the files you tick, push the branch, and open a pull request, each after a form that says what will happen. Nothing is done if a file, the branch or the address has changed since you looked. DeepCode never forces a push, and it does not run the repository's Git hooks; the form names the ones it skipped.
 - Desktop: the checks of the branch on GitHub, and one click to hand a failed one to the agent with the end of its log. This and pull requests need the GitHub CLI, signed in.
 - Permission rules can name one exact input: `Bash(=npm test)` matches `npm test` and nothing else. `Bash(npm test)` is a prefix and also matches `npm test; rm -rf dist`.
-- App-server: `rule` and `itemId` in `approval.requested`, `compaction` items in a thread, `usage` in a finished turn, and the optional methods `usage/summary`, `attempts/*`, `changes/*`, `rewind/*`, `shells/*` and `mcp/*`. See [the protocol](docs/design/app-server-v1.md).
+- App-server: `rule` and `itemId` in `approval.requested`, `compaction` items in a thread, `usage` in a finished turn, and the optional methods `usage/summary`, `attempts/*`, `goals/*`, `changes/*`, `rewind/*`, `shells/*` and `mcp/*`. See [the protocol](docs/design/app-server-v1.md).
 - **`deepcode web`**: your sessions in a browser on this computer. Start turns, allow or deny what DeepCode asks for, answer its questions, and stop it, in one window or several. See [DeepCode in a browser](docs/web.md).
 - **Several attempts at one task**, in the desktop app. Have a task done two to four times, each time in a folder and branch of its own and with the model you choose, compare the results file by file, and keep one. What the others did stays on their branches. See [the guide](docs/attempts.md).
+- **Goals**, in the desktop app. Say what you want to reach, and the agent proposes the points that have to be true in the end. You change them, choose the permission mode and a budget, and start. It then works turn after turn until it reports each point with what shows it, needs you, or has used up the budget. You decide whether the goal is reached. See [the guide](docs/goals.md).
 - **Sessions can write to each other**, in the desktop app and in `deepcode web`. Ask the agent to find something out from another session of the repository, or to tell it something. You approve each message, and the other session works with its own conversation and asks as in the default mode. There are limits against endless exchanges. See [messages between sessions](docs/session-messages.md).
 - **`deepcode acp`**: DeepCode as an agent inside Zed, the JetBrains IDEs and other editors with the Agent Client Protocol. You see its edits and commands there, approve them, and can go on with a session from the terminal or the desktop app. See [how to set it up](docs/acp.md).
 - **An SDK in the npm package**: `import { DeepCode } from '@oratis/deepcode/sdk'` runs turns from your own program, with their events, their result, and your function deciding what they may do. Without one, the answer is no. See [the guide](docs/sdk.md).
@@ -80,6 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `deny` and `ask` rules for reading, searching and fetching now also hold in plan mode. Before, plan mode allowed a read that a rule forbids.
 - An update of a plugin left files of the old version in the new one, and an interrupted one left a mix of both.
 - Installing a plugin could write outside the plugin folder, and `plugins uninstall` could delete there.
 - A plugin whose program does not load is now reported, with the reason.

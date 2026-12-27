@@ -1,5 +1,7 @@
 import type {
+  CompletedItem,
   ConfigDiagnosticsResult,
+  Goal,
   InitializeResult,
   ProtocolEvent,
   ProtocolArguments,
@@ -12,7 +14,11 @@ import type {
 } from '@deepcode/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { DesktopProtocolAgent, type ProtocolTransport } from './protocol-agent.js';
+import {
+  DesktopProtocolAgent,
+  type DesktopAgentEvent,
+  type ProtocolTransport,
+} from './protocol-agent.js';
 
 class FakeTransport implements ProtocolTransport {
   handler?: (event: ProtocolEvent) => void;
@@ -417,6 +423,50 @@ describe('several threads at once', () => {
   });
 });
 
+describe('a goal', () => {
+  it('tells how it stands, and that a turn at its limit is not a failure', async () => {
+    const transport = new FakeTransport();
+    const events: DesktopAgentEvent[] = [];
+    const agent = new DesktopProtocolAgent(transport, (event) => events.push(event));
+    await agent.capabilities();
+    events.length = 0;
+    const marker = { turn: 2, objective: 'A login' };
+    const items: CompletedItem[] = [
+      { id: 'i', type: 'user_message', completedAt: '', payload: { text: 'Go on', goal: marker } },
+    ];
+    const ended = (code: string): TurnSnapshot => ({
+      ...{ ...turn, status: 'failed' },
+      items: [
+        ...items,
+        { id: 'e', type: 'error', completedAt: '', payload: { code, message: code } },
+      ],
+    });
+    transport.handler?.({ type: 'turn.started', threadId: thread.id, turn: { ...turn, items } });
+    transport.handler?.({ type: 'turn.failed', threadId: thread.id, turn: ended('max_turns') });
+    const goal: Goal = {
+      ...{ threadId: thread.id, revision: 4, state: 'running' },
+      ...{ turns: 2, used: 5, budget: 9 },
+    };
+    transport.handler?.({ type: 'goal.changed', threadId: thread.id, goal });
+    expect(events).toEqual([
+      expect.objectContaining({ type: 'turn_started', text: 'Go on', goal: marker }),
+      expect.objectContaining({ kind: 'turn_done', stopReason: 'end_turn' }),
+      { kind: 'goal', threadId: thread.id, goal },
+    ]);
+    // Any other error is one.
+    const next = { ...turn, id: 'turn-next' };
+    transport.handler?.({ type: 'turn.started', threadId: thread.id, turn: { ...next, items } });
+    transport.handler?.({
+      ...{ type: 'turn.failed', threadId: thread.id },
+      turn: { ...ended('no_key'), id: next.id },
+    });
+    expect(events.slice(-2)).toEqual([
+      expect.objectContaining({ type: 'error', error: 'no_key' }),
+      expect.objectContaining({ kind: 'turn_done', stopReason: 'error' }),
+    ]);
+  });
+});
+
 describe('optional capabilities', () => {
   it('reads absent flags as not offered', async () => {
     const transport = new FakeTransport();
@@ -424,6 +474,7 @@ describe('optional capabilities', () => {
     await expect(agent.capabilities()).resolves.toEqual({
       workspaces: false,
       attempts: false,
+      goals: false,
       attention: false,
       changes: false,
       rewind: false,
@@ -448,6 +499,7 @@ describe('optional capabilities', () => {
     await expect(agent.capabilities()).resolves.toEqual({
       workspaces: true,
       attempts: false,
+      goals: false,
       attention: false,
       changes: true,
       rewind: true,

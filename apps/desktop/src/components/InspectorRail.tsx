@@ -3,6 +3,7 @@
 // Each icon opens its OWN distinct right-side panel (VS Code activity-bar
 // model), so it's no longer "everything opens the inspector":
 //   • ◔ Needs me  — what every session is waiting on; only when the server has it
+//   • ◎ Goal      — what the session is to reach; only when the server has it
 //   • ⓘ Inspector — plan / context / recent files / session (toggles the panel)
 //   • ▤ Files     — the file preview panel (Source / Diff / History)
 //   • ⑂ Changes   — review findings + the working-tree diff (apply / revert)
@@ -18,6 +19,13 @@ interface InspectorRailProps {
     active: boolean;
     /** Requests an agent is stopped on. */
     waiting: number;
+    onToggle: () => void;
+  };
+  /** Absent when the app-server does not serve goals. */
+  goal?: {
+    active: boolean;
+    /** Runs, or waits for the user. */
+    state: 'running' | 'waiting' | null;
     onToggle: () => void;
   };
   /** Inspector panel is the visible right panel. */
@@ -42,6 +50,7 @@ interface InspectorRailProps {
 
 export function InspectorRail({
   attention,
+  goal,
   inspectorActive,
   filesActive,
   changesActive,
@@ -88,6 +97,31 @@ export function InspectorRail({
           )}
         </button>
       )}
+      {goal && (
+        <button
+          type="button"
+          className={'rail-btn' + (goal.active ? ' active' : '')}
+          aria-pressed={goal.active}
+          title={
+            t('Goal — what this session is to reach') +
+            (goal.state === 'running'
+              ? t(' · running')
+              : goal.state === 'waiting'
+                ? t(' · needs you')
+                : '')
+          }
+          onClick={goal.onToggle}
+        >
+          <IconGoal />
+          <span className="rail-label">{t('Goal')}</span>
+          {goal.state && (
+            <span className={'dot-badge' + (goal.state === 'waiting' ? ' waiting' : '')}>
+              {goal.state === 'waiting' ? '!' : '•'}
+            </span>
+          )}
+        </button>
+      )}
+
       <button
         type="button"
         className={'rail-btn' + (inspectorActive ? ' active' : '')}
@@ -161,6 +195,25 @@ function IconAttention(): JSX.Element {
     >
       <path d="M2.2 9.4 4 3.4h8l1.8 6v3.2a.7.7 0 0 1-.7.7H2.9a.7.7 0 0 1-.7-.7Z" />
       <path d="M2.4 9.4h3.1c.3 1.2 1.2 1.9 2.5 1.9s2.2-.7 2.5-1.9h3.1" />
+    </svg>
+  );
+}
+
+/** Goal — a target. */
+function IconGoal(): JSX.Element {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="8" r="6" />
+      <circle cx="8" cy="8" r="2.6" />
+      <circle cx="8" cy="8" r="0.6" fill="currentColor" stroke="none" />
     </svg>
   );
 }

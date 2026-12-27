@@ -11,12 +11,14 @@
 //   /preview-app.html?capabilities=mcp      MCP servers in every state
 //   /preview-app.html?capabilities=steering a running turn takes messages
 //   /preview-app.html?capabilities=workspaces,attempts  one task several times over
+//   /preview-app.html?capabilities=attention,goals  a goal, turn after turn
 //   …&capabilities=attention              only some of them (`none` for neither)
 //   …&update=0.7.0                        a newer version is there to install
 
 import type {
   AttemptsKeepParams,
   AttemptsStartParams,
+  GoalSpec,
   AttentionItem,
   CompletedItem,
   McpServer,
@@ -41,6 +43,7 @@ import {
   previewWorkspace,
 } from './preview-parallel.js';
 import { PreviewAttempts } from './preview-attempts.js';
+import { PreviewGoals } from './preview-goals.js';
 import { PreviewChanges } from './preview-changes.js';
 import { PreviewPlugins } from './preview-plugins.js';
 import { PreviewRewind } from './preview-rewind.js';
@@ -187,11 +190,12 @@ const parallel = query.get('scenario') === 'parallel';
 const offered =
   query.get('capabilities')?.split(',') ??
   (parallel
-    ? ['workspaces', 'attempts', 'attention', 'changes', 'rewind', 'shells', 'mcp', 'steering']
+    ? 'workspaces attempts goals attention changes rewind shells mcp steering'.split(' ')
     : []);
 const capabilities = {
   workspaces: offered.includes('workspaces'),
   attempts: offered.includes('attempts'),
+  goals: offered.includes('goals'),
   attention: offered.includes('attention'),
   changes: offered.includes('changes'),
   rewind: offered.includes('rewind'),
@@ -279,6 +283,23 @@ const attempts = new PreviewAttempts({
     await sendEvent({ type: 'turn.started', threadId, turn });
     await say(turn, said);
     if (over) await endTurn(turn);
+  },
+});
+const goals = new PreviewGoals({
+  changed: async (threadId, goal) => {
+    await sendProtocol({ method: 'event', params: { type: 'goal.changed', threadId, goal } });
+    if (goal?.state !== 'running') await attentionChanged();
+  },
+  begin: async (threadId, text, goal) => {
+    const turn = newTurn('turn', threadId);
+    turn.items.push(item('user_message', { text, mode: 'default', goal }));
+    threadRecord(threadId).title ||= goal.objective;
+    latestThreadId = threadId;
+    await sendEvent({ type: 'turn.started', threadId, turn });
+  },
+  end: async (threadId, how) => {
+    const turn = runningTurn(threadId);
+    if (turn) await endTurn(turn, how);
   },
 });
 const item = (type: CompletedItem['type'], payload: CompletedItem['payload']): CompletedItem => ({
@@ -376,7 +397,7 @@ function attentionItems(): AttentionItem[] {
     }
     const kind = turn.status === 'failed' ? 'failed' : 'finished';
     const id = `${kind}:${turn.id}`;
-    if (turn.status === 'interrupted' || acknowledged.has(id)) return [];
+    if (turn.status === 'interrupted' || acknowledged.has(id) || goals.runs(threadId)) return [];
     return [{ ...base, kind, id, since: turn.completedAt ?? turn.startedAt }];
   });
 }
@@ -817,6 +838,7 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       const turn = runningTurn(threadId);
       await respond({ interrupted: turn?.id === request.params.turnId });
       if (turn && !deferInterrupt) await finishInterrupt(threadId);
+      await goals.stop({ by: 'user' });
       break;
     }
     case 'usage/summary':
@@ -839,6 +861,16 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
     case 'attempts/keep':
       await respond(await attempts.keep(request.params as unknown as AttemptsKeepParams));
       break;
+    case 'goals/read':
+    case 'goals/draft':
+    case 'goals/start':
+    case 'goals/stop':
+    case 'goals/close': {
+      const answer = await goals.answer(request);
+      if (answer instanceof Error) await refuse('invalid_state', answer.message);
+      else await respond(answer);
+      break;
+    }
     case 'workspaces/list':
       await respond({ workspaces: workspaces.map(({ record }) => record) });
       break;
@@ -1158,6 +1190,12 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
       await shellsChanged(latestThreadId);
     },
     mcpChanged,
+    /** The agent proposes a goal in the latest thread. */
+    proposeGoal: (spec?: Partial<GoalSpec>) => goals.propose(spec),
+    /** A turn towards the goal is over. */
+    goalStep: (step?: Parameters<PreviewGoals['step']>[0]) => goals.step(step),
+    /** The agent says how the goal stands: reached with `checks`, else blocked. */
+    reportGoal: (report: Parameters<PreviewGoals['report']>[0]) => goals.report(report),
     /** Something in the way of putting this attempt away, once. */
     attemptStuck(stuck: { number: number; reason: string }) {
       attempts.stuck = stuck;

@@ -10,7 +10,7 @@
 import { t, type Phrase } from './i18n.js';
 import { readToolLocations } from '@deepcode/core/dist/tools/presentation.js';
 import type { AttentionItem } from '@deepcode/protocol';
-import type { MessageOrigin } from '@deepcode/protocol';
+import type { GoalTurn, MessageOrigin } from '@deepcode/protocol';
 
 import type { PendingInteraction } from './protocol-agent.js';
 import {
@@ -61,6 +61,8 @@ export interface AgentEvt {
   id?: string;
   /** On `turn_started`: the session whose agent began it, with `text`. */
   from?: MessageOrigin;
+  /** On `turn_started`: the goal that began it, with `text`. */
+  goal?: GoalTurn;
   /** On `steered`: the queued message that the turn has read. */
   messageId?: string;
   // review_finding / review_action
@@ -234,10 +236,14 @@ export function reduceConversation(state: Conversation, event: AgentEvt): Conver
         rewound: null,
         unseen: null,
         // What the user wrote is there already.
-        ...(event.from && {
+        ...((event.from || event.goal) && {
           messages: [
             ...finalizeStreaming(state.messages),
-            { role: 'user', text: event.text ?? '', turnId: event.turnId, from: event.from },
+            {
+              ...{ role: 'user', text: event.text ?? '', turnId: event.turnId },
+              ...(event.from && { from: event.from }),
+              ...(event.goal && { goal: event.goal }),
+            },
           ],
         }),
       };

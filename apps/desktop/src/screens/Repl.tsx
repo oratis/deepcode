@@ -81,6 +81,8 @@ interface ReplScreenProps {
   keepsShells?: boolean;
   /** Several attempts at one task. Absent if the server has none. */
   onAttempts?: (params: AttemptsStartParams) => Promise<void>;
+  /** Work towards a goal, with what the composer says. Absent if the server has none. */
+  onGoal?: (wish: string) => void;
   /** Put the cursor in the composer on arrival. */
   focusComposer?: boolean;
   /** Route to a settings-family screen — `/settings`, `/mcp`, `/about`, … */
@@ -109,6 +111,7 @@ export function ReplScreen({
   canSteer = false,
   keepsShells = false,
   onAttempts,
+  onGoal,
   focusComposer = false,
   onNavigate,
   onClear,
@@ -748,6 +751,16 @@ export function ReplScreen({
                       ta.focus();
                     },
                   },
+                  ...(onGoal
+                    ? [
+                        {
+                          icon: '◎',
+                          label: t('Goal'),
+                          description: t('Work turn after turn until it is reached'),
+                          onClick: () => onGoal(input.trim()),
+                        },
+                      ]
+                    : []),
                   ...(onAttempts
                     ? [
                         {
@@ -943,8 +956,10 @@ function renderMessage(
   onOpenSession?: (threadId: string) => void,
 ): JSX.Element | null {
   if (m.role === 'user') {
-    const { text, turnId, from } = m;
-    return <UserMessage key={i} {...{ text, turnId, from, onOpenSession }} controls={rewind} />;
+    const { text, turnId, from, goal } = m;
+    return (
+      <UserMessage key={i} {...{ text, turnId, from, goal, onOpenSession }} controls={rewind} />
+    );
   }
   if (m.role === 'system') {
     // One-liners are a thin centred hint. Command output (/help, /diff, /cost)

@@ -8,6 +8,10 @@ import type {
   AttemptsReadResult,
   AttemptsStartParams,
   AttemptsStartResult,
+  GoalResult,
+  GoalsCloseParams,
+  GoalsParams,
+  GoalsStartParams,
   AttentionListResult,
   ConfigDiagnosticsResult,
   McpListParams,
@@ -93,6 +97,16 @@ export interface DeepCodeAPI {
     read: (args: AttemptsReadParams) => Promise<AttemptsReadResult>;
     /** Puts the others away. Each says if it could not be. */
     keep: (args: AttemptsKeepParams) => Promise<AttemptsKeepResult>;
+  };
+  /** What a session is to reach, turn after turn. Only when `capabilities().goals`. */
+  goals: {
+    read: (args: GoalsParams) => Promise<GoalResult>;
+    /** From now on, the agent can propose one. */
+    draft: (args: GoalsParams) => Promise<GoalResult>;
+    /** Also goes on with one that stopped. */
+    start: (args: GoalsStartParams) => Promise<GoalResult>;
+    stop: (args: GoalsParams) => Promise<GoalResult>;
+    close: (args: GoalsCloseParams) => Promise<GoalResult>;
   };
   /** Only when `capabilities().attention`. */
   attention: {

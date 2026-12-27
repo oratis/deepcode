@@ -10,6 +10,7 @@ import type {
   AttemptsStartResult,
 } from './attempts.js';
 import type { AttentionListResult } from './attention.js';
+import type { GoalResult, GoalsCloseParams, GoalsParams, GoalsStartParams } from './goals.js';
 import type { McpListParams, McpListResult, McpReconnectParams } from './mcp.js';
 import type { PluginsInspectParams, PluginsInspectResult, PluginsListResult } from './plugins.js';
 import type { ThreadClaimResult } from './owners.js';
@@ -109,6 +110,12 @@ export interface ProtocolMethods {
   'attempts/start': { params: AttemptsStartParams; result: AttemptsStartResult };
   'attempts/read': { params: AttemptsReadParams; result: AttemptsReadResult };
   'attempts/keep': { params: AttemptsKeepParams; result: AttemptsKeepResult };
+  'goals/read': { params: GoalsParams; result: GoalResult };
+  /** From now on, the agent of the session can propose a spec. */
+  'goals/draft': { params: GoalsParams; result: GoalResult };
+  'goals/start': { params: GoalsStartParams; result: GoalResult };
+  'goals/stop': { params: GoalsParams; result: GoalResult };
+  'goals/close': { params: GoalsCloseParams; result: GoalResult };
   'attention/list': { params: Nothing; result: AttentionListResult };
   'attention/ack': { params: { id: string }; result: { acknowledged: true } };
   'usage/summary': { params: Nothing; result: UsageSummaryResult };

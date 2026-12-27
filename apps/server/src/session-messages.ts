@@ -14,6 +14,8 @@ import {
 } from '@deepcode/core';
 import { messageOrigin, type MessageOrigin, type ThreadListEntry } from '@deepcode/protocol';
 
+import { unless, USERS_FIRST_MS, whenFree } from './when-free.js';
+
 export const MESSAGE_LIMITS = {
   /** Of one message. */
   chars: 8_000,
@@ -27,11 +29,6 @@ export const MESSAGE_LIMITS = {
 
 const LISTED = 30;
 const MAX_ANSWER_CHARS = 16_000;
-/**
- * After its turn, the user's own messages go first: a client with some in line
- * sends the next one when it hears that the turn is over.
- */
-const USERS_FIRST_MS = 1_000;
 
 /** What this needs from the server. */
 export interface SessionsPort {
@@ -255,20 +252,12 @@ export class SessionMessages {
     const mine = (async () => {
       // Whoever is stopped does not wait for those before it in line.
       await unless(signal, before);
-      for (;;) {
-        for (let over = this.port.running(to); over; over = this.port.running(to)) {
-          await unless(signal, over);
-          await unless(signal, new Promise((done) => setTimeout(done, this.usersFirstMs)));
-        }
-        signal.throwIfAborted();
-        try {
-          // To its end, even if the sender is stopped: then the turn is there.
-          return await this.outside(() => this.port.start(to, input));
-        } catch (error) {
-          // The user was faster.
-          if (!this.port.running(to)) throw error;
-        }
-      }
+      return whenFree(
+        () => this.port.running(to),
+        () => this.outside(() => this.port.start(to, input)),
+        signal,
+        this.usersFirstMs,
+      );
     })();
     const done = Promise.allSettled([before, mine]);
     this.line.set(to, done);
@@ -349,14 +338,4 @@ async function answered(work: () => Promise<string>): Promise<ToolResult> {
     if ((error as Error).name === 'AbortError') throw error;
     return { content: `Error: ${(error as Error).message}`, isError: true };
   }
-}
-
-/** Rejects as soon as the signal does, whatever the promise does. */
-function unless<T>(signal: AbortSignal, promise: Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const stop = (): void => reject(signal.reason as Error);
-    if (signal.aborted) stop();
-    signal.addEventListener('abort', stop, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
-  });
 }

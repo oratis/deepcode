@@ -409,6 +409,22 @@ describe('threadToMsgs', () => {
     ]);
   });
 
+  it('marks what a goal began, and leaves out that its turn came to a limit', () => {
+    const goal = { turn: 2, objective: 'A login' };
+    const ended = (code: string) => ({
+      status: 'failed',
+      items: [
+        { type: 'user_message', payload: { text: 'Go on with the goal.', goal } },
+        { type: 'error', payload: { code, message: 'Run stopped' } },
+      ],
+    });
+    const began = { role: 'user', text: 'Go on with the goal.', goal };
+    expect(threadToMsgs({ turns: [ended('max_turns'), ended('no_key')] })).toEqual([
+      ...[began, began],
+      { role: 'system', text: 'Run stopped', level: 'error' },
+    ]);
+  });
+
   it('knows which turn a message began, even in a turn with several', () => {
     const says = (text: string) => ({ type: 'user_message', payload: { text } });
     const turns = [

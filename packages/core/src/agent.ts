@@ -203,6 +203,8 @@ const SUBAGENT_TOOL_DENYLIST = new Set([
   // Only the agent the user talks to speaks for the session.
   'SessionList',
   'SessionSend',
+  'GoalPropose',
+  'GoalReport',
 ]);
 /** Default turn cap for a sub-agent run when its frontmatter doesn't set one. */
 const DEFAULT_SUBAGENT_MAX_TURNS = 12;
