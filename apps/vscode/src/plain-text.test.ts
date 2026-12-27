@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { plainText } from './plain-text.js';
+import { approvalPrompt, plainText } from './plain-text.js';
 
 /** How VS Code finds links in a message (its `parseLinkedText`). */
 const LINK = /\[([^\]]+)\]\(((?:https?:\/\/|command:|file:)[^)\s]+)(?: (["'])(.+?)(\3))?\)/i;
@@ -21,5 +21,23 @@ describe('plainText', () => {
   it('leaves other text as it is', () => {
     const text = 'Bash: requires approval: if [ -f a ]; then (cd b && make); fi';
     expect(plainText(text)).toBe(text);
+  });
+});
+
+describe('approvalPrompt', () => {
+  const asked = { toolName: 'Bash', reason: 'Runs npm test' };
+
+  it('names the rule that "always" would add', () => {
+    const { message, rule } = approvalPrompt({ ...asked, rule: 'Bash(npm test)' });
+    expect(rule).toBe('Bash(npm test)');
+    expect(message).toBe(
+      'Bash: Runs npm test. “Always allow” adds this rule to the project: Bash(npm test)',
+    );
+  });
+
+  it('offers none that the call does not have, or that would be cut', () => {
+    const plain = { message: 'Bash: Runs npm test' };
+    expect(approvalPrompt(asked)).toEqual(plain);
+    expect(approvalPrompt({ ...asked, rule: `Bash(=${'x'.repeat(1000)})` })).toEqual(plain);
   });
 });

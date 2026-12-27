@@ -118,6 +118,16 @@ try {
     });
     emit({ kind: 'status', status: 'approval' });
   });
+  // Another conversation is being read, and then there is a new one.
+  await page.evaluate(() => {
+    const emit = (data) => window.dispatchEvent(new MessageEvent('message', { data }));
+    window.emit = emit;
+    emit({ kind: 'status', status: 'opening' });
+  });
+  await page.getByText('Opening', { exact: true }).waitFor();
+  assert.equal(await page.locator('#send').isVisible(), false);
+  assert.equal(await page.locator('#stop').isDisabled(), true);
+  await page.evaluate(() => window.emit({ kind: 'status', status: 'approval' }));
   assert.equal(await page.locator('img').count(), 0);
   assert.equal(await page.evaluate(() => window.compromised), undefined);
   await page
@@ -177,6 +187,14 @@ try {
   await page.getByRole('textbox', { name: 'Message DeepCode' }).fill('Inspect before continuing');
   assert.equal(await page.getByRole('button', { name: 'Send ↑', exact: true }).isEnabled(), true);
   assert.equal(await page.getByRole('button', { name: 'Stop ■', exact: true }).isVisible(), false);
+  await page.evaluate(() => {
+    window.emit({ kind: 'reset' });
+    window.emit({ kind: 'status', status: 'ready' });
+  });
+  await page.getByText('New conversation', { exact: true }).waitFor();
+  await page.getByText('What are we working on?', { exact: true }).waitFor();
+  assert.equal(await page.locator('.msg, .tool').count(), 0);
+  await page.screenshot({ path: join(evidenceDir, 'vscode-new.png') });
   assert.deepEqual(errors, []);
   process.stdout.write(
     'Chromium verified: Enter/Shift+Enter, Send, Stop/Cancelling/Interrupted/Disconnected, tool disclosure and per-turn IDs, text-only hostile output, 280px layout.\n',

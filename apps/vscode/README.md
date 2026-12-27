@@ -5,9 +5,9 @@ protocol and canonical threads as the desktop client.
 
 ## Current state
 
-- Seven commands, an activity-bar chat view, model/effort settings, and a default
+- Nine commands, an activity-bar chat view, model/effort settings, and a default
   `Cmd/Ctrl+Shift+D` keybinding.
-- Canonical thread reuse, a multiline composer with Send/Stop controls, structured text/tool
+- Conversations that survive a reload of the window and can be picked from a list, a multiline composer with Send/Stop controls, structured text/tool
   cards, approval via warning actions, and AskUserQuestion via QuickPick/InputBox.
 - A real extension bundle plus a dedicated app-server child bundle; the extension host never reads
   credentials or constructs a provider/runtime.
@@ -41,6 +41,8 @@ Then:
 | ID                                | Default keybinding | What it does                                             |
 | --------------------------------- | ------------------ | -------------------------------------------------------- |
 | `deepcode.openPanel`              | `Cmd/Ctrl+Shift+D` | Reveal the DeepCode chat view                            |
+| `deepcode.newConversation`        | (panel title)      | Begin a new conversation                                 |
+| `deepcode.openConversation`       | (panel title)      | Pick one of the conversations of this folder             |
 | `deepcode.run`                    | (palette)          | Run agent on the selected text                           |
 | `deepcode.review`                 | (palette)          | Run `code-review` skill on current diff                  |
 | `deepcode.applyReviewFinding`     | (API/context)      | Apply one canonical finding through a normal agent turn  |
@@ -70,8 +72,14 @@ remote content in the webview.
 Press Enter to send, or Shift+Enter for a new line. Input-method composition does not send a
 message. You can draft the next message while a turn runs; Send becomes available after the
 backend reports a terminal state. The draft and current panel transcript survive hiding and
-recreating the view within the same extension session. This is not a new session storage format
-or a history browser, and reloading the extension does not restore the panel transcript.
+recreating the view within the same extension session.
+
+After a reload of the window the panel shows the conversation of this workspace again and goes on
+with it. **Open Conversation** in the title of the panel lists all of this folder, including those
+from the CLI and the desktop app, and **New Conversation** begins another one. Both need the running
+turn to end first. The panel reads them through the app-server and stores only the id of the last
+one. It shows the last 50 turns. Reading writes nothing: a conversation that is in use in another
+client is only claimed when you send a message, and refused if a turn runs there.
 
 Stop changes the status to **Cancelling**. An interrupt acknowledgement alone does not mark the
 turn interrupted; the panel waits for the backend's terminal event. If Stop fails, the panel
@@ -91,7 +99,8 @@ call ID in a later turn cannot overwrite an earlier result.
 
 Approval and input requests appear in the timeline and status bar; respond in VS Code's native
 notification or input picker. These controls still call the app-server's existing approval
-policy. The panel never supplies credentials or grants permission itself.
+policy. The panel never supplies credentials or grants permission itself. **Always allow** is
+offered only when the backend names a rule for it, and the notification shows that rule.
 
 Scrolling up keeps your reading position while new output arrives. Use **Jump to latest** to
 resume following the stream. The interface follows VS Code's theme and focus colours and exposes

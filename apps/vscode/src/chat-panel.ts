@@ -1,7 +1,10 @@
-import type { ProtocolEvent } from '@deepcode/protocol';
+import type { ProtocolEvent, ThreadSnapshot } from '@deepcode/protocol';
+import { assistantText, bounded, findingText, toolKey, toolSummary } from './chat-text.js';
 import type { StartEditorTurn } from './protocol-runtime.js';
+import { transcriptOf } from './transcript.js';
 
 export type ChatStatus =
+  | 'opening'
   | 'ready'
   | 'starting'
   | 'working'
@@ -52,6 +55,7 @@ interface ActiveRun {
 /** Presentation-only controller; the app-server remains the permission and turn owner. */
 export class ChatPanelController {
   private active?: ActiveRun;
+  private opening = false;
   private status: ChatPanelMessage = { kind: 'status', status: 'ready' };
   private readonly transcript: ChatPanelMessage[] = [];
   private nextId = 0;
@@ -68,6 +72,38 @@ export class ChatPanelController {
 
   dispose(): void {
     this.unsubscribeDisconnect();
+  }
+
+  /** A turn runs, or a conversation is being read. */
+  get busy(): boolean {
+    return this.active !== undefined || this.opening;
+  }
+
+  /**
+   * Shows the conversation that `read` finds, or an empty panel for a new one.
+   * With null all stays as it is. Nothing can be sent until then, or it would
+   * go to the conversation before.
+   */
+  async open(read: () => Promise<ThreadSnapshot | null | 'new'>): Promise<void> {
+    if (this.busy) throw new Error('Stop the running turn first.');
+    this.opening = true;
+    const before = this.status;
+    this.setStatus('opening');
+    try {
+      const found = await read();
+      if (found) {
+        this.transcript.length = 0;
+        this.post({ kind: 'reset' });
+        if (found !== 'new') for (const message of transcriptOf(found)) this.emit(message);
+      }
+      this.status = found ? { kind: 'status', status: 'ready' } : before;
+    } catch (error) {
+      this.error(error);
+      this.status = { kind: 'status', status: 'ready' };
+    } finally {
+      this.opening = false;
+      this.post(this.status);
+    }
   }
 
   private disconnected(error: Error): void {
@@ -101,7 +137,7 @@ export class ChatPanelController {
     } else if (value.kind === 'stop') {
       await this.stop();
     } else if (value.kind === 'send' && typeof value.text === 'string' && value.text.trim()) {
-      if (this.active) return;
+      if (this.busy) return;
       await this.start(value.text);
     }
   }
@@ -239,13 +275,8 @@ export class ChatPanelController {
           const text = assistantText(event.item.payload);
           if (text) this.emit({ kind: 'message', id: event.item.id, role: 'assistant', text });
         } else if (event.item.type === 'review_finding') {
-          const p = event.item.payload;
-          this.emit({
-            kind: 'message',
-            id: event.item.id,
-            role: 'notice',
-            text: `Review · ${String(p.title)}\n${String(p.path)}:${String(p.startLine)}\n${String(p.body)}`,
-          });
+          const text = findingText(event.item.payload);
+          this.emit({ kind: 'message', id: event.item.id, role: 'notice', text });
         }
         break;
       case 'turn.completed':
@@ -309,32 +340,4 @@ export class ChatPanelController {
     }
     this.post(message);
   }
-}
-
-function toolSummary(input: Record<string, unknown>): string {
-  for (const key of ['file_path', 'command', 'pattern', 'path', 'url', 'query']) {
-    if (typeof input[key] === 'string') return input[key].slice(0, 160);
-  }
-  return JSON.stringify(input).slice(0, 160);
-}
-
-function toolKey(turnId: string, itemId: string): string {
-  return JSON.stringify([turnId, itemId]);
-}
-
-function bounded(text: string): string {
-  return text.length > 24_000
-    ? `${text.slice(0, 16_000)}\n… ${text.length - 24_000} characters omitted from the middle. Output shortened in this view. …\n${text.slice(-8_000)}`
-    : text;
-}
-
-function assistantText(payload: Record<string, unknown>): string {
-  if (typeof payload.text === 'string') return payload.text;
-  const message = payload.message as { content?: unknown } | undefined;
-  if (!Array.isArray(message?.content)) return '';
-  return message.content
-    .map((block: { type?: unknown; text?: unknown }) =>
-      block?.type === 'text' && typeof block.text === 'string' ? block.text : '',
-    )
-    .join('');
 }

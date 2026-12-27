@@ -54,7 +54,7 @@ export function chatHtml(): string {
   [hidden] { display: none !important; }
   @media (max-width: 320px) { .hint { display: none; } #usage { display: none; } header, #log { padding-left: 10px; padding-right: 10px; } }
 </style></head><body>
-<header><div class="brand">DeepCode</div><div id="thread" title="A conversation in the current workspace">Workspace conversation</div></header>
+<header><div class="brand">DeepCode</div><div id="thread" >New conversation</div></header>
 <main id="log" aria-label="Conversation timeline" tabindex="0">
   <section id="empty"><div class="eyebrow">Your coding workspace</div><h1>What are we working on?</h1><p>Ask a question, investigate a problem, or describe a change. Tool activity and approval requests appear here.</p></section>
 </main>
@@ -77,7 +77,7 @@ export function chatHtml(): string {
   const tools = new Map();
   let busy = false;
   let follow = true;
-  const labels = { ready: 'Ready', starting: 'Starting', working: 'Working', approval: 'Awaiting approval', input: 'Awaiting input', cancelling: 'Cancelling', completed: 'Completed', interrupted: 'Interrupted', disconnected: 'Disconnected', failed: 'Failed' };
+  const labels = { opening: 'Opening', ready: 'Ready', starting: 'Starting', working: 'Working', approval: 'Awaiting approval', input: 'Awaiting input', cancelling: 'Cancelling', completed: 'Completed', interrupted: 'Interrupted', disconnected: 'Disconnected', failed: 'Failed' };
   const draft = vscode.getState();
   if (draft && typeof draft.text === 'string') input.value = draft.text;
   const updateSend = () => { send.disabled = busy || !input.value.trim(); };
@@ -107,6 +107,9 @@ export function chatHtml(): string {
     if (m.kind === 'reset') {
       for (const item of log.querySelectorAll('.msg, .tool')) item.remove();
       messages.clear(); tools.clear(); empty.hidden = false;
+      document.getElementById('usage').textContent = '';
+      const thread = document.getElementById('thread');
+      thread.textContent = 'New conversation'; thread.title = '';
     } else if (m.kind === 'status') setStatus(m.status, m.detail);
     else if (m.kind === 'thread') {
       const thread = document.getElementById('thread');
@@ -124,7 +127,7 @@ export function chatHtml(): string {
     else jump.hidden = false;
   });
   function setStatus(status, detail) {
-    busy = ['starting', 'working', 'approval', 'input', 'cancelling'].includes(status);
+    busy = ['opening', 'starting', 'working', 'approval', 'input', 'cancelling'].includes(status);
     document.body.dataset.busy = String(busy);
     document.getElementById('status').textContent = labels[status] || status;
     if (status === 'starting') document.getElementById('usage').textContent = '';
@@ -132,7 +135,7 @@ export function chatHtml(): string {
     const note = document.getElementById('detail');
     note.textContent = detail || '';
     note.hidden = !detail;
-    send.hidden = busy; stop.hidden = !busy; stop.disabled = status === 'cancelling';
+    send.hidden = busy; stop.hidden = !busy; stop.disabled = status === 'cancelling' || status === 'opening';
     stop.textContent = status === 'cancelling' ? 'Cancelling…' : 'Stop ■';
     if (!busy && restoreFocus) input.focus();
     updateSend();

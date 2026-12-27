@@ -6,6 +6,7 @@ import { SpawnedAppServerConnection } from '@deepcode/app-server/client';
 import {
   ProtocolClient,
   turnIdOf,
+  type ApprovalDecision,
   type ConfigDiagnosticsResult,
   type InitializeResult,
   type ProtocolEvent,
@@ -161,7 +162,8 @@ async function handleExecuteCommand(params: ExecuteCommandParams, send: SendFn):
         (params.arguments?.[0] ?? {}) as {
           turnId?: string;
           requestId?: string;
-          decision?: 'allow' | 'deny' | 'always';
+          decision?: ApprovalDecision;
+          rule?: string;
         },
       );
     case 'deepcode.respondUserInput':
@@ -301,7 +303,9 @@ async function handleResumeThread(args: { threadId?: string }): Promise<ThreadSn
 async function handleApproval(args: {
   turnId?: string;
   requestId?: string;
-  decision?: 'allow' | 'deny' | 'always';
+  decision?: ApprovalDecision;
+  /** The one of the request. `always` is for this call only without it. */
+  rule?: string;
 }): Promise<{ accepted: boolean }> {
   const { threadId, turnId, requestId } = interactionContext(args);
   if (!args.decision) throw new Error('decision is required');
@@ -310,6 +314,7 @@ async function handleApproval(args: {
     turnId,
     requestId,
     decision: args.decision,
+    rule: args.rule,
   });
 }
 
