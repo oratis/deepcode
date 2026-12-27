@@ -1,18 +1,37 @@
 # Work in the background
 
-Some things go on without you watching: shells that stay open, tasks that run
-next to a turn, scheduled jobs, and MCP servers. Each belongs to somebody, and ends
-with them.
+Some things go on without you watching: shells that stay open, commands in the
+background, tasks that run next to a turn, scheduled jobs, and MCP servers. Each
+belongs to somebody, and ends with them.
 
 | What                                        | Belongs to                 | Ends                                                                   |
 | ------------------------------------------- | -------------------------- | ---------------------------------------------------------------------- |
 | A shell the agent opened                    | the session                | when you close it, after 30 idle minutes, or with the session          |
+| A command the agent runs in the background  | the session                | when it is done, when you stop it, or with the session                 |
 | A task the agent started                    | the turn that started it   | when it is done: the turn waits for it. Stopping the turn stops it too |
 | A task you started with `/background` (CLI) | the session                | when it is done, with `/tasks stop <id>`, or with the session          |
 | A scheduled run                             | the scheduler that took it | when it is done. See [scheduled jobs](triggers.md#two-schedulers)      |
 | An MCP server                               | the session                | with the session. See [MCP servers](mcp.md#how-long-they-stay)         |
 
-Why it works this way: [ADR 0010](adr/0010-owned-background-work.md).
+Why it works this way: [ADR 0010](adr/0010-owned-background-work.md) and
+[ADR 0024](adr/0024-background-jobs.md).
+
+## See what is running
+
+**Jobs** in the right-hand rail of the desktop app lists open shells, commands in
+the background and sub-agents: what each does, for how long, and how it ended.
+**Output** shows what it wrote, or the last 64 KB of that, and follows it while it
+runs. **Stop** ends one of them and leaves the rest alone. The number on the icon
+counts what runs in all your sessions; those of other sessions are listed below
+yours, with a way to go there.
+
+When something goes on after a turn, a line above the message box says so.
+
+An agent that waits for a sub-agent you stop is told that it did not finish, and
+goes on without it.
+
+In the CLI, `/shells` lists shells and commands with the file each command writes
+to, `/shells close <id>` ends one, and `/tasks` lists sub-agents.
 
 ## Open shells
 
@@ -21,9 +40,7 @@ what runs in it, such as a development server. In the CLI and the desktop app it
 is still there in the next turn. In VS Code, in other editors and with
 `deepcode -p` it closes when the turn is over.
 
-The desktop app lists the open shells above the message box, with the last
-command in each. In the CLI, `/shells` lists them and `/shells close <id>` closes
-one. Closing a shell ends everything in it.
+Closing a shell ends everything in it.
 
 DeepCode also closes a shell
 
@@ -36,6 +53,25 @@ DeepCode also closes a shell
 
 The agent is told why, and can open another one. At most 8 are open at once. A
 program that detaches itself from its shell, as a daemon does, is not ended.
+
+## Commands in the background
+
+The agent can start a command and not wait for it, such as a build or a
+development server. In the CLI and the desktop app it goes on after the turn. It
+ends when it is done, and for the reasons a shell is closed, except that there is
+no limit of 30 minutes: going back to before the turn that started it, or stopping
+that turn, ends it, and so does quitting DeepCode.
+
+Everywhere else, that is in VS Code, in other editors, in the browser, with
+`deepcode -p`, in a scheduled job and in a sub-agent, it ends with the turn. The
+agent is told which of the two it is.
+
+Before this version nobody owned these commands: they went on after you stopped
+the turn or quit DeepCode. To keep a server running for longer, start it in a
+terminal of your own.
+
+At most 8 run at once. If a command ends and leaves something running, it counts
+as running until that has ended too.
 
 ## Background tasks
 

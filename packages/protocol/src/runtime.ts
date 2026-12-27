@@ -98,7 +98,7 @@ export interface ProtocolRuntimeOptions {
   usage?: boolean;
   changes?: boolean;
   rewind?: boolean;
-  shells?: boolean;
+  jobs?: boolean;
   mcp?: boolean;
   plugins?: boolean;
   steering?: boolean;
@@ -178,7 +178,7 @@ export class ProtocolRuntime {
         ...(this.options.usage ? { usage: true } : {}),
         ...(this.options.changes ? { changes: true } : {}),
         ...(this.options.rewind ? { rewind: true } : {}),
-        ...(this.options.shells ? { shells: true } : {}),
+        ...(this.options.jobs ? { jobs: true } : {}),
         ...(this.options.mcp ? { mcp: true } : {}),
         ...(this.options.plugins ? { plugins: true } : {}),
         ...(this.options.steering ? { steering: true } : {}),

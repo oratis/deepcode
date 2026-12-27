@@ -122,7 +122,7 @@ export function apply(entries: Entry[], event: ProtocolEvent): Entry[] {
     case 'approval.requested':
     case 'user-input.requested':
     case 'attention.changed':
-    case 'shells.changed':
+    case 'jobs.changed':
     case 'mcp.changed':
     case 'thread.owner':
     case 'usage.updated':

@@ -25,10 +25,11 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { stat } from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
 import { wrapBashCommand } from '../sandbox/index.js';
 import { WATCH_PARENT } from '../util/watch-parent.js';
+import type { JobOutput } from './command.js';
+import { endGroup } from './process-group.js';
 
 /** Result of one command run in a persistent shell. */
 export interface ShellRunResult {
@@ -182,6 +183,14 @@ export class PersistentShell {
     return this.#busy;
   }
 
+  /** The end of what the last command wrote so far, and what runs on from it. */
+  output(maxChars = 64 * 1024): JobOutput {
+    const text = this.#buffer.replace(new RegExp(`\\n?^${this.#sentinel} .*$\\n?`, 'gm'), '');
+    return text.length > maxChars
+      ? { text: text.slice(text.length - maxChars), cut: true }
+      : { text, cut: false };
+  }
+
   #ingest(chunk: string): void {
     this.#buffer += chunk;
     if (this.#buffer.length > MAX_OUTPUT_CHARS) {
@@ -321,20 +330,6 @@ export class PersistentShell {
     if (child?.pid === undefined) return;
     child.stdin?.end();
     child.stdio[3]?.destroy();
-    // Its process group may outlive the shell itself, so that is what is watched.
-    const kill = (signal: NodeJS.Signals | 0): boolean => {
-      try {
-        if (process.platform === 'win32') return child.kill(signal);
-        return process.kill(-child.pid!, signal);
-      } catch {
-        return false;
-      }
-    };
-    const deadline = Date.now() + graceMs;
-    if (!kill('SIGTERM')) return;
-    while (kill(0) && Date.now() < deadline) await delay(20);
-    if (!kill('SIGKILL')) return;
-    // Killed is not yet gone. Nothing can refuse this one, so it is not long.
-    for (const end = Date.now() + 500; kill(0) && Date.now() < end;) await delay(10);
+    await endGroup(child, graceMs);
   }
 }

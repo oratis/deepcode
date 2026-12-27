@@ -1378,7 +1378,7 @@ export const TasksCommand: SlashCommand = {
 
 export const ShellsCommand: SlashCommand = {
   name: '/shells',
-  description: 'List persistent shells this session, or `/shells close <id>` to close one.',
+  description: 'List open shells and background commands, or `/shells close <id>` to end one.',
   async run(args, ctx) {
     if (!ctx.shells) return ['(Persistent shells are unavailable here.)'];
 
@@ -1388,24 +1388,40 @@ export const ShellsCommand: SlashCommand = {
       return [
         (await ctx.shells.close(id))
           ? `Closed ${id} and anything still running in it.`
-          : `No open shell "${id}". Run /shells to list them.`,
+          : `No open shell or running command "${id}". Run /shells to list them.`,
       ];
     }
     if (args[0]) return [`Unknown argument "${args[0]}". Usage: /shells [close <id>]`];
 
     const shells = ctx.shells.list();
+    const commands = ctx.shells.commands();
+    const lines: string[] = [];
     if (shells.length === 0) {
-      return [
+      lines.push(
         'No persistent shells open.',
         'The agent opens one with its ShellOpen tool when commands need to build on each other.',
-      ];
+      );
+    } else {
+      lines.push(`Persistent shells (${shells.length}):`);
+      for (const s of shells) {
+        lines.push(`  ${s.id}  ${s.cwd}  last used ${s.lastUsedAt}${s.busy ? '  [running]' : ''}`);
+      }
     }
-    const lines = [`Persistent shells (${shells.length}):`];
-    for (const s of shells) {
-      lines.push(`  ${s.id}  ${s.cwd}  last used ${s.lastUsedAt}${s.busy ? '  [running]' : ''}`);
+    if (commands.length > 0) {
+      lines.push('', 'Commands in the background:');
+      for (const c of commands) {
+        const state = !c.endedAt
+          ? 'running'
+          : c.stopped
+            ? 'stopped'
+            : `exit ${c.exitCode ?? 'by a signal'}`;
+        lines.push(`  ${c.id}  [${state}]  ${c.command}`, `    output: ${c.logPath}`);
+      }
     }
-    lines.push('');
-    lines.push('Close one with `/shells close <id>`. All of them close when this session ends.');
+    if (shells.length > 0 || commands.some((c) => !c.endedAt)) {
+      lines.push('');
+      lines.push('Close one with `/shells close <id>`. All of them close when this session ends.');
+    }
     return lines;
   },
 };

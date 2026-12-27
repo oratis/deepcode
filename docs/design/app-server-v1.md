@@ -74,8 +74,9 @@ by expecting partial deltas to replay.
 | `rewind/plan`          | `threadId`, `turnId`            | what going back to before that turn would change                    |
 | `rewind/apply`         | see below                       | the shorter thread and the files that were put back                 |
 | `rewind/undo`          | see below                       | the thread as it was, or the files that are in the way              |
-| `shells/list`          | `threadId`                      | the shells the agent left open in this session                      |
-| `shells/close`         | `threadId`, `shellId`           | whether there was such a shell                                      |
+| `jobs/list`            | `threadId`, or none for all     | open shells, commands in the background and sub-agents              |
+| `jobs/output`          | `threadId`, `jobId`             | the end of what it wrote                                            |
+| `jobs/stop`            | `threadId`, `jobId`             | whether it was still there to stop                                  |
 | `mcp/list`             | `threadId` or `cwd`             | the MCP servers, their state, and why one isn't connected           |
 | `mcp/reconnect`        | `threadId`, `server`            | the same, once connecting is under way                              |
 | `plugins/list`         | none                            | the installed plugins, and what is not loaded and why               |
@@ -146,18 +147,29 @@ All three are refused while a turn runs in the thread. Files are also left alone
 another thread in the same folder, or in one above or below it. See
 [ADR 0009](../adr/0009-desktop-rewind.md).
 
-### Shells that stay open
+### Background jobs
 
-`initialize` declares `shells` only when the host passed the feature in; today that is the desktop
-app. There a persistent shell stays open between turns, so a client must show the open ones and offer
-to close them. Everywhere else shells close when their turn ends, and both methods are refused as
+`initialize` declares `jobs` only when the host passed the feature in; today that is the desktop
+app. There shells stay open and commands go on between turns, so a client must show them and offer
+to end them. Everywhere else both end with their turn, and the methods are refused as
 `invalid_request`.
 
-A shell has an `id`, the `cwd` it started in, `openedAt`, `lastUsedAt`, `lastCommand` (one shortened
-line) and `busy`. `shells.changed` names only the `threadId`; ask again with `shells/list`. The event
-belongs to no turn, and like `attention.changed` it is not replayed. Archiving or deleting a thread,
-archiving its workspace, and taking back the turn that used a shell close it. See
-[ADR 0010](../adr/0010-owned-background-work.md).
+A job has a `threadId`, an `id` that is unique in that thread, a `kind` (`shell`, `command` or
+`agent`), a `state`, a `title` (one shortened line) and `startedAt`. `running` and `idle` are on;
+`done`, `failed` and `stopped` are over and have `endedAt`, and a command that ended by itself has
+its `exitCode`. `idle` is an open shell with no command in it that the agent waits for: something may
+still run there. For a shell, `startedAt` and `endedAt` are those of its last command. `awaited` marks
+a sub-agent that is part of the running turn. Of those that are over, the last 20 of each kind are
+kept, as long as the server runs.
+
+`jobs/output` returns `text`, as it was written, with the control characters of a terminal, and `cut`
+if there was more before it. It is untrusted. There is no event for more output: a client that shows
+it asks again.
+
+`jobs.changed` names only the `threadId`; ask again with `jobs/list`. The event belongs to no turn,
+and like `attention.changed` it is not replayed. Archiving or deleting a thread, archiving its
+workspace, and taking back the turn that used a shell or started a command end it. See
+[ADR 0010](../adr/0010-owned-background-work.md) and [ADR 0024](../adr/0024-background-jobs.md).
 
 ### MCP servers
 

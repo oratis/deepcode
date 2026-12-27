@@ -346,14 +346,39 @@ export const zh = {
   'Edit queued message {number}': '编辑排队的第 {number} 条消息',
   'Remove queued message {number}': '移除排队的第 {number} 条消息',
 
-  // Open shells
-  'Open shells: {count}': '开着的 shell：{count} 个',
-  'Open shells': '开着的 shell',
-  'What runs in a shell goes on between turns. Closing it ends everything in it. So does stopping a turn that used it, or half an hour without a command.':
-    'shell 里运行的程序在两轮之间不会停。关闭它，里面的程序都会结束；停止用到它的那一轮，或半小时没有新命令，也会这样。',
-  'Running a command': '正在执行命令',
+  // Jobs in the background
+  Jobs: '后台',
+  'Jobs, {running} running': '后台任务，{running} 个在运行',
+  'Jobs — shells, commands and sub-agents in the background':
+    '后台任务：在后台的 shell、命令和子代理',
+  'Collapse jobs': '收起后台任务',
+  'In the background: {count}': '在后台：{count} 个',
+  'Nothing runs in the background. Shells, commands and sub-agents that the agent starts are shown here, with what they write.':
+    '后台没有任务。代理启动的 shell、命令和子代理会显示在这里，连同它们的输出。',
+  'Shells and commands go on between turns. They end when you end them, stop a turn that used them, delete the session or quit DeepCode. A shell also closes after half an hour without a command.':
+    'shell 和命令在两轮之间不会停。你手动结束、停止用到它们的那一轮、删除会话或退出 DeepCode 时，它们才会结束；shell 半小时没有新命令也会关闭。',
+  'This session': '本会话',
+  'Other sessions': '其他会话',
+  Ended: '已结束',
+  Shell: 'Shell',
+  Command: '命令',
+  'Sub-agent': '子代理',
+  'Running for {time}': '已运行 {time}',
+  'Open, last used {time}': '开着，上次使用：{time}',
+  'Done in {time}': '用时 {time}完成',
+  'Stopped after {time}': '运行 {time}后被停止',
+  'Failed after {time}': '运行 {time}后失败',
+  'Failed after {time} (exit code {code})': '运行 {time}后失败（退出码 {code}）',
+  'the agent waits for it': '代理在等它',
+  'Hide output': '收起输出',
+  'Output of {name}': '“{name}”的输出',
+  'Only the end is shown.': '只显示最后一段。',
+  'Nothing written yet.': '还没有输出。',
+  'It is not kept any more.': '已不再保留。',
+  'Stop {name}': '停止“{name}”',
   Close: '关闭',
-  'Close {shell}': '关闭 {shell}',
+  'Close {name}': '关闭“{name}”',
+  'Ends everything that runs in this shell': '结束这个 shell 里运行的一切',
 
   // New workspace
   'New workspace': '新建工作区',

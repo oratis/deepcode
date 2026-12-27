@@ -58,6 +58,8 @@ export interface SandboxedCommand {
  */
 export async function wrapBashCommand(args: {
   userCommand: string;
+  /** Ours, to run first in the same shell. It says nothing about `excludedCommands`. */
+  prelude?: string;
   cwd: string;
   config: SandboxConfig | undefined;
   /**
@@ -67,10 +69,11 @@ export async function wrapBashCommand(args: {
    */
   defaultMode?: SandboxMode;
 }): Promise<SandboxedCommand> {
+  const script = args.prelude ? `${args.prelude}\n${args.userCommand}` : args.userCommand;
   const mode = resolveSandboxMode(args.config, args.defaultMode ?? 'danger-full-access');
   const config = sandboxConfigForMode(args.config, mode, args.cwd, linkedGitDirs(args.cwd));
   if (!config?.enabled) {
-    return { command: '/bin/sh', args: ['-c', args.userCommand] };
+    return { command: '/bin/sh', args: ['-c', script] };
   }
 
   // Excluded commands: skip sandbox ONLY if EVERY clause in the pipeline is
@@ -78,7 +81,7 @@ export async function wrapBashCommand(args: {
   // `rm` isn't excluded.
   const excluded = config.excludedCommands ?? [];
   if (excluded.length > 0 && allClausesExcluded(args.userCommand, excluded)) {
-    return { command: '/bin/sh', args: ['-c', args.userCommand] };
+    return { command: '/bin/sh', args: ['-c', script] };
   }
 
   const platform = detectPlatform();
@@ -89,15 +92,15 @@ export async function wrapBashCommand(args: {
     // Real profiles hit the size limit of sandbox-exec itself before ARG_MAX.
     return {
       command: 'sandbox-exec',
-      args: ['-p', buildMacOsProfile(config, args.cwd), '/bin/sh', '-c', args.userCommand],
+      args: ['-p', buildMacOsProfile(config, args.cwd), '/bin/sh', '-c', script],
     };
   }
   if (platform === 'linux') {
     const bwrapArgs = buildLinuxBwrapArgs(config, args.cwd);
-    return bwrapCommand([...bwrapArgs, '/bin/sh', '-c', args.userCommand]);
+    return bwrapCommand([...bwrapArgs, '/bin/sh', '-c', script]);
   }
   // Windows / unsupported: explicit per §0.2 — sandbox disabled, run unwrapped
-  return { command: '/bin/sh', args: ['-c', args.userCommand] };
+  return { command: '/bin/sh', args: ['-c', script] };
 }
 
 export { withAdditionalWritableDirs } from './additional-dirs.js';

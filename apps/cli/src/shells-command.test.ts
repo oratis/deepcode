@@ -3,13 +3,16 @@
 // process and the interesting assertions are about real ones being listed and
 // really closed.
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { SessionManager, ShellRegistry } from '@deepcode/core';
 import { CommandRegistry, type SessionContext } from './commands.js';
 
 const reg = new CommandRegistry();
 const opened: ShellRegistry[] = [];
+let logs: string | undefined;
 
 function registry(): ShellRegistry {
   const r = new ShellRegistry();
@@ -19,6 +22,8 @@ function registry(): ShellRegistry {
 
 afterEach(async () => {
   await Promise.all(opened.splice(0).map((r) => r.closeAll()));
+  if (logs) await rm(logs, { recursive: true, force: true });
+  logs = undefined;
 });
 
 function ctx(overrides: Partial<SessionContext> = {}): SessionContext {
@@ -61,6 +66,25 @@ describe('/shells', () => {
     expect(await run(['close', id], ctx({ shells }))).toContain(`Closed ${id}`);
     expect(shells.get(id)).toBeUndefined();
     expect(shells.list()).toEqual([]);
+  });
+
+  it('lists commands in the background, how they ended, and ends one', async () => {
+    const shells = registry();
+    const c = ctx({ shells });
+    logs = await mkdtemp(join(tmpdir(), 'dc-cli-shells-'));
+    const start = (command: string, log: string) =>
+      shells.start({ command, cwd: tmpdir(), logPath: join(logs!, log) }, { workspace: tmpdir() });
+    const running = await start('sleep 60', 'one');
+    await start('exit 3', 'two');
+    await vi.waitFor(() => expect(shells.commands()[1]!.endedAt).toBeDefined(), 10_000);
+    const out = await run([], c);
+    expect(out).toContain('No persistent shells open');
+    expect(out).toContain(`${running.id}  [running]  sleep 60`);
+    expect(out).toContain('command-2  [exit 3]  exit 3');
+    expect(out).toContain(`output: ${shells.commands()[0]!.logPath}`);
+    expect(await run(['close', running.id], c)).toContain(`Closed ${running.id}`);
+    expect(await run([], c)).toContain(`${running.id}  [stopped]  sleep 60`);
+    expect(await run(['close', running.id], c)).toContain('No open shell or running command');
   });
 
   it('reports an unknown id instead of claiming it closed something', async () => {

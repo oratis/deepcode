@@ -22,7 +22,7 @@ const WRITES = new Set([
   'changes/pull-request',
   'thread/archive',
   'thread/delete',
-  'shells/close',
+  'jobs/stop',
   'mcp/reconnect',
 ]);
 

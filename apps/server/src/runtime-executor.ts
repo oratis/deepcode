@@ -7,7 +7,6 @@ import {
   type ReviewFinding,
   type RuntimeHost,
   type SessionManager,
-  type ShellRegistry,
   type StoredMessage,
   type TranscriptEntry,
   type TurnInbox,
@@ -24,6 +23,7 @@ import {
 import { approvalReason, approvalRule } from './approval-reason.js';
 import { messageForModel } from './session-messages.js';
 import type { TurnExecutionArgs, TurnExecutionItem, TurnExecutor } from './server.js';
+import type { SessionWork } from './session-jobs.js';
 
 export interface RuntimeHostExecutorOptions {
   createHost: (
@@ -34,8 +34,8 @@ export interface RuntimeHostExecutorOptions {
   systemPrompt?: string;
   model?: string;
   sessionManager?: SessionManager;
-  /** The shells a session keeps between turns. Without it they end with the turn. */
-  shells?: (threadId: string) => ShellRegistry;
+  /** What a session keeps between turns. Without it shells and commands end with the turn. */
+  work?: (threadId: string) => SessionWork;
 }
 
 export interface RuntimeHostCreationContext {
@@ -152,6 +152,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
           : (lease.model ?? this.options.model ?? 'deepseek-chat');
       const effortParams =
         lease.parameters?.(model, effort) ?? new ModelCatalog().parameters(model, effort);
+      const work = this.options.work?.(args.thread.id);
       const result = await lease.host.run({
         cwd: args.thread.cwd,
         systemPrompt: lease.systemPrompt ?? this.options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT,
@@ -169,7 +170,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
           ? { manager: this.options.sessionManager, id: args.thread.id, turnId: args.turn.id }
           : undefined,
         persistSessionMessages: false,
-        shells: this.options.shells?.(args.thread.id),
+        ...(work && { shells: work.shells, taskManager: work.tasks }),
         approval: async (toolName, input, verdict, callId) => {
           // An allow rule only answers the question the mode asks. One from an
           // ask rule, the file contract or a hook would come back every time.

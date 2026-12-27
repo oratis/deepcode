@@ -347,7 +347,7 @@ rather than running unrestricted.
 
 These never have a network when an allowlist is set:
 
-- **Background commands**: the slirp helper can't safely outlive the turn.
+- **Background commands**: the slirp helper can't safely outlive the call.
 - **Persistent shells** (`ShellOpen`): only one command at a time can hold
   `127.0.0.1:53`, so a shell that kept it would take the network away from every
   `Bash` call.
@@ -555,17 +555,19 @@ open.
 
 ### What goes on after a turn
 
-Shells stay open between the turns of a session in the CLI and the desktop app
-([what ends them](background-work.md#open-shells)). A shell keeps the sandbox it was
-opened in, so before each turn DeepCode closes those whose sandbox settings or
-workspace differ from the ones that apply now. Tightening the sandbox therefore
-also ends what still ran under the old one, at the next turn.
+Shells stay open, and commands in the background go on, between the turns of a
+session in the CLI and the desktop app ([what ends them](background-work.md)). Both
+keep the sandbox they were started in, so before each turn DeepCode ends those
+whose sandbox settings or workspace differ from the ones that apply now.
+Tightening the sandbox therefore also ends what still ran under the old one, at
+the next turn. Where no interface shows them, both end with the turn: nothing runs
+on unseen.
 
-- Stopping a turn is over only when its sub-agents, its background tasks and the
-  shells it used have ended. If something does not end, the session says
+- Stopping a turn is over only when its sub-agents, its background tasks, the
+  commands it started and the shells it used have ended. If something does not end, the session says
   `cleanup_incomplete` rather than that it stopped.
-- If DeepCode is killed, a small process next to each shell notices and ends the
-  shell with all it runs. Programs that leave their process group escape this.
+- If DeepCode is killed, a small process next to each shell and each command in the
+  background notices and ends it with all it runs. Programs that leave their process group escape this.
 - What a background task reports is given to the model as a report, not as
   something you said. It can still contain instructions that somebody planted in a
   file; the same rules apply to what the model does with it as to any tool result.

@@ -38,7 +38,6 @@ import {
 import { ApprovalPrompt, QuestionPrompt } from '../components/InteractionPrompt.js';
 import { MessageContent } from '../components/MessageContent.js';
 import { MessageQueue } from '../components/MessageQueue.js';
-import { OpenShells } from '../components/OpenShells.js';
 import { RewoundNotice, UserMessage, type RewindControls } from '../components/Rewind.js';
 import { ToolCard } from '../components/ToolCard.js';
 import { ToolBody } from '../components/ToolBody.js';
@@ -50,7 +49,6 @@ import { insertTranscript } from '../lib/voice.js';
 import { conversationActivity, currentInteraction } from '../lib/conversation.js';
 import type { SessionStore } from '../lib/session-store.js';
 import { useConversation } from '../lib/use-sessions.js';
-import { useShells } from '../lib/use-host.js';
 import { isUsable, workspaceNotice } from '../lib/workspaces.js';
 import { effortOptions, modeLabel, modeOptions, modelOptions } from '../lib/choices.js';
 import { models } from '../lib/models.js';
@@ -77,8 +75,8 @@ interface ReplScreenProps {
   canRewind?: boolean;
   /** A running turn can be given messages. */
   canSteer?: boolean;
-  /** The server keeps shells open between turns. */
-  keepsShells?: boolean;
+  /** What goes on in this session when the agent is not at work, and where to see it. */
+  jobs?: { count: number; onShow: () => void };
   /** Several attempts at one task. Absent if the server has none. */
   onAttempts?: (params: AttemptsStartParams) => Promise<void>;
   /** Work towards a goal, with what the composer says. Absent if the server has none. */
@@ -109,7 +107,7 @@ export function ReplScreen({
   workspace,
   canRewind = false,
   canSteer = false,
-  keepsShells = false,
+  jobs,
   onAttempts,
   onGoal,
   focusComposer = false,
@@ -122,7 +120,6 @@ export function ReplScreen({
   const { messages, busy, cancelling, activeTurnId, contextTokens, spent, model, mode, effort } =
     conversation;
   const { rewinding, rewound } = conversation;
-  const shells = useShells(keepsShells, conversation.threadId);
   const [rewindTo, setRewindTo] = useState<string | null>(null);
   const [attemptsOpen, setAttemptsOpen] = useState(false);
   const interaction = currentInteraction(conversation);
@@ -659,7 +656,11 @@ export function ReplScreen({
             onAnswer={(answer) => void store.answer(key, interaction.requestId, answer)}
           />
         )}
-        <OpenShells shells={shells.list} onClose={shells.close} />
+        {jobs && jobs.count > 0 && (
+          <button type="button" className="jobs-strip" onClick={jobs.onShow}>
+            {t('In the background: {count}', { count: jobs.count })}
+          </button>
+        )}
         <MessageQueue
           queue={conversation.queue}
           paused={conversation.queuePaused}

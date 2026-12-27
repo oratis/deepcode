@@ -3,7 +3,7 @@ import type { Rewound } from './rewind.js';
 import type { McpChangedEvent } from './mcp.js';
 import type { GoalChangedEvent } from './goals.js';
 import type { TurnSteeredEvent } from './steering.js';
-import type { ShellsChangedEvent } from './shells.js';
+import type { JobsChangedEvent } from './jobs.js';
 import type { HostInfo, ThreadOwnerEvent } from './owners.js';
 
 export const PROTOCOL_VERSION = 1 as const;
@@ -208,7 +208,7 @@ export interface AttentionChangedEvent {
 
 export type TransientProtocolEvent =
   | AttentionChangedEvent
-  | ShellsChangedEvent
+  | JobsChangedEvent
   | GoalChangedEvent
   | McpChangedEvent
   | ThreadOwnerEvent
@@ -268,10 +268,10 @@ export interface InitializeResult {
     /** `rewind/*` is served. */
     rewind?: boolean;
     /**
-     * Shells stay open between turns, `shells/*` is served and `shells.changed`
-     * is emitted. Without it they end with the turn that opened them.
+     * Shells stay open between turns and commands go on, `jobs/*` is served and
+     * `jobs.changed` is emitted. Without it they end with the turn that began them.
      */
-    shells?: boolean;
+    jobs?: boolean;
     /** `mcp/*` is served and `mcp.changed` is emitted. */
     mcp?: boolean;
     /** `plugins/*` is served: this client may install plugins. */

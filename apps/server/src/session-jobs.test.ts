@@ -1,4 +1,4 @@
-// Shells of a session, from the turn that opens one to whatever ends it.
+// What a session has running, from the turn that starts it to whatever ends it.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -20,7 +20,9 @@ import type {
   InitializeResult,
   ProtocolEvent,
   ProtocolMethod,
-  ShellsListResult,
+  Job,
+  JobsListResult,
+  JobsOutputResult,
   ThreadSnapshot,
   TurnSnapshot,
   WorkspaceRecord,
@@ -29,7 +31,7 @@ import type {
 import { RewindRequests } from './rewind-requests.js';
 import { RuntimeHostExecutor } from './runtime-executor.js';
 import { AppServer, type AppServerOptions } from './server.js';
-import { SessionShells } from './session-shells.js';
+import { SessionJobs } from './session-jobs.js';
 import { CanonicalThreadStore } from './store.js';
 import { WorkspaceRequests } from './workspace-requests.js';
 
@@ -53,7 +55,10 @@ afterEach(async () => {
 
 const usage = { inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0 };
 let answers = '';
-/** The message is `open`, or the id of a shell and what to run in it. */
+/**
+ * The message is `open`, the id of a shell and what to run in it, `bg` and a
+ * command, or `agent` and what the sub-agent runs.
+ */
 const provider: Provider = {
   name: 'scripted',
   async runTurn({ messages }) {
@@ -61,7 +66,18 @@ const provider: Provider = {
     if (block?.type === 'tool_result') answers = JSON.stringify(block.content);
     if (block?.type !== 'text')
       return { content: [{ type: 'text', text: 'done' }], stopReason: 'end_turn', usage };
-    const [, shell_id, command] = /^(shell-\d+) (.*)$/s.exec(withoutReminders(block.text)) ?? [];
+    const said = withoutReminders(block.text);
+    const [, what, command] = /^(shell-\d+|bg|agent) (.*)$/s.exec(said) ?? [];
+    const call = (name: string, input: Record<string, unknown>) => ({
+      content: [{ type: 'tool_use' as const, id: 'call', name, input }],
+      ...{ stopReason: 'tool_use' as const, usage },
+    });
+    if (what === 'bg') return call('Bash', { command, run_in_background: true });
+    if (what === 'agent')
+      return call('Task', { description: 'A look', prompt: `shell-9 ${command}` });
+    const shell_id = what;
+    // A sub-agent has no shell of its own.
+    if (shell_id === 'shell-9') return call('Bash', { command });
     return {
       content: [
         shell_id
@@ -78,9 +94,9 @@ function serve(options: Partial<AppServerOptions> = {}) {
   const events: ProtocolEvent[] = [];
   const sessions = join(root, 'sessions');
   const store = new CanonicalThreadStore(join(root, 'threads-v1'), sessions);
-  const shells = new SessionShells((threadId) => events.push({ type: 'shells.changed', threadId }));
+  const jobs = new SessionJobs((threadId) => events.push({ type: 'jobs.changed', threadId }));
   const server = new AppServer({
-    ...{ store, shells },
+    ...{ store, jobs },
     rewind: new RewindRequests(store, new SessionManager({ root: sessions })),
     executor: new RuntimeHostExecutor({
       createHost: (cwd) =>
@@ -89,7 +105,7 @@ function serve(options: Partial<AppServerOptions> = {}) {
           ...{ disableLedger: true, sandboxDefaultMode: 'danger-full-access' as const },
         }),
       model: 'fake',
-      shells: 'shells' in options ? undefined : (threadId) => shells.of(threadId),
+      work: 'jobs' in options ? undefined : (threadId) => jobs.of(threadId),
     }),
     ...options,
   });
@@ -112,7 +128,7 @@ function serve(options: Partial<AppServerOptions> = {}) {
         await server.waitForIdle();
         return turnId;
       },
-      open: async () => (await call<ShellsListResult>('shells/list', { threadId })).shells,
+      open: async () => (await call<JobsListResult>('jobs/list', { threadId })).jobs,
     };
   };
   return { server, call, session, events };
@@ -129,10 +145,10 @@ async function job(send: (text: string) => Promise<unknown>, shell = 'shell-1', 
   return Number(await readFile(join(cwd, 'pid'), 'utf8'));
 }
 
-describe('shells/*', () => {
+describe('jobs/*', () => {
   it('keeps a shell between turns, shows it and closes it', async () => {
     const { call, session, events } = serve();
-    expect((await call<InitializeResult>('initialize')).capabilities.shells).toBe(true);
+    expect((await call<InitializeResult>('initialize')).capabilities.jobs).toBe(true);
     const { threadId, send, open } = await session();
     expect(await open()).toEqual([]);
     await send('open');
@@ -141,22 +157,83 @@ describe('shells/*', () => {
     await send('shell-1 echo "kept: $KEPT"');
     expect(answers).toContain('kept: yes');
     expect(await open()).toMatchObject([
-      { id: 'shell-1', cwd: folder, busy: false, lastCommand: 'echo "kept: $KEPT"' },
+      { id: 'shell-1', kind: 'shell', cwd: folder, state: 'idle', title: 'echo "kept: $KEPT"' },
     ]);
-    expect(events).toContainEqual({ type: 'shells.changed', threadId });
+    expect(events).toContainEqual({ type: 'jobs.changed', threadId });
 
     const other = await session();
     expect(await other.open()).toEqual([]);
-    const theirs = { threadId: other.threadId, shellId: 'shell-1' };
-    expect(await call('shells/close', theirs)).toEqual({ closed: false });
+    const theirs = { threadId: other.threadId, jobId: 'shell-1' };
+    expect(await call('jobs/stop', theirs)).toEqual({ stopped: false });
 
-    const mine = { threadId, shellId: 'shell-1' };
+    const mine = { threadId, jobId: 'shell-1' };
     expect(alive(pid)).toBe(true);
-    expect(await call('shells/close', mine)).toEqual({ closed: true });
+    expect(await call('jobs/stop', mine)).toEqual({ stopped: true });
     expect(alive(pid)).toBe(false);
-    expect(await call('shells/close', mine)).toEqual({ closed: false });
+    expect(await call('jobs/stop', mine)).toEqual({ stopped: false });
     await send('shell-1 echo again');
     expect(answers).toContain('the user closed it');
+  });
+
+  it('keeps a command running after its turn, and shows what it writes', async () => {
+    const { call, session } = serve();
+    const [{ threadId, send, open }, other] = [await session(), await session()];
+    await send('bg echo $$ > pid; echo ready; sleep 60');
+    const mine = { threadId, jobId: 'command-1' };
+    const output = async () => (await call<JobsOutputResult>('jobs/output', mine)).output!.text;
+    await vi.waitFor(async () => expect(await output()).toContain('\nready\n'), 5_000);
+    const pid = Number(await readFile(join(folder, 'pid'), 'utf8'));
+    const running: Job = {
+      ...{ threadId, id: 'command-1', kind: 'command', state: 'running', cwd: folder },
+      title: 'echo $$ > pid; echo ready; sleep 60',
+      startedAt: expect.any(String) as string,
+    };
+    expect(await open()).toEqual([running]);
+    // Every session at once, for a client that wants to say what runs elsewhere.
+    expect(await other.open()).toEqual([]);
+    await other.send('bg exit 3');
+    await vi.waitFor(async () =>
+      expect((await other.open())[0]).toMatchObject({ state: 'failed', exitCode: 3 }),
+    );
+    const { jobs } = await call<JobsListResult>('jobs/list');
+    expect(jobs.map((job) => job.threadId)).toEqual([threadId, other.threadId]);
+
+    expect(alive(pid)).toBe(true);
+    expect(await call('jobs/stop', mine)).toEqual({ stopped: true });
+    expect(alive(pid)).toBe(false);
+    expect(await open()).toEqual([
+      { ...running, state: 'stopped', endedAt: expect.any(String) as string },
+    ]);
+    // It can still be read, and is gone with the session.
+    expect(await output()).toContain('[stopped]');
+    await call('thread/delete', { threadId });
+    expect(await call('jobs/output', mine)).toEqual({});
+  });
+
+  it('shows a sub-agent, and stops it without the turn', async () => {
+    const { server, call, session } = serve();
+    const { threadId, start, open } = await session();
+    await start('agent echo here; sleep 60');
+    const { id } = await vi.waitFor(async () => {
+      const [job] = await open();
+      expect(job).toMatchObject({ kind: 'agent', state: 'running', title: 'A look' });
+      return job!;
+    }, 5_000);
+    const mine = { threadId, jobId: id };
+    await vi.waitFor(
+      async () =>
+        expect(await call('jobs/output', mine)).toEqual({
+          output: { text: '\n▸ Bash echo here; sleep 60\n', cut: false },
+        }),
+      5_000,
+    );
+    expect((await open())[0]!.awaited).toBe(true);
+    expect(await call('jobs/stop', mine)).toEqual({ stopped: true });
+    await server.waitForIdle();
+    expect(answers).toContain('did not finish: it was stopped');
+    const { turns } = await call<ThreadSnapshot>('thread/read', { threadId });
+    expect(turns.map(({ status }) => status)).toEqual(['completed']);
+    expect(await open()).toMatchObject([{ id, state: 'stopped' }]);
   });
 
   it('closes the ones a stopped turn used, and leaves the session usable', async () => {
@@ -220,19 +297,20 @@ describe('shells/*', () => {
     await outside.send('open');
     await inside.send('open');
     const pid = await job(inside.send, 'shell-1', path);
+    await inside.send('bg sleep 60');
     // The file it wrote stands in the way, so nothing happens yet.
     await expect(call('workspaces/archive', { workspaceId })).rejects.toThrow(/invalid_state/);
     expect(alive(pid)).toBe(true);
     await rm(join(path, 'pid'));
     await call('workspaces/archive', { workspaceId });
     expect(alive(pid)).toBe(false);
-    expect(await inside.open()).toEqual([]);
+    expect(await inside.open()).toMatchObject([{ id: 'command-1', state: 'stopped' }]);
     expect(await outside.open()).toHaveLength(1);
   });
 
   it('is not there for a host that does not show them: they end with the turn', async () => {
-    const { call, session, events } = serve({ shells: undefined });
-    expect((await call<InitializeResult>('initialize')).capabilities).not.toHaveProperty('shells');
+    const { call, session, events } = serve({ jobs: undefined });
+    expect((await call<InitializeResult>('initialize')).capabilities).not.toHaveProperty('jobs');
     const { send, open } = await session();
     await send('open');
     await send('shell-1 echo hi');

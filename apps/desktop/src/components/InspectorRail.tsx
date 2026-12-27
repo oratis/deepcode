@@ -4,6 +4,7 @@
 // model), so it's no longer "everything opens the inspector":
 //   • ◔ Needs me  — what every session is waiting on; only when the server has it
 //   • ◎ Goal      — what the session is to reach; only when the server has it
+//   • ⏵ Jobs      — what runs in the background; only when the server has it
 //   • ⓘ Inspector — plan / context / recent files / session (toggles the panel)
 //   • ▤ Files     — the file preview panel (Source / Diff / History)
 //   • ⑂ Changes   — review findings + the working-tree diff (apply / revert)
@@ -26,6 +27,13 @@ interface InspectorRailProps {
     active: boolean;
     /** Runs, or waits for the user. */
     state: 'running' | 'waiting' | null;
+    onToggle: () => void;
+  };
+  /** Absent when the app-server does not serve jobs. */
+  jobs?: {
+    active: boolean;
+    /** In any session. */
+    running: number;
     onToggle: () => void;
   };
   /** Inspector panel is the visible right panel. */
@@ -51,6 +59,7 @@ interface InspectorRailProps {
 export function InspectorRail({
   attention,
   goal,
+  jobs,
   inspectorActive,
   filesActive,
   changesActive,
@@ -118,6 +127,22 @@ export function InspectorRail({
             <span className={'dot-badge' + (goal.state === 'waiting' ? ' waiting' : '')}>
               {goal.state === 'waiting' ? '!' : '•'}
             </span>
+          )}
+        </button>
+      )}
+      {jobs && (
+        <button
+          type="button"
+          className={'rail-btn' + (jobs.active ? ' active' : '')}
+          aria-pressed={jobs.active}
+          aria-label={t('Jobs, {running} running', { running: jobs.running })}
+          title={t('Jobs — shells, commands and sub-agents in the background')}
+          onClick={jobs.onToggle}
+        >
+          <IconJobs />
+          <span className="rail-label">{t('Jobs')}</span>
+          {jobs.running > 0 && (
+            <span className="dot-badge">{jobs.running > 99 ? '99+' : jobs.running}</span>
           )}
         </button>
       )}
@@ -214,6 +239,26 @@ function IconGoal(): JSX.Element {
       <circle cx="8" cy="8" r="6" />
       <circle cx="8" cy="8" r="2.6" />
       <circle cx="8" cy="8" r="0.6" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+/** Jobs — a prompt in a window. */
+function IconJobs(): JSX.Element {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2" y="3" width="12" height="10" rx="1.4" />
+      <path d="M4.8 6.2 6.8 8l-2 1.8M8.4 10h2.8" />
     </svg>
   );
 }

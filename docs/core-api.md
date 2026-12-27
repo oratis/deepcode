@@ -70,7 +70,7 @@ Six P0 tools registered by default via `BUILTIN_TOOLS` and `ToolRegistry`:
 | `ReadTool`  | `file_path` (abs or cwd-relative) + optional `offset` / `limit`. Returns line-numbered content.                                  |
 | `WriteTool` | `file_path` + `content`. Creates parent dirs.                                                                                    |
 | `EditTool`  | `file_path` + `old_string` + `new_string` (+ `replace_all`). Fails on missing or non-unique `old_string` (unless `replace_all`). |
-| `BashTool`  | `command` (+ `timeout`, `description`, `run_in_background` [M3.15.3 only]). Captures stdout/stderr/exitCode.                     |
+| `BashTool`  | `command` (+ `timeout`, `description`, `run_in_background`, which needs `ctx.shells`). Captures stdout/stderr/exitCode.          |
 | `GrepTool`  | `pattern` + optional `path` / `glob` / `type` / `output_mode` / `-i` / `-n` / `head_limit`. Uses ripgrep.                        |
 | `GlobTool`  | `pattern` + optional `path` / `limit`. Built-in `fs.glob`. Sorts by mtime desc.                                                  |
 

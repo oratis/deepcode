@@ -14,7 +14,7 @@ import type { Goals } from './goals.js';
 import type { PluginRequests } from './plugin-requests.js';
 import type { RewindRequests } from './rewind-requests.js';
 import type { SessionMessages } from './session-messages.js';
-import type { SessionShells } from './session-shells.js';
+import type { SessionJobs } from './session-jobs.js';
 import type { usageSummary } from './usage-summary.js';
 import { capabilitiesFor } from './capabilities.js';
 import { createDefaultTurnExecutor, type PaymentsFactory } from './default-runtime.js';
@@ -46,10 +46,10 @@ export interface AppServerParts {
   /** Pass `RewindRequests` to serve `rewind/*`. */
   rewind?: typeof RewindRequests;
   /**
-   * Pass `SessionShells` to keep shells open between turns, and to serve
-   * `shells/*`. Only for a host that shows them: nothing may run on unseen.
+   * Pass `SessionJobs` to keep shells and commands running between turns, and to
+   * serve `jobs/*`. Only for a host that shows them: nothing may run on unseen.
    */
-  shells?: typeof SessionShells;
+  jobs?: typeof SessionJobs;
   /**
    * Serve `plugins/*`. Only for a host whose client the user sits at: whoever
    * may install a plugin decides what runs on this computer.
@@ -111,9 +111,8 @@ export function createAppServer(
     logger.recordProtocolEvent(event);
     send(event);
   };
-  const shells =
-    options.shells &&
-    new options.shells((threadId) => publish({ type: 'shells.changed', threadId }));
+  const jobs =
+    options.jobs && new options.jobs((threadId) => publish({ type: 'jobs.changed', threadId }));
   const mcp = new SessionMcp(options.home, (threadId) =>
     publish({ type: 'mcp.changed', threadId }),
   );
@@ -127,7 +126,7 @@ export function createAppServer(
         workspaceVariables: (cwd) => workspaceVariables(options.home, cwd),
         payments: options.payments,
         builtinSkills: options.builtinSkills,
-        shells: shells && ((threadId) => shells.of(threadId)),
+        work: jobs && ((threadId) => jobs.of(threadId)),
         mcp: (threadId, cwd) => mcp.of(threadId, cwd),
         mcpServers: (threadId) => mcp.offered(threadId),
         deniedTools: options.deniedTools,
@@ -152,7 +151,7 @@ export function createAppServer(
     goals: options.goals,
     changes: options.changes,
     rewind: options.rewind && new options.rewind(store, new SessionManager({ root: sessions })),
-    shells,
+    jobs,
     mcp,
     plugins: options.plugins,
     messages,

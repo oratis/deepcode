@@ -33,7 +33,7 @@ export interface McpReconnectParams {
 
 /**
  * A server of this thread was connected or lost, or has other tools. A signal
- * like `shells.changed`: clients read `mcp/list` again.
+ * like `jobs.changed`: clients read `mcp/list` again.
  */
 export interface McpChangedEvent {
   type: 'mcp.changed';

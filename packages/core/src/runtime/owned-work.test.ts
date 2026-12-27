@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Provider, ProviderResult, ProviderRunOpts } from '../providers/types.js';
 import { ShellRegistry } from '../shell/registry.js';
+import { TaskManager } from '../tasks/manager.js';
 import { ToolRegistry } from '../tools/registry.js';
 import { RuntimeHost, type RuntimeHostOptions, type RuntimeTurnOptions } from './host.js';
 
@@ -115,6 +116,59 @@ describe('shells that belong to a session', () => {
   });
 });
 
+describe('commands in the background', () => {
+  /** Starts one that writes to `ticks`, and then does `then`. */
+  const starts =
+    (then: Answer): Answer =>
+    (opts) =>
+      opts.messages.length === 1
+        ? use('Bash', {
+            command: 'while :; do echo tick >> ticks; sleep 0.05; done',
+            run_in_background: true,
+          })
+        : then(opts);
+  const ticks = () => readFile(join(cwd, 'ticks'), 'utf8').catch(() => '');
+  const goesOn = async (): Promise<boolean> => {
+    const before = await ticks();
+    await sleep(300);
+    return (await ticks()) !== before;
+  };
+  const ticking = () => vi.waitFor(async () => expect(await ticks()).toBeTruthy(), 5_000);
+
+  it('end with a run that belongs to no session', async () => {
+    const { history } = await run(
+      starts(async () => {
+        await ticking();
+        return say('started');
+      }),
+    );
+    expect(text(history)).toContain('It ends when this turn does');
+    expect(await goesOn()).toBe(false);
+  });
+
+  it('go on in a session, until the turn that started them is stopped', async () => {
+    const shells = new ShellRegistry();
+    await run(
+      starts(() => say('started')),
+      { shells },
+    );
+    await ticking();
+    expect(await goesOn()).toBe(true);
+    const [{ id }] = shells.commands() as [{ id: string }];
+    const controller = new AbortController();
+    const running = run(
+      starts(({ signal }) => stopped(signal)),
+      { shells, signal: controller.signal },
+    );
+    await vi.waitFor(() => expect(shells.commands()).toHaveLength(2), 5_000);
+    controller.abort();
+    expect((await running).stopReason).toBe('aborted');
+    expect(shells.commands().map(({ stopped }) => stopped)).toEqual([undefined, true]);
+    await shells.close(id);
+    expect(await goesOn()).toBe(false);
+  });
+});
+
 /** The parent starts with "main"; whatever else is asked comes from a task. */
 const isTask = ({ messages }: ProviderRunOpts): boolean =>
   !text(messages[0]!.content).includes('main');
@@ -124,6 +178,96 @@ const stopped = (signal?: AbortSignal): Promise<never> =>
     if (signal?.aborted) abort();
     signal?.addEventListener('abort', abort);
   });
+
+describe('sub-agents, as a host sees them', () => {
+  const working =
+    (name: string): Answer =>
+    (opts) => {
+      if (!isTask(opts)) {
+        return opts.messages.length === 1
+          ? use(name, { prompt: 'look around', description: 'A look' })
+          : say(`heard: ${text(opts.messages.at(-1)!.content)}`);
+      }
+      if (opts.messages.length > 1) return stopped(opts.signal);
+      opts.handlers?.onTextDelta?.('I look.');
+      return use('Bash', { command: 'cat nothing # here\nfalse' }, 'look');
+    };
+
+  it.each([
+    ['Task', 'agent-', false],
+    ['TaskCreate', 'task-', true],
+  ])('can be watched and stopped alone (%s)', async (name, prefix, background) => {
+    let changes = 0;
+    const taskManager = new TaskManager(
+      () => {
+        throw new Error('not here');
+      },
+      { onChange: () => changes++ },
+    );
+    const running = run(working(name), { taskManager });
+    const id = await vi.waitFor(() => {
+      const [found] = taskManager.runs();
+      expect(taskManager.progress(found!.id)!.text).toContain('✗');
+      return found!.id;
+    }, 5_000);
+    expect(id.startsWith(prefix)).toBe(true);
+    expect(taskManager.runs()).toEqual([
+      { id, description: 'A look', status: 'running', background, startedAt: expect.any(String) },
+    ]);
+    expect(taskManager.progress(id)).toEqual({
+      text: expect.stringMatching(
+        /^I look\.\n▸ Bash cat nothing # here\n {2}✗ cat: nothing: No such file/,
+      ),
+      cut: false,
+    });
+    expect(changes).toBe(1);
+    expect(await taskManager.stopRun(id)).toBe(true);
+    // The agent goes on, and knows that this one did not finish.
+    const { stopReason, history } = await running;
+    expect(stopReason).toBe('end_turn');
+    if (!background) expect(text(history)).toContain('did not finish: it was stopped');
+    expect(taskManager.runs()).toMatchObject([{ id, status: 'stopped' }]);
+    expect(taskManager.runs()[0]!.endedAt).toBeDefined();
+    expect(changes).toBeGreaterThan(1);
+    expect(await taskManager.stopRun(id)).toBe(false);
+    expect(await taskManager.stopRun('task-99')).toBe(false);
+    expect(taskManager.progress('task-99')).toBeUndefined();
+  });
+
+  it('are no tasks to the agent when it waits for them', async () => {
+    const taskManager = new TaskManager(() => {
+      throw new Error('not here');
+    });
+    const { history } = await run(
+      (opts) => {
+        if (isTask(opts)) return say('seen');
+        if (opts.messages.length === 1) return use('Task', { prompt: 'look' });
+        return opts.messages.length === 3 ? use('TaskList', {}) : say('done');
+      },
+      { taskManager },
+    );
+    expect(text(history)).toContain('No background tasks.');
+    expect(taskManager.runs()).toMatchObject([{ status: 'completed', description: 'look' }]);
+  });
+
+  it('take the limit of the turn', async () => {
+    const taskManager = new TaskManager(() => {
+      throw new Error('not here');
+    });
+    const { history } = await run(
+      (opts) => {
+        if (isTask(opts)) return say('seen');
+        const calls = [1, 2].map((n) => use('TaskCreate', { prompt: 'look' }, `c${n}`));
+        return opts.messages.length === 1
+          ? { ...calls[0]!, content: calls.flatMap(({ content }) => content) }
+          : say('done');
+      },
+      { taskManager },
+      { limits: { backgroundTasks: 1 } },
+    );
+    expect(text(history)).toContain('no more may at once');
+  });
+});
 
 describe('background tasks that belong to a run', () => {
   it('are waited for, and their results get to the model', async () => {
