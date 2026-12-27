@@ -103,8 +103,10 @@ export class PersistentShell {
     const session = new PersistentShell(opts.cwd);
     // `exec` replaces the wrapper shell so signals reach bash itself; `2>&1`
     // merges the streams at the shell, preserving their true order.
+    // The Linux sandbox starts in the workspace, wherever it is started from.
+    const quoted = `'${opts.cwd.replaceAll("'", `'\\''`)}'`;
     const wrapped = await wrapBashCommand({
-      userCommand: 'exec /bin/bash 2>&1',
+      userCommand: `cd -- ${quoted} 2>/dev/null; exec /bin/bash 2>&1`,
       cwd: opts.workspace ?? opts.cwd,
       config: opts.sandboxConfig,
       ...(opts.sandboxDefaultMode !== undefined ? { defaultMode: opts.sandboxDefaultMode } : {}),

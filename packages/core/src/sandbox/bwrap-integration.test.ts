@@ -88,6 +88,30 @@ describe.skipIf(!RUN)('bwrap sandbox (real-kernel integration)', () => {
     expect(await readFile(join(cwd, 'out.txt'), 'utf8')).toContain('hi');
   });
 
+  it('runs in the workspace if that is a link', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dc-bwrap-link-'));
+    const alias = join(root, "it's a link");
+    symlinkSync(cwd, alias);
+    try {
+      for (const mode of ['workspace-write', 'read-only'] as const) {
+        const r = await runSandboxed('pwd; cat seeded.txt', alias, { mode });
+        expect(r).toMatchObject({ code: 0, stdout: `${alias}\nfrom outside\n` });
+      }
+      await runSandboxed('echo new > made; mkdir sub', alias, { mode: 'workspace-write' });
+      expect(readFileSync(join(cwd, 'made'), 'utf8')).toBe('new\n');
+      for (const start of [alias, join(alias, 'sub')]) {
+        const shell = await PersistentShell.open({
+          ...{ cwd: start, workspace: alias },
+          sandboxConfig: { mode: 'workspace-write' },
+        });
+        expect((await shell.run('pwd', 10_000)).output).toBe(start);
+        await shell.close();
+      }
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
+
   it('blocks writes to a read-only system path (/etc)', async () => {
     const r = await runSandboxed('echo x > /etc/dc-should-not-exist', cwd, base());
     expect(r.code).not.toBe(0);
@@ -510,6 +534,8 @@ describe.skipIf(!RUN)('bwrap sandbox (real-kernel integration)', () => {
           mode: 'workspace-write',
           filesystem,
         });
+        const open = await runSandboxed('cat conf/deep/file', cwd, config({}));
+        expect(open.stdout).toContain('ORIGINAL');
         const read = await runSandboxed('cat conf/deep/file', cwd, config({ denyRead: [entry] }));
         expect(read.stdout, `${cwd} ${entry}`).toBe('');
         const write = 'echo evil > conf/deep/file; echo evil > link/deep/file';

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PersistentShell } from './session.js';
@@ -25,6 +25,14 @@ describe('PersistentShell', () => {
     expect(result.output).toBe('hello');
     expect(result.exitCode).toBe(0);
     expect(result.timedOut).toBe(false);
+  });
+
+  it('starts where it was asked to, whatever the name', async () => {
+    const cwd = join(await mkdtemp(join(tmpdir(), 'dc-shell-')), `it's $HOME "here"`);
+    await mkdir(cwd);
+    const shell = await PersistentShell.open({ cwd });
+    opened.push(shell);
+    expect((await shell.run('pwd', 10_000)).output).toBe(cwd);
   });
 
   it('reports a non-zero exit code', async () => {

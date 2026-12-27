@@ -55,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`deepcode ledger rollback` did not work for sessions since 0.5.0.** It looked for their snapshots in the old folder and said that they were no longer available.
 - **Undoing a change could overwrite your own work.** `/rewind` and `deepcode ledger rollback` now put a file back only if it is as DeepCode left it. Otherwise they change nothing and say which files are in the way.
 - One damaged line in the list of snapshots made every later edit of that session fail.
+- **Linux: in a project folder opened through a link, sandboxed commands ran in the home directory or in `/`** instead of in the project. Found by the tests of this version.
 - `/rewind … conversation` could leave a tool call without its result, which providers refuse.
 - Desktop: the Changes panel showed empty headers above each part of a diff, could not open files, named wrong paths when the project is a subfolder of the repository, and did not refresh after a turn. Files with conflicts are named as such.
 - **DeepSeek took the model names `deepseek-chat` and `deepseek-reasoner` out of service on 2026-07-24, and the first is DeepCode's default.** They are now sent as `deepseek-flash`, without and with thinking, which is what they stood for. Settings and sessions need no change. Only requests to `api.deepseek.com` are affected; a gateway or a server of your own gets the name you configured.
