@@ -3,8 +3,13 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { Mode, ToolResult } from '@deepcode/core';
-import type { ProtocolMethod, ThreadSnapshot, TurnSnapshot } from '@deepcode/protocol';
+import { gitSpawnEnv, type Mode, type ToolResult } from '@deepcode/core';
+import type {
+  ProtocolEvent,
+  ProtocolMethod,
+  ThreadSnapshot,
+  TurnSnapshot,
+} from '@deepcode/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppServer, type TurnExecutionArgs, type TurnExecutionResult } from './server.js';
@@ -33,7 +38,12 @@ const says = (text: string): TurnExecutionResult => ({
 });
 
 /** Sessions whose agents do only what the test makes them do. */
-function harness({ limit = 4, usersFirstMs = 0, mode = 'default' as Mode } = {}) {
+function harness({
+  limit = 4,
+  usersFirstMs = 0,
+  mode = 'default' as Mode,
+  heard = (_: ProtocolEvent): void => undefined,
+} = {}) {
   const messages = new SessionMessages(usersFirstMs);
   interface Agent {
     args: TurnExecutionArgs;
@@ -46,6 +56,7 @@ function harness({ limit = 4, usersFirstMs = 0, mode = 'default' as Mode } = {})
   const agents = new Map<string, Agent>();
   const server = new AppServer({
     messages,
+    onEvent: (event) => heard(event),
     maxParallelTurns: async () => limit,
     executor: {
       execute: (args) =>
@@ -119,7 +130,8 @@ describe('SessionList', () => {
     // In a Git hook these name the repository that the hook is for, not this one.
     for (const key of Object.keys(process.env))
       if (key.startsWith('GIT_')) vi.stubEnv(key, undefined);
-    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+    const nobody = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+    const env = { ...gitSpawnEnv(), ...nobody };
     const git = (...args: string[]) => {
       const who = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
       expect(spawnSync('git', [...who, ...args], { cwd: repo, env }).status).toBe(0);
@@ -214,17 +226,28 @@ describe('SessionSend', () => {
   });
 
   it('waits until the agent there is done, and lets the user go first', async () => {
-    const { say, working, agent, idle } = harness({ limit: 2, usersFirstMs: 60 });
+    const usersFirstMs = 300;
+    let heard: (event: ProtocolEvent) => void = () => undefined;
+    const { say, working, agent } = harness({
+      ...{ limit: 2, usersFirstMs },
+      heard: (event) => heard(event),
+    });
     const to = await working('Refactor');
     const sender = await working('Go');
     const sent = sender.agent.send(to.threadId, 'The schema changed', false);
     await new Promise((done) => setTimeout(done, 20));
+    // What the user had in line for that session. It takes a client a moment.
+    const next = new Promise((done) => {
+      heard = ({ type }) => {
+        if (type !== 'turn.completed') return;
+        heard = () => undefined;
+        setTimeout(() => done(until(() => say(to.threadId, 'And rename it'))), 50);
+      };
+    });
     to.agent.end();
-    await idle(to.threadId);
-    // What the user had in line for that session.
-    await say(to.threadId, 'And rename it');
+    await next;
     const users = await agent(to.threadId);
-    await new Promise((done) => setTimeout(done, 100));
+    await new Promise((done) => setTimeout(done, usersFirstMs + 100));
     expect(users.args.input).toEqual({ text: 'And rename it' });
     users.end();
     await until(async () =>
