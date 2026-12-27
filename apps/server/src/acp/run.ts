@@ -3,6 +3,7 @@ import type { Readable, Writable } from 'node:stream';
 import { defaultModel, ModelCatalog, resolveProviderConnection } from '@deepcode/core';
 import { CredentialsStore } from '@deepcode/core/credentials';
 import { loadWorkspaceConfig, resolveEffort } from '@deepcode/core/runtime';
+import type { ProtocolResult } from '@deepcode/protocol';
 
 import { RequestOrder } from '../request-order.js';
 import { createAppServer, type AppServerParts } from '../run.js';
@@ -32,11 +33,11 @@ export async function runAcpAgent(options: RunAcpAgentOptions): Promise<void> {
     (await loadWorkspaceConfig({ cwd, directory: home, profileId: 'acp' })).settings;
   const host: AcpHost = {
     version,
-    async request<T>(method: Parameters<AcpHost['request']>[0], params: Record<string, unknown>) {
-      const request = { id: ++sequence, method, params };
+    async request(method, ...[params]) {
+      const request = { id: ++sequence, method, params: { ...params } };
       const { result, error } = await order.run(request, () => server.handle(request));
       if (error) throw new Error(error.message);
-      return result as T;
+      return result as ProtocolResult<typeof method>;
     },
     async defaults(cwd) {
       const settings = await settingsOf(cwd);

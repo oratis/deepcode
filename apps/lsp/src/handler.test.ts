@@ -2,7 +2,9 @@ import type {
   ConfigDiagnosticsResult,
   InitializeResult,
   ProtocolEvent,
+  ProtocolArguments,
   ProtocolMethod,
+  ProtocolResult,
   ProtocolRequest,
   ThreadSnapshot,
   TurnSnapshot,
@@ -76,13 +78,23 @@ class FakeClient {
     return () => this.subscribers.delete(handler);
   }
 
-  async request<T>(method: ProtocolMethod, params: Record<string, unknown> = {}): Promise<T> {
+  /** By another client. */
+  deleted = false;
+
+  async request<M extends ProtocolMethod>(
+    method: M,
+    ...sent: ProtocolArguments<M>
+  ): Promise<ProtocolResult<M>> {
+    type T = ProtocolResult<M>;
+    const params: Record<string, unknown> = { ...sent[0] };
     this.requests.push({ id: this.requests.length + 1, method, params });
     switch (method) {
       case 'thread/start':
         this.emit({ type: 'thread.started', thread: this.thread });
         return this.thread as T;
       case 'thread/read':
+        if (this.deleted) return null as T;
+        return this.thread as T;
       case 'thread/resume':
         return this.thread as T;
       case 'turn/start':
@@ -198,6 +210,21 @@ describe('handleMessage — protocol commands', () => {
     await execute(20, 'deepcode.workspaceDiff', {}, (message) => out.push(message));
     expect(out.find((message) => message.id === 20)?.result).toEqual(workspaceDiff);
     expect(client.requests.map((request) => request.method)).toEqual([
+      'thread/start',
+      'workspace/diff',
+    ]);
+  });
+
+  it('goes on in a new thread when its own was deleted elsewhere', async () => {
+    const client = new FakeClient();
+    __test.setClientFactory(() => client);
+    await execute(20, 'deepcode.workspaceDiff', {}, () => undefined);
+    client.deleted = true;
+    const out: LspMessage[] = [];
+    await execute(21, 'deepcode.workspaceDiff', {}, (message) => out.push(message));
+    expect(out.find((message) => message.id === 21)?.result).toEqual(workspaceDiff);
+    expect(client.requests.slice(2).map((request) => request.method)).toEqual([
+      'thread/read',
       'thread/start',
       'workspace/diff',
     ]);

@@ -10,12 +10,11 @@ import { fileURLToPath } from 'node:url';
 import type { McpServerConfig } from '@deepcode/core/config';
 import type { Effort, Mode } from '@deepcode/core';
 import type {
+  ApprovalDecision,
   ApprovalRequestedEvent,
   CompletedItem,
   ProtocolEvent,
-  ProtocolMethod,
-  ThreadListResult,
-  ThreadSnapshot,
+  ProtocolRequester,
   TurnSnapshot,
   UserInputRequestedEvent,
 } from '@deepcode/protocol';
@@ -58,7 +57,7 @@ export interface AcpDefaults {
 export interface AcpHost {
   version: string;
   /** To the app-server. */
-  request<T>(method: ProtocolMethod, params: Record<string, unknown>): Promise<T>;
+  request: ProtocolRequester;
   defaults(cwd: string): Promise<AcpDefaults>;
   /** Throws, and says what to do, if there is no key for the model of this folder. */
   assertSignedIn(cwd: string): Promise<void>;
@@ -243,7 +242,7 @@ export class AcpAgent implements RpcHandler {
     const servers = mcpServers(params.mcpServers);
     const defaults = await this.host.defaults(cwd);
     await this.assertSignedIn(cwd);
-    const { id } = await this.host.request<ThreadSnapshot>('thread/start', { cwd });
+    const { id } = await this.host.request('thread/start', { cwd });
     return { sessionId: id, ...choices(this.keep(id, cwd, defaults, servers)) };
   }
 
@@ -253,13 +252,13 @@ export class AcpAgent implements RpcHandler {
     const id = text(params, 'sessionId');
     if (this.sessions.get(id)?.running)
       throw new RpcError(RPC.invalidRequest, 'This session is in the middle of a turn');
-    const known = await this.host.request<ThreadSnapshot | null>('thread/read', { threadId: id });
+    const known = await this.host.request('thread/read', { threadId: id });
     if (!known) throw notFound(id);
     if ((await real(known.cwd)) !== (await real(cwd)))
       throw invalid(`This session belongs to another folder: ${known.cwd}`);
     const defaults = await this.host.defaults(cwd);
     await this.assertSignedIn(cwd);
-    const thread = await this.host.request<ThreadSnapshot>('thread/resume', { threadId: id });
+    const thread = await this.host.request('thread/resume', { threadId: id });
     const session = this.keep(id, thread.cwd, defaults, servers);
     if (withHistory) for (const update of replay(thread)) this.update(session, update);
     return choices(session);
@@ -281,7 +280,7 @@ export class AcpAgent implements RpcHandler {
   private async list({ cwd, cursor }: Params): Promise<unknown> {
     const from = cursor === undefined || cursor === null ? 0 : Number(cursor);
     if (!Number.isSafeInteger(from) || from < 0) throw invalid('Unknown cursor');
-    const { threads } = await this.host.request<ThreadListResult>('thread/list', {});
+    const { threads } = await this.host.request('thread/list', {});
     const wanted = typeof cwd === 'string' ? await real(cwd) : undefined;
     const here: typeof threads = [];
     for (const thread of threads)
@@ -330,7 +329,7 @@ export class AcpAgent implements RpcHandler {
     ended.catch(() => undefined);
     session.running = running;
     try {
-      const { id } = await this.host.request<TurnSnapshot>('turn/start', {
+      const { id } = await this.host.request('turn/start', {
         threadId: session.id,
         input: { text: input, mode, model, effort },
       });
@@ -414,14 +413,15 @@ export class AcpAgent implements RpcHandler {
     };
     // A sub-agent wants something, and nobody has told the client of its call.
     if (!call) this.update(session, { sessionUpdate: 'tool_call', ...toolCall });
-    const options = [
+    const options: Array<{ optionId: ApprovalDecision; name: string; kind: string }> = [
       { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
-      ...(rule === undefined
-        ? []
-        : [{ optionId: 'always', name: `Always allow ${rule} here`, kind: 'allow_always' }]),
       { optionId: 'deny', name: 'Reject', kind: 'reject_once' },
     ];
-    let decision = 'deny';
+    if (rule !== undefined)
+      options.splice(1, 0, {
+        ...{ optionId: 'always', name: `Always allow ${rule} here`, kind: 'allow_always' },
+      });
+    let decision: ApprovalDecision = 'deny';
     try {
       const answer = await this.connection.request('session/request_permission', {
         sessionId: session.id,

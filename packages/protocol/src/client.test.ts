@@ -113,6 +113,21 @@ describe('ProtocolClient', () => {
     expect(connection.opened).toBe(2);
   });
 
+  it('says that the server is gone, once, and why', async () => {
+    const connection = new FakeConnection();
+    const client = new ProtocolClient(connection);
+    const gone = vi.fn();
+    const forget = client.subscribeDisconnect(gone);
+    await client.connect();
+    connection.onDisconnect?.(new Error('it crashed'));
+    connection.onDisconnect?.(new Error('and again'));
+    expect(gone.mock.calls).toEqual([[new Error('it crashed')]]);
+    await client.connect();
+    forget();
+    await client.close();
+    expect(gone).toHaveBeenCalledTimes(1);
+  });
+
   it('waits for a checkout or removal as long as it takes, but not for a lost server', async () => {
     vi.useFakeTimers();
     try {

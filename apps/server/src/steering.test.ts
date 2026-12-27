@@ -183,6 +183,26 @@ describe('turn/steer', () => {
     expect(await steer(turnId, 'too late')).toEqual({ accepted: false });
   });
 
+  it('is refused by a turn that broke, as soon as others hear of it', async () => {
+    const accepted: unknown[] = [];
+    const { call, thread } = serve(() => say('done'), {
+      executor: {
+        steerable: true,
+        execute: async () => {
+          throw new Error('broken');
+        },
+      },
+      onEvent: (event) => {
+        if (event.type !== 'turn.failed') return;
+        const { id: turnId, threadId } = event.turn;
+        accepted.push(call('turn/steer', { threadId, turnId, messageId: 'm', text: 'and?' }));
+      },
+    });
+    await (await thread()).send('main');
+    await vi.waitFor(() => expect(accepted).toHaveLength(1));
+    expect(await accepted[0]).toEqual({ accepted: false });
+  });
+
   it('takes a message for its own thread only, and not without end', async () => {
     const { open, opened } = gate();
     const { thread } = serve(async () => {

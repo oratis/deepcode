@@ -1,3 +1,4 @@
+import type { ProtocolMethod } from './methods.js';
 import type { Rewound } from './rewind.js';
 import type { McpChangedEvent } from './mcp.js';
 import type { TurnSteeredEvent } from './steering.js';
@@ -523,50 +524,6 @@ export interface ThreadListEntry {
 export interface ThreadListResult {
   threads: ThreadListEntry[];
 }
-
-export type ProtocolMethod =
-  | 'initialize'
-  | 'runtime/capabilities'
-  | 'config/diagnostics'
-  | 'diagnostics/export'
-  | 'workspace/diff'
-  | 'review/apply'
-  | 'review/revert'
-  | 'thread/rename'
-  | 'session/snapshots'
-  | 'thread/start'
-  | 'thread/read'
-  | 'thread/resume'
-  | 'thread/list'
-  | 'thread/fork'
-  | 'thread/archive'
-  | 'thread/delete'
-  | 'thread/claim'
-  | 'turn/start'
-  | 'turn/interrupt'
-  | 'turn/steer'
-  | 'approval/respond'
-  | 'user-input/respond'
-  | 'workspaces/list'
-  | 'workspaces/create'
-  | 'workspaces/status'
-  | 'workspaces/archive'
-  | 'attention/list'
-  | 'attention/ack'
-  | 'usage/summary'
-  | 'changes/status'
-  | 'changes/commit'
-  | 'changes/push'
-  | 'changes/github'
-  | 'changes/pull-request'
-  | 'changes/check-log'
-  | 'rewind/plan'
-  | 'rewind/apply'
-  | 'rewind/undo'
-  | 'shells/list'
-  | 'shells/close'
-  | 'mcp/list'
-  | 'mcp/reconnect';
 
 export interface ProtocolRequest {
   id: string | number;

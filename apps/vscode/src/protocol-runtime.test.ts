@@ -2,7 +2,9 @@ import type {
   ConfigDiagnosticsResult,
   InitializeResult,
   ProtocolEvent,
+  ProtocolArguments,
   ProtocolMethod,
+  ProtocolResult,
   ProtocolRequest,
   ReviewFindingPayload,
   ThreadSnapshot,
@@ -63,8 +65,17 @@ class FakeClient {
     return () => this.disconnectHandlers.delete(handler);
   }
 
-  async request<T>(method: ProtocolMethod, params: Record<string, unknown> = {}): Promise<T> {
+  /** By another client. */
+  deleted = false;
+
+  async request<M extends ProtocolMethod>(
+    method: M,
+    ...sent: ProtocolArguments<M>
+  ): Promise<ProtocolResult<M>> {
+    type T = ProtocolResult<M>;
+    const params: Record<string, unknown> = { ...sent[0] };
     this.requests.push({ id: this.requests.length + 1, method, params });
+    if (method === 'thread/read' && this.deleted) return null as T;
     if (method === 'thread/start' || method === 'thread/read' || method === 'thread/resume') {
       return this.thread as T;
     }
@@ -129,6 +140,19 @@ describe('EditorProtocolRuntime', () => {
       'workspace/diff',
     ]);
     expect(client.requests.at(-1)?.params).toEqual({ threadId: 'thread-1' });
+  });
+
+  it('goes on in a new thread when its own was deleted elsewhere', async () => {
+    const client = new FakeClient();
+    const runtime = new EditorProtocolRuntime(client, () => '/workspace');
+    await runtime.diff();
+    client.deleted = true;
+    await expect(runtime.diff()).resolves.toEqual(workspaceDiff);
+    expect(client.requests.slice(2).map((request) => request.method)).toEqual([
+      'thread/read',
+      'thread/start',
+      'workspace/diff',
+    ]);
   });
 
   it('applies a finding through a normal permission-gated turn', async () => {

@@ -5,7 +5,9 @@ import type {
   AttentionItem,
   InitializeResult,
   ProtocolEvent,
+  ProtocolArguments,
   ProtocolMethod,
+  ProtocolResult,
   ThreadSnapshot,
   TurnSnapshot,
 } from '@deepcode/protocol';
@@ -45,7 +47,12 @@ class Server implements ProtocolTransport {
     this.handler(event);
   }
 
-  async request<T>(method: ProtocolMethod, params: Params = {}): Promise<T> {
+  async request<M extends ProtocolMethod>(
+    method: M,
+    ...sent: ProtocolArguments<M>
+  ): Promise<ProtocolResult<M>> {
+    type T = ProtocolResult<M>;
+    const params: Record<string, unknown> = { ...sent[0] };
     this.requests.push({ method, params });
     const override = this.on[method];
     if (override) return (await override(params)) as T;

@@ -2,7 +2,9 @@ import type {
   ConfigDiagnosticsResult,
   InitializeResult,
   ProtocolEvent,
+  ProtocolArguments,
   ProtocolMethod,
+  ProtocolResult,
   ReviewFindingPayload,
   ThreadSnapshot,
   TurnSnapshot,
@@ -51,7 +53,12 @@ class FakeTransport implements ProtocolTransport {
     };
   }
 
-  async request<T>(method: ProtocolMethod, params: Record<string, unknown> = {}): Promise<T> {
+  async request<M extends ProtocolMethod>(
+    method: M,
+    ...sent: ProtocolArguments<M>
+  ): Promise<ProtocolResult<M>> {
+    type T = ProtocolResult<M>;
+    const params: Record<string, unknown> = { ...sent[0] };
     this.requests.push({ method, params });
     if (method === 'thread/start') return thread as T;
     if (method === 'thread/resume') return thread as T;
@@ -165,8 +172,12 @@ describe('DesktopProtocolAgent', () => {
     const transport = new FakeTransport();
     const events: unknown[] = [];
     const agent = new DesktopProtocolAgent(transport, (event) => events.push(event));
-    transport.request = async <T>(method: ProtocolMethod, params = {}) => {
-      transport.requests.push({ method, params });
+    transport.request = async <M extends ProtocolMethod>(
+      method: M,
+      ...[params]: ProtocolArguments<M>
+    ) => {
+      type T = ProtocolResult<M>;
+      transport.requests.push({ method, params: { ...params } });
       if (method === 'turn/start') {
         transport.handler?.({ type: 'turn.started', threadId: thread.id, turn });
         transport.handler?.({

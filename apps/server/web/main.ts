@@ -8,16 +8,13 @@ import {
   isBlocking,
   ProtocolClient,
   WebConnection,
+  type ApprovalDecision,
   type AttentionItem,
-  type AttentionListResult,
   type InitializeResult,
   type ProtocolEvent,
-  type ProtocolMethod,
+  type ProtocolRequester,
   type ThreadListEntry,
-  type ThreadListResult,
   type ThreadSnapshot,
-  type TurnSnapshot,
-  type TurnSteerResult,
 } from '@deepcode/protocol';
 
 import { apply, fromThread, target, type Entry } from './timeline.js';
@@ -73,9 +70,7 @@ const connection = new WebConnection({
 });
 const client = new ProtocolClient(connection);
 
-function request<T>(method: ProtocolMethod, params: Record<string, unknown> = {}): Promise<T> {
-  return client.request<T>(method, params);
-}
+const request: ProtocolRequester = (method, ...params) => client.request(method, ...params);
 
 /** Runs what a button does, and says what went wrong. */
 function act(work: () => Promise<unknown>): Promise<void> {
@@ -98,7 +93,7 @@ async function update(work: () => Promise<unknown>): Promise<void> {
 // ── State ────────────────────────────────────────────────────────────────
 
 async function readList(): Promise<void> {
-  const [list] = await Promise.all([request<ThreadListResult>('thread/list'), readWaiting()]);
+  const [list] = await Promise.all([request('thread/list'), readWaiting()]);
   sessions = list.threads;
 }
 
@@ -108,12 +103,12 @@ async function refresh(): Promise<void> {
 }
 
 async function readWaiting(): Promise<void> {
-  waiting = (await request<AttentionListResult>('attention/list')).items;
+  waiting = (await request('attention/list')).items;
 }
 
 async function read(threadId: string): Promise<void> {
   const mine = ++reading;
-  const thread = await request<ThreadSnapshot>('thread/resume', { threadId });
+  const thread = await request('thread/resume', { threadId });
   if (mine !== reading) return;
   const running = thread.turns.find(({ status }) => status === 'in_progress');
   open = { thread, entries: fromThread(thread), turnId: running?.id };
@@ -248,7 +243,7 @@ const mode = h(
 const send = h('button', { type: 'submit', className: 'primary' }, t('Send'));
 const stop = button(t('Stop'), () => {
   const { thread, turnId } = open!;
-  void act(() => request('turn/interrupt', { threadId: thread.id, turnId }));
+  if (turnId) void act(() => request('turn/interrupt', { threadId: thread.id, turnId }));
 });
 parts.composer.append(text, h('div', { className: 'actions' }, mode, stop, send));
 parts.composer.onsubmit = (event) => {
@@ -274,11 +269,11 @@ async function say(): Promise<void> {
   await act(async () => {
     if (turnId) {
       const params = { threadId: thread.id, turnId, messageId: crypto.randomUUID(), text: said };
-      const { accepted } = await request<TurnSteerResult>('turn/steer', params);
+      const { accepted } = await request('turn/steer', params);
       if (!accepted) throw new Error(t('The turn that ran had already ended.'));
     } else {
       const input = { text: said, ...(mode.value && { mode: mode.value }) };
-      await request<TurnSnapshot>('turn/start', { threadId: thread.id, input });
+      await request('turn/start', { threadId: thread.id, input });
     }
     text.value = '';
   }).finally(() => (sending = false));
@@ -396,7 +391,7 @@ function renderList(blocked: AttentionItem[]): void {
   );
   const start = async (): Promise<void> => {
     const cwd = parts.list.querySelector('select')!.value;
-    const { id } = await request<ThreadSnapshot>('thread/start', { cwd });
+    const { id } = await request('thread/start', { cwd });
     go(id);
   };
   const row = (threadId: string, title: string, detail: string, badge?: string): HTMLElement =>
@@ -524,11 +519,10 @@ function drawRequest(item: AttentionItem): HTMLElement {
   const { threadId, turnId } = item;
   const section = h('section');
   section.dataset.id = item.id;
-  const answer = (method: ProtocolMethod, params: Record<string, unknown>): void =>
-    void act(() => request(method, { threadId, turnId, requestId: item.id, ...params }));
   if (item.kind === 'approval') {
-    const { toolName, reason, rule } = item;
-    const decide = (decision: string) => () => answer('approval/respond', { decision, rule });
+    const { toolName, reason, rule, requestId } = item;
+    const decide = (decision: ApprovalDecision) => () =>
+      void act(() => request('approval/respond', { threadId, turnId, requestId, decision, rule }));
     section.append(
       h('h2', {}, t('DeepCode wants to use {tool}', { tool: toolName })),
       h('pre', {}, reason),
@@ -541,6 +535,7 @@ function drawRequest(item: AttentionItem): HTMLElement {
       ),
     );
   } else if (item.kind === 'question') {
+    const { requestId } = item;
     const own = h('input', { type: 'text', label: t('Your own answer') });
     own.placeholder = t('Your own answer');
     const boxes = item.options.map(({ label, description }) => {
@@ -555,7 +550,9 @@ function drawRequest(item: AttentionItem): HTMLElement {
           event.preventDefault();
           const chosen = [...form.querySelectorAll<HTMLInputElement>(':checked')];
           const said = [...chosen.map(({ value }) => value), own.value.trim()].filter(Boolean);
-          if (said.length) answer('user-input/respond', { answer: said.join(', ') });
+          if (!said.length) return;
+          const answer = said.join(', ');
+          void act(() => request('user-input/respond', { threadId, turnId, requestId, answer }));
         },
       },
       h('h2', {}, item.question),
