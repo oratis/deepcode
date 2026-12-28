@@ -29,6 +29,7 @@ import {
   protocolThreadActivity,
   reconnectMcpServer,
   requestAttempts,
+  requestGoals,
   requestPlugins,
   requestRewind,
   resumeProtocolThread,
@@ -182,6 +183,13 @@ export function installTauriShim(): void {
       start: (params) => requestAttempts('attempts/start', params),
       read: (params) => requestAttempts('attempts/read', params),
       keep: (params) => requestAttempts('attempts/keep', params),
+    },
+    goals: {
+      read: (params) => requestGoals('goals/read', params),
+      draft: (params) => requestGoals('goals/draft', params),
+      start: (params) => requestGoals('goals/start', params),
+      stop: (params) => requestGoals('goals/stop', params),
+      close: (params) => requestGoals('goals/close', params),
     },
     plugins: {
       list: () => requestPlugins('plugins/list', {}),

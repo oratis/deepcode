@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type {
   AttemptsReadResult,
+  Goal,
   McpServer,
   SessionShell,
   WorkspaceArchiveResult,
@@ -21,6 +22,7 @@ import { isSettling, isUsable, untilUsable } from './workspaces.js';
 const NONE: OptionalCapabilities = {
   workspaces: false,
   attempts: false,
+  goals: false,
   attention: false,
   changes: false,
   rewind: false,
@@ -166,6 +168,46 @@ export function useMcpServers(threadId: string | null, cwd: string): McpServers 
     [threadId],
   );
   return { servers, error, reconnect };
+}
+
+export interface SessionGoal {
+  /** `null` if the session has none; undefined until read. */
+  goal: Goal | null | undefined;
+  error: string | null;
+}
+
+/** The goal of a session, as the server last told. */
+export function useGoal(enabled: boolean, threadId: string | null): SessionGoal {
+  const [state, setState] = useState<SessionGoal & { of: string | null }>({
+    ...{ of: null, goal: undefined, error: null },
+  });
+  useEffect(() => {
+    if (!enabled || !threadId) return;
+    let latest = 0;
+    const put = (next: SessionGoal): void => setState({ of: threadId, ...next });
+    const read = (): void => {
+      const mine = ++latest;
+      window.deepcode.goals.read({ threadId }).then(
+        ({ goal }) => mine === latest && put({ goal: goal ?? null, error: null }),
+        (cause) => mine === latest && put({ goal: undefined, error: reasonOf(cause) }),
+      );
+    };
+    read();
+    const off = window.deepcode.agent.onEvent((raw) => {
+      const event = raw as DesktopAgentEvent;
+      if (event.kind === 'goal' && event.threadId === threadId) {
+        latest++; // An answer that is still on its way is older.
+        put({ goal: event.goal ?? null, error: null });
+      } else if (event.kind === 'connected' && event.reconnected) read();
+    });
+    return () => {
+      latest = -1;
+      off();
+    };
+  }, [enabled, threadId]);
+  // Without a thread there is none. What belongs to another one is not shown.
+  if (!threadId) return { goal: null, error: null };
+  return state.of === threadId ? state : { goal: undefined, error: null };
 }
 
 export interface ComparedAttempts {

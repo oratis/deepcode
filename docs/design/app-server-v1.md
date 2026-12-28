@@ -57,6 +57,11 @@ by expecting partial deltas to replay.
 | `attempts/start`       | `source`, `input`, `attempts`   | the id of the set; optional `baseRef`                               |
 | `attempts/read`        | `set`                           | the task, and what each attempt is doing and has changed            |
 | `attempts/keep`        | `set`, `workspaceId`, `others`  | what became of each of the others                                   |
+| `goals/read`           | `threadId`                      | the goal of the session, if it has one                              |
+| `goals/draft`          | `threadId`                      | the goal, which the agent can now propose                           |
+| `goals/start`          | see below                       | the goal, at work                                                   |
+| `goals/stop`           | `threadId`                      | the goal, once its turn has ended                                   |
+| `goals/close`          | `threadId`, `reached`           | the goal as reached, or nothing if it was given up                  |
 | `attention/list`       | none                            | the current queue and its revision                                  |
 | `attention/ack`        | `id`                            | `{ acknowledged: true }`, also when the item is already gone        |
 | `usage/summary`        | none                            | what the recorded turns used, by day, folder and model              |
@@ -190,8 +195,8 @@ another. A refusal (uncommitted files, a running turn, an unknown id) is an `inv
 whose message is written for the user.
 
 Requests are answered in order, with two exceptions, because an approval or interrupt for another
-session must not wait behind them. `workspaces/*` and `attempts/*` run on their own: a checkout can
-take a while.
+session must not wait behind them. `workspaces/*`, `attempts/*` and `goals/*` run on their own: a
+checkout can take a while.
 `turn/interrupt` takes effect at once and is answered when the turn has ended; until then, later
 requests that name the same `threadId` wait for it and all others go ahead. Clients match responses
 by id.
@@ -282,6 +287,33 @@ every folder, so read again when a turn of theirs ends rather than all the time.
 archived yet. If those are not the ones there are, nothing is done. Otherwise each of them is stopped,
 its uncommitted files are committed to its branch, and its workspace is archived. The answer has the
 `branch` of each, or in `error` why it was left as it is.
+
+### Goals
+
+A host that passes `Goals` declares `goals` ([guide](../goals.md)). Only the desktop app does: turns begin
+by themselves, so the client has to show them and be able to stop them.
+
+A session has at most one goal, with a `state`: `draft`, `running`, `stopped`, `blocked`, `reported` or
+`reached`. `goal.changed` carries all of it whenever something changes, and no `goal` once there is none.
+
+After `goals/draft` the turns of the session have the tool `GoalPropose`, which sets `spec`: an
+`objective`, one to twelve `criteria`, and optional `bounds`. The server begins no turn for that; the
+client sends what the user wants with `turn/start`, best in `plan` mode.
+
+`goals/start` takes the `spec` as the user confirmed it, `tokens`, `input` and an optional `note` for
+the next turn. `input` can have `model` and `effort`, and must have a `mode` other than `plan`. The goal
+may use `tokens` more than it has `used` so far. The same method goes on with a goal that has ended.
+
+Then one turn follows another, and a message of the user goes first. Their input carries `goal`: the
+number of the `turn`, the first line of the `objective`, and the `note`. It is reserved: `turn/start`
+refuses it. A turn that ends as failed because it came to a limit for one turn (`code` is `max_turns` or
+`budget`) is no failure here, see `reachedLimit`. The goal stops with `stopped.by`: `user`, `closed`,
+`failed`, `budget` or `idle`. `turn/interrupt`, `rewind/apply` and archiving the session stop it too.
+
+`GoalReport` ends it as `blocked` or `reported`, with a `summary` and a check for each criterion. Only
+`goals/close` with `reached: true` makes that `reached`; with `false` the goal is removed.
+
+While a goal runs, the end of a turn is not in the needs-me queue. The last one appears when it stops.
 
 ## Storage and security
 

@@ -13,6 +13,7 @@ import {
   type TurnStatus,
   type TurnUsage,
 } from './types.js';
+import { goalTurn } from './goals.js';
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -92,6 +93,7 @@ export interface ProtocolRuntimeOptions {
   reasoningDeltas?: boolean;
   workspaces?: boolean;
   attempts?: boolean;
+  goals?: boolean;
   attention?: boolean;
   usage?: boolean;
   changes?: boolean;
@@ -113,7 +115,7 @@ export function threadTitle(thread: ThreadSnapshot): string | undefined {
   for (const turn of thread.turns) {
     for (const item of turn.items) {
       if (item.type !== 'user_message') continue;
-      const text = item.payload.text;
+      const text = goalTurn(item.payload)?.objective ?? item.payload.text;
       if (typeof text !== 'string') continue;
       const line = text
         .split('\n')
@@ -171,6 +173,7 @@ export class ProtocolRuntime {
           : {}),
         ...(this.options.workspaces ? { workspaces: true } : {}),
         ...(this.options.attempts ? { attempts: true } : {}),
+        ...(this.options.goals ? { goals: true } : {}),
         ...(this.options.attention ? { attention: true } : {}),
         ...(this.options.usage ? { usage: true } : {}),
         ...(this.options.changes ? { changes: true } : {}),

@@ -34,6 +34,8 @@ const BRIDGE_TOOLS = new Set([
   'AskUserQuestion',
   'SubmitReviewFinding',
   'RestoreReviewAction',
+  'GoalPropose',
+  'GoalReport',
 ]);
 
 const noUsage = (): ProviderUsage => ({

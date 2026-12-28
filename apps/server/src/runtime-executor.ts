@@ -14,6 +14,7 @@ import {
 } from '@deepcode/core';
 import { applyCompaction, applyPruning, matchRule, ModelCatalog } from '@deepcode/core';
 import {
+  goalTurn,
   messageOrigin,
   type CompletedItem,
   type ThreadSnapshot,
@@ -133,8 +134,13 @@ export class RuntimeHostExecutor implements TurnExecutor {
         }
         return prepared.text;
       };
-      // Only the user can point at a file or a resource and have it read.
-      const text = from ? messageForModel(input, from) : await prepare(input);
+      // Only the user can point at a file or a resource and have it read. The
+      // agent may have written a goal.
+      const text = from
+        ? messageForModel(input, from)
+        : goalTurn(args.input)
+          ? input
+          : await prepare(input);
       // The runtime read its rules when the turn began, so rules added since are kept here.
       const granted: string[] = [];
       const streamingItemId = `${args.turn.id}-assistant`;

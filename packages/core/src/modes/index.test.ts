@@ -23,6 +23,10 @@ describe('evaluateMode', () => {
         expect(evaluateMode(mode, req(t, 'no-match'))).toBe('allow');
       }
     });
+    it('keeps to the rules for what it can read', () => {
+      expect(evaluateMode(mode, req('Read', 'deny'))).toBe('deny');
+      expect(evaluateMode(mode, req('WebFetch', 'ask'))).toBe('ask');
+    });
     it('blocks unknown tool conservatively', () => {
       expect(evaluateMode(mode, req('UnknownTool', 'allow'))).toBe('plan-blocked');
     });
@@ -84,6 +88,29 @@ describe('evaluateMode', () => {
     it('threads through permission like default', () => {
       expect(evaluateMode(mode, req('Read', 'allow'))).toBe('allow');
       expect(evaluateMode(mode, req('Bash', 'no-match'))).toBe('ask');
+    });
+  });
+
+  describe('what only tells the user something', () => {
+    const modes: Mode[] = [
+      'default',
+      'acceptEdits',
+      'plan',
+      'auto',
+      'dontAsk',
+      'bypassPermissions',
+    ];
+    it('needs no approval in any mode', () => {
+      for (const tool of ['GoalPropose', 'GoalReport'])
+        for (const mode of modes)
+          expect(evaluateMode(mode, req(tool, 'no-match')), mode).toBe('allow');
+    });
+    it('is as subject to rules as everything else', () => {
+      const verdicts = (verdict: 'deny' | 'ask') =>
+        modes.map((mode) => evaluateMode(mode, req('GoalReport', verdict)));
+      expect(verdicts('deny')).toEqual(['deny', 'deny', 'deny', 'deny', 'deny', 'allow']);
+      // `dontAsk` never asks, and `bypassPermissions` skips the rules.
+      expect(verdicts('ask')).toEqual(['ask', 'ask', 'ask', 'ask', 'deny', 'allow']);
     });
   });
 

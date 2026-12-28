@@ -10,6 +10,7 @@ import { SessionManager } from '@deepcode/core/sessions';
 import type { Attempts } from './attempts.js';
 import type { AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
+import type { Goals } from './goals.js';
 import type { PluginRequests } from './plugin-requests.js';
 import type { RewindRequests } from './rewind-requests.js';
 import type { SessionMessages } from './session-messages.js';
@@ -38,6 +39,8 @@ export interface AppServerParts {
   workspaces?: WorkspaceRequests;
   /** Serve `attempts/*`. Only for a host whose client can compare them. */
   attempts?: Attempts;
+  /** Serve `goals/*`. Only for a host whose client shows them: turns begin by themselves. */
+  goals?: Goals;
   /** Serve `changes/*`. Editors have their own way to commit and push. */
   changes?: ChangeRequests;
   /** Pass `RewindRequests` to serve `rewind/*`. */
@@ -129,6 +132,7 @@ export function createAppServer(
         mcpServers: (threadId) => mcp.offered(threadId),
         deniedTools: options.deniedTools,
         messages,
+        goals: options.goals,
       }),
     store,
     configDiagnostics: diagnosticsFor,
@@ -145,6 +149,7 @@ export function createAppServer(
     workspaceDiff: (cwd, scope) => collectWorkspaceDiff(cwd, { ...scope, home: options.home }),
     workspaces: options.workspaces,
     attempts: options.attempts,
+    goals: options.goals,
     changes: options.changes,
     rewind: options.rewind && new options.rewind(store, new SessionManager({ root: sessions })),
     shells,

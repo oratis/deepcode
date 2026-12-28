@@ -1,6 +1,7 @@
 import type { ProtocolMethod } from './methods.js';
 import type { Rewound } from './rewind.js';
 import type { McpChangedEvent } from './mcp.js';
+import type { GoalChangedEvent } from './goals.js';
 import type { TurnSteeredEvent } from './steering.js';
 import type { ShellsChangedEvent } from './shells.js';
 import type { HostInfo, ThreadOwnerEvent } from './owners.js';
@@ -208,6 +209,7 @@ export interface AttentionChangedEvent {
 export type TransientProtocolEvent =
   | AttentionChangedEvent
   | ShellsChangedEvent
+  | GoalChangedEvent
   | McpChangedEvent
   | ThreadOwnerEvent
   | TurnSteeredEvent
@@ -255,6 +257,8 @@ export interface InitializeResult {
     workspaces?: boolean;
     /** `attempts/*` is served. */
     attempts?: boolean;
+    /** `goals/*` is served and `goal.changed` is emitted. */
+    goals?: boolean;
     /** `attention/*` is served and `attention.changed` is emitted. */
     attention?: boolean;
     /** `usage/summary` is served. */

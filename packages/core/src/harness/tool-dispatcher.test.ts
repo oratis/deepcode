@@ -36,6 +36,32 @@ describe('dispatchToolCall', () => {
     expect(v.hook).toBeUndefined(); // hook did not run
   });
 
+  it('keeps what a rule denies from being read in plan mode', async () => {
+    const read = (file_path: string) =>
+      dispatchToolCall({
+        tool: 'Read',
+        input: { file_path },
+        mode: 'plan',
+        rules: { deny: ['Read(/x/.env)'] },
+        cwd: '/x',
+      });
+    expect(await read('/x/.env')).toMatchObject({ decision: 'deny' });
+    expect(await read('/x/readme.md')).toMatchObject({ decision: 'allow' });
+  });
+
+  it('asks nobody, not even the classifier, whether the agent may say something', async () => {
+    const say = (tool: string) =>
+      dispatchToolCall({
+        ...{ tool, input: {}, mode: 'auto', cwd: '/tmp' },
+        autoModeProvider: {
+          stream: () => {
+            throw new Error('asked');
+          },
+        } as never,
+      });
+    expect(await say('GoalReport')).toMatchObject({ decision: 'allow' });
+  });
+
   it('mode=acceptEdits + permission=deny → deny (permission wins)', async () => {
     const v = await dispatchToolCall({
       tool: 'Edit',

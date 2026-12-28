@@ -1,0 +1,108 @@
+/* The goal of a session: the panel, and the mark of its turns in the conversation. */
+.goal-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.goal-panel > * {
+  flex-shrink: 0;
+}
+.goal-panel p,
+.goal-panel ol {
+  margin: 0;
+}
+.goal-panel .ch-link {
+  align-self: flex-start;
+}
+.gl-note {
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.gl-headline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-0);
+  font-size: 13px;
+  font-weight: 600;
+}
+.gl-points {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.gl-point {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+}
+.gl-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.gl-meter .progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-3);
+  overflow: hidden;
+}
+.gl-meter .fill {
+  height: 100%;
+  background: var(--brand);
+}
+.gl-report {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  font-size: 12.5px;
+}
+.gl-spec {
+  color: var(--text-1);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.gl-spec p {
+  white-space: pre-wrap;
+}
+.gl-spec h5:first-child {
+  margin-top: 0;
+}
+.gl-spec ol {
+  padding-left: 18px;
+}
+.gl-spec li + li {
+  margin-top: 6px;
+}
+.gl-more {
+  gap: 14px;
+}
+.msg.from-goal .body {
+  border-style: dashed;
+}
+.msg.from-goal .gl-line {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.msg.from-goal .gl-added {
+  margin-top: 6px;
+}
+.msg.from-goal details {
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.msg.from-goal .gl-told {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

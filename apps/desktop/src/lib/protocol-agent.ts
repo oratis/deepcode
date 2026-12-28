@@ -1,5 +1,8 @@
 import {
+  goalTurn,
+  type Goal,
   messageOrigin,
+  reachedLimit,
   turnIdOf,
   type AttentionListResult,
   type ConfigDiagnosticsResult,
@@ -56,6 +59,8 @@ export type DesktopAgentEvent =
   | { kind: 'attention'; revision: number }
   /** A shell of this thread was opened, used or closed; read them again. */
   | { kind: 'shells'; threadId: string }
+  /** What is known about the goal of this thread now, if it has one. */
+  | { kind: 'goal'; threadId: string; goal?: Goal }
   /** An MCP server of this thread was connected or lost; read them again. */
   | { kind: 'mcp'; threadId: string }
   /** A server is on the line. `reconnected` means an earlier one went away. */
@@ -64,6 +69,7 @@ export type DesktopAgentEvent =
 export interface OptionalCapabilities {
   workspaces: boolean;
   attempts: boolean;
+  goals: boolean;
   attention: boolean;
   changes: boolean;
   rewind: boolean;
@@ -87,6 +93,11 @@ export type RewindCalls = {
 /** `attempts/*`: one task several times over, to choose from. */
 export type AttemptCalls = {
   [M in Methods<'attempts'>]: [ProtocolMethods[M]['params'], ProtocolResult<M>];
+};
+
+/** `goals/*`: what a session is to reach, turn after turn. */
+export type GoalCalls = {
+  [M in Methods<'goals'>]: [ProtocolMethods[M]['params'], ProtocolResult<M>];
 };
 
 /** `plugins/*`: what is installed, and installing after a look. */
@@ -174,6 +185,7 @@ export class DesktopProtocolAgent {
     return {
       workspaces: capabilities.workspaces === true,
       attempts: capabilities.attempts === true,
+      goals: capabilities.goals === true,
       attention: capabilities.attention === true,
       changes: capabilities.changes === true,
       rewind: capabilities.rewind === true,
@@ -328,6 +340,14 @@ export class DesktopProtocolAgent {
     method: M,
     params: AttemptCalls[M][0],
   ): Promise<AttemptCalls[M][1]> {
+    await this.connect();
+    return this.transport.request(method, { ...params });
+  }
+
+  async goals<M extends keyof GoalCalls>(
+    method: M,
+    params: GoalCalls[M][0],
+  ): Promise<GoalCalls[M][1]> {
     await this.connect();
     return this.transport.request(method, { ...params });
   }
@@ -488,6 +508,10 @@ export class DesktopProtocolAgent {
       this.emit({ kind: 'shells', threadId: event.threadId });
       return;
     }
+    if (event.type === 'goal.changed') {
+      this.emit({ kind: 'goal', threadId: event.threadId, goal: event.goal });
+      return;
+    }
     if (event.type === 'mcp.changed') {
       this.emit({ kind: 'mcp', threadId: event.threadId });
       return;
@@ -504,9 +528,10 @@ export class DesktopProtocolAgent {
       case 'turn.started': {
         const input = event.turn.items[0]?.payload;
         const from = messageOrigin(input);
+        const goal = goalTurn(input);
         this.emit({
           ...{ kind: 'event', threadId, turnId: event.turn.id, type: 'turn_started' },
-          ...(from && { text: String(input?.text ?? ''), from }),
+          ...((from || goal) && { text: String(input?.text ?? ''), from, goal }),
         });
         break;
       }
@@ -637,6 +662,10 @@ export class DesktopProtocolAgent {
         this.finish(threadId, event.turn.id, 'aborted');
         break;
       case 'turn.failed': {
+        if (reachedLimit(event.turn)) {
+          this.finish(threadId, event.turn.id, 'end_turn');
+          break;
+        }
         const error = [...event.turn.items].reverse().find((item) => item.type === 'error')
           ?.payload.message;
         if (typeof error === 'string') {
@@ -738,6 +767,8 @@ export const requestRewind: DesktopProtocolAgent['rewind'] = (method, params) =>
 
 export const requestAttempts: DesktopProtocolAgent['attempts'] = (method, params) =>
   defaultAgent.attempts(method, params);
+export const requestGoals: DesktopProtocolAgent['goals'] = (method, params) =>
+  defaultAgent.goals(method, params);
 export const requestPlugins: DesktopProtocolAgent['plugins'] = (method, params) =>
   defaultAgent.plugins(method, params);
 

@@ -3,7 +3,7 @@
 // Decision: docs/adr/0009-desktop-rewind.md
 
 import { useEffect, useRef, useState, type JSX } from 'react';
-import type { MessageOrigin, RewindFile, RewindPlanResult } from '@deepcode/protocol';
+import type { GoalTurn, MessageOrigin, RewindFile, RewindPlanResult } from '@deepcode/protocol';
 import type { RewoundHere } from '../lib/conversation.js';
 import { reasonOf } from '../lib/errors.js';
 import { t, tKnown, type Phrase } from '../lib/i18n.js';
@@ -21,6 +21,7 @@ export function UserMessage({
   text,
   turnId,
   from,
+  goal,
   onOpenSession,
   controls,
 }: {
@@ -28,6 +29,8 @@ export function UserMessage({
   turnId?: string;
   /** The session whose agent wrote it, not the user. */
   from?: MessageOrigin;
+  /** A goal began the turn. `text` is what it told the agent. */
+  goal?: GoalTurn;
   onOpenSession?: (threadId: string) => void;
   /** Absent while there is no going back. */
   controls?: RewindControls;
@@ -35,10 +38,10 @@ export function UserMessage({
   const button = useRef<HTMLButtonElement>(null);
   const open = turnId !== undefined && controls?.turnId === turnId;
   return (
-    <div className={from ? 'msg user from-session' : 'msg user'}>
-      <div className="avatar">{from ? '⇄' : t('YO')}</div>
+    <div className={'msg user' + (from ? ' from-session' : goal ? ' from-goal' : '')}>
+      <div className="avatar">{from ? '⇄' : goal ? '◎' : t('YO')}</div>
       <div className="body">
-        <div className="author">{from ? t('Another session') : t('You')}</div>
+        <div className="author">{from ? t('Another session') : goal ? t('Goal') : t('You')}</div>
         {from && (
           <div className="from">
             {t('Written by the agent of another session:')}{' '}
@@ -47,7 +50,19 @@ export function UserMessage({
             </button>
           </div>
         )}
-        <div className="content">{text}</div>
+        {goal ? (
+          <>
+            <div className="from">{t('Goal · turn {number}', { number: goal.turn })}</div>
+            <div className="content gl-line">{goal.objective}</div>
+            {goal.note && <div className="content gl-added">{goal.note}</div>}
+            <details>
+              <summary>{t('What the agent was told')}</summary>
+              <div className="gl-told">{text}</div>
+            </details>
+          </>
+        ) : (
+          <div className="content">{text}</div>
+        )}
         {controls && turnId && (
           <button
             ref={button}

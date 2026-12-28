@@ -6,6 +6,7 @@ import { ChangeManager, runtimePayments, WorkspaceManager } from '@deepcode/core
 import { Attempts } from './attempts.js';
 import { AttentionQueue } from './attention.js';
 import { ChangeRequests } from './change-requests.js';
+import { Goals } from './goals.js';
 import { PluginRequests } from './plugin-requests.js';
 import { RewindRequests } from './rewind-requests.js';
 import { runAppServer } from './run.js';
@@ -29,6 +30,7 @@ runAppServer({
   attempts: new Attempts(workspaces, changes, (cwd, base) =>
     collectWorkspaceDiff(cwd, { base, home }),
   ),
+  goals: new Goals(home),
   changes: new ChangeRequests(changes),
   rewind: RewindRequests,
   shells: SessionShells,

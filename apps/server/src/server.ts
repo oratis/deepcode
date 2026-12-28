@@ -34,6 +34,7 @@ import {
 import type { Attempts, AttemptsPort } from './attempts.js';
 import type { AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
+import type { Goals, GoalsPort } from './goals.js';
 import type { PluginRequests } from './plugin-requests.js';
 import type { RewindRequests } from './rewind-requests.js';
 import type { SessionMcp } from './session-mcp.js';
@@ -121,6 +122,8 @@ export interface AppServerOptions {
   workspaces?: WorkspaceRequests;
   /** Without it `attempts/*` is neither served nor advertised. */
   attempts?: Attempts;
+  /** Without it `goals/*` is neither served nor advertised. */
+  goals?: Goals;
   /** Without it `attention/*` is neither served nor advertised, and sends no events. */
   attention?: typeof AttentionQueue;
   /** Without it `usage/summary` is neither served nor advertised. */
@@ -190,8 +193,9 @@ export class AppServer {
       (() => `trace-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
     this.attention =
       options.attention &&
-      new options.attention((revision) =>
-        options.onEvent?.({ type: 'attention.changed', revision }),
+      new options.attention(
+        (revision) => options.onEvent?.({ type: 'attention.changed', revision }),
+        (threadId) => options.goals?.runs(threadId) ?? false,
       );
     this.lifecycle = new ProtocolRuntime({
       store: options.store ?? new MemoryThreadStore(),
@@ -210,6 +214,7 @@ export class AppServer {
       reasoningDeltas: true,
       workspaces: options.workspaces !== undefined,
       attempts: options.attempts !== undefined,
+      goals: options.goals !== undefined,
       attention: options.attention !== undefined,
       usage: options.usage !== undefined,
       changes: options.changes !== undefined,
@@ -221,6 +226,7 @@ export class AppServer {
     });
     options.messages?.connect(this.sessionsPort());
     options.attempts?.connect(this.attemptsPort());
+    options.goals?.connect(this.goalsPort());
   }
 
   async handle(request: ProtocolRequest): Promise<ProtocolResponse> {
@@ -280,11 +286,13 @@ export class AppServer {
       this.options.workspaces?.close(),
       this.options.changes?.close(),
       this.options.attempts?.close(),
+      this.options.goals?.close(),
     ]);
     // More than once: one that was just stopped may have begun a turn elsewhere.
     while (this.activeTurns.size)
       await Promise.allSettled([...this.activeTurns.keys()].map((id) => this.stopTurn(id)));
     await Promise.all([
+      this.options.goals?.settled(),
       this.options.shells?.close(),
       this.options.mcp?.close(),
       this.options.plugins?.close(),
@@ -360,6 +368,9 @@ export class AppServer {
         await Promise.all([
           this.options.shells?.forget(threadId),
           this.options.mcp?.forget(threadId),
+          request.method === 'thread/delete'
+            ? this.options.goals?.forget(threadId)
+            : this.options.goals?.halt(threadId),
         ]);
         return result;
       }
@@ -387,6 +398,12 @@ export class AppServer {
       case 'attempts/read':
       case 'attempts/keep':
         return handledBy(this.options.attempts, 'Attempts are').handle(request);
+      case 'goals/read':
+      case 'goals/draft':
+      case 'goals/start':
+      case 'goals/stop':
+      case 'goals/close':
+        return handledBy(this.options.goals, 'Goals are').handle(request);
       case 'mcp/list':
       case 'mcp/reconnect':
         return handledBy(this.options.mcp, 'MCP servers are').handle(
@@ -427,6 +444,8 @@ export class AppServer {
         const before = this.options.shells && (await this.lifecycle.readThread(threadId));
         const result = await rewind.handle(request, [...this.activeTurns.values()]);
         if (request.method !== 'rewind/apply') return result;
+        // Whoever goes back wants to go on in another way.
+        await this.options.goals?.halt(threadId);
         // How the last turn ended is no news to somebody who goes back to before it.
         this.attention?.forget(threadId);
         if ('thread' in result) {
@@ -532,8 +551,9 @@ export class AppServer {
     if (!reviewAction && Object.hasOwn(input, 'reviewAction')) {
       throw new RequestValidationError('reviewAction is reserved for app-server review methods');
     }
-    // A client speaks for the user, never for another session.
-    if (Object.hasOwn(input, 'from')) throw new RequestValidationError('from is reserved');
+    // A client speaks for the user, never for another session or a goal.
+    for (const name of ['from', 'goal'])
+      if (Object.hasOwn(input, name)) throw new RequestValidationError(`${name} is reserved`);
     return (await this.beginTurn(threadId, input, traceId, reviewAction)).turn;
   }
 
@@ -679,6 +699,29 @@ export class AppServer {
     };
   }
 
+  private goalsPort(): GoalsPort {
+    const active = (threadId: string) =>
+      [...this.activeTurns].find(([, turn]) => turn.threadId === threadId);
+    return {
+      running: (threadId) => active(threadId)?.[1].task.catch(() => undefined),
+      begin: async (threadId, input) => {
+        await this.resumeThread(threadId);
+        return this.beginTurn(threadId, input, this.newTraceId());
+      },
+      outcome: async (threadId, turnId) =>
+        (await this.lifecycle.resumeThread(threadId)).turns.find(({ id }) => id === turnId),
+      stop: async (threadId) => {
+        const [turnId] = active(threadId) ?? [];
+        if (turnId) await this.stopTurn(turnId);
+      },
+      changed: (threadId, goal) => {
+        this.options.onEvent?.({ type: 'goal.changed', threadId, goal });
+        // How its last turn ended may be news now.
+        if (goal?.state !== 'running') this.attention?.refresh();
+      },
+    };
+  }
+
   /** Close what sessions keep open there between turns. */
   private async leaveFolder(folder: string): Promise<void> {
     await Promise.all([this.options.shells?.leave(folder), this.options.mcp?.leave(folder)]);
@@ -805,6 +848,7 @@ export class AppServer {
         },
         publishUsage: (usage) => {
           used = addUsage(used, usage);
+          this.options.goals?.spent(thread.id, input, usage.inputTokens + usage.outputTokens);
           this.options.onEvent?.({
             type: 'usage.updated',
             traceId,

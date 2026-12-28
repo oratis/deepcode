@@ -249,6 +249,7 @@ function traceRecordForProtocolEvent(event: ProtocolEvent): AppServerTraceRecord
       };
     case 'attention.changed':
     case 'shells.changed':
+    case 'goal.changed':
     case 'mcp.changed':
     case 'thread.owner':
       return { event: 'protocol.event', traceId, status: event.type };

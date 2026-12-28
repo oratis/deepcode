@@ -37,6 +37,13 @@ const PLAN_READONLY_TOOLS = new Set([
 ]);
 
 /**
+ * Tools that only tell the user something: what the agent proposes as a goal,
+ * and how that stands. Asking whether it may say so would be the same question
+ * twice. Permission rules still hold for them.
+ */
+const SAYS_ONLY = new Set(['GoalPropose', 'GoalReport']);
+
+/**
  * Modes that let a tool call through without a human seeing it.
  *
  * These are fine interactively — the user chose them and is sitting there — but
@@ -51,10 +58,14 @@ export function isPermissiveMode(mode: Mode): boolean {
 }
 
 export function evaluateMode(mode: Mode, req: ModeRequest): ModeVerdict {
+  if (SAYS_ONLY.has(req.tool) && (mode === 'plan' || req.permissionVerdict === 'no-match'))
+    return interpretPermission(req.permissionVerdict, 'allow');
   switch (mode) {
     case 'plan': {
-      // Plan mode: only read-only tools allowed; all others blocked.
-      if (PLAN_READONLY_TOOLS.has(req.tool)) return 'allow';
+      // Plan mode: only read-only tools allowed; all others blocked. What the
+      // user does not want read is not read here either.
+      if (PLAN_READONLY_TOOLS.has(req.tool))
+        return interpretPermission(req.permissionVerdict, 'allow');
       if (WRITE_TOOLS.has(req.tool)) return 'plan-blocked';
       // Unknown tool — fall through to plan-blocked to be safe
       return 'plan-blocked';

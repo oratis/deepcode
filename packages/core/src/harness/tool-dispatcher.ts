@@ -130,8 +130,8 @@ export async function dispatchToolCall(req: DispatchRequest): Promise<DispatchVe
   if (fileDenial) return { decision: 'deny', source: 'permission', reason: fileDenial };
   // Auto mode: when no static rule decided + no explicit permission allow,
   // invoke the LLM classifier. The classifier's verdict overrides the mode's
-  // default of 'ask'.
-  if (req.mode === 'auto' && permVerdict === 'no-match') {
+  // default of 'ask'. What the mode lets through by itself is no question.
+  if (req.mode === 'auto' && permVerdict === 'no-match' && modeVerdict === 'ask') {
     const autoVerdict: AutoVerdict = await classifyAutoMode({
       toolName: req.tool,
       toolInput: req.input,

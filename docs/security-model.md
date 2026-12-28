@@ -244,7 +244,8 @@ Every tool call goes through:
 
 Modes (`default` | `acceptEdits` | `plan` | `auto` | `dontAsk` | `bypassPermissions`):
 
-- `plan` blocks all writes and exec (read/grep/glob only).
+- `plan` blocks all writes and exec (read/grep/glob only). `deny` and `ask` rules
+  hold for what it reads.
 - `default` prompts for risky operations.
 - `bypassPermissions` is gated behind the trust store.
 
@@ -264,6 +265,12 @@ need confirmation never get one, and neither does text that cannot be shown as i
 is, such as a command with a line break. `deny` and `ask` rules, the file
 contract and hooks still come first. "Always" in the CLI is wider: it allows the
 tool with any input.
+
+A [goal](goals.md) begins turns by itself, and changes nothing about this: they
+run in the mode the user chose when they started it, with the same rules,
+approvals and sandbox. The app-server refuses to start one without a mode and a
+budget. `GoalPropose` and `GoalReport` need no approval in any mode, because all
+they do is tell the user something; `deny` and `ask` rules hold for them too.
 
 ### Layer 2 — Sandbox (M3.5)
 

@@ -912,6 +912,25 @@ describe('opening a session', () => {
     expect(asked(store.active())).toEqual(['one']);
   });
 
+  it('keeps what a goal said out of the composer', async () => {
+    const a = await run('A', 'one');
+    server.end('A', 'completed', 'first reply');
+    const goal = { turn: 1, objective: 'A login' };
+    const turn = server.begin('A', { text: 'Work towards this.', mode: 'acceptEdits', goal });
+    expect(store.active()!.messages.at(-1)).toEqual({
+      ...{ role: 'user', text: 'Work towards this.', turnId: turn.id, goal },
+    });
+    server.end('A', 'completed', 'Done.');
+    const thread = server.threads.get('A')!;
+    server.on['rewind/apply'] = () => ({
+      thread: { ...structuredClone(thread), turns: structuredClone(thread.turns.slice(0, 1)) },
+      files: [],
+    });
+    await store.rewind(a.key, { turnId: turn.id, turns: [turn.id], files: [] });
+    expect(store.active()).toMatchObject({ draft: '' });
+    expect(asked(store.active())).toEqual(['one']);
+  });
+
   it('joins a running turn after a reload and completes its transcript at the end', async () => {
     const turn = server.begin('A');
     server.say('A', turn.id, 'said before the reload. ');
@@ -1059,12 +1078,16 @@ describe('the mode a session reopens in', () => {
     const plan = userMessage({ text: 'from another window', mode: 'plan' });
     const from = { threadId: 'B', turnId: 'b', title: 'The other', root: 'b', hop: 1 };
     const message = userMessage({ text: 'from another session', mode: 'default', from });
+    const goal = { turn: 1, objective: 'A login' };
+    const ofGoal = userMessage({ text: 'Work.', mode: 'bypassPermissions', goal });
     server.threads.get('A')!.turns.push(
       { id: 't1', threadId: 'A', status: 'completed', startedAt: '', items: [plan] },
       // A review action carries no mode of its own.
       { id: 't2', threadId: 'A', status: 'completed', startedAt: '', items: [] },
       // The user did not choose what a message of another session runs in.
       { id: 't2b', threadId: 'A', status: 'completed', startedAt: '', items: [message] },
+      // Nor does what a goal may do say anything about their messages.
+      { id: 't2c', threadId: 'A', status: 'completed', startedAt: '', items: [ofGoal] },
     );
     const { key, mode } = await reopen('A', { mode: 'acceptEdits' });
     expect(mode).toBe('plan');
@@ -1077,6 +1100,40 @@ describe('the mode a session reopens in', () => {
       .turns.push({ id: 't3', threadId: 'A', status: 'completed', startedAt: '', items: [plan] });
     store = connect(server);
     expect(await reopen('A', { mode: 'acceptEdits' })).toMatchObject({ mode: 'plan' });
+  });
+
+  it('has the agent plan a goal without changing how the user goes on', async () => {
+    const key = store.startDraft({ cwd: '/repo' });
+    store.edit(key, { mode: 'acceptEdits', draft: 'something else' });
+    const [threadId, same] = await Promise.all([store.threadOf(key), store.threadOf(key)]);
+    expect(same).toBe(threadId);
+    expect(await store.send(key, 'I want a login', undefined, 'plan')).toBe(true);
+    const turn = server.threads.get(threadId)!.turns.at(-1)!;
+    expect(turn.items[0]!.payload).toMatchObject({ text: 'I want a login', mode: 'plan' });
+    expect(store.active()).toMatchObject({
+      threadId,
+      mode: 'acceptEdits',
+      draft: 'something else',
+    });
+    server.end(threadId, 'completed', 'What about this?');
+    store = connect(server);
+    expect(await reopen(threadId, { mode: 'acceptEdits' })).toMatchObject({ mode: 'acceptEdits' });
+  });
+
+  it('has the list read again when the first turn names the session', async () => {
+    const key = store.startDraft({ cwd: '/repo' });
+    const read = () => store.getState().revision;
+    let before = read();
+    const threadId = await store.threadOf(key);
+    expect(read()).toBeGreaterThan(before);
+    before = read();
+    // Whoever begins it, such as a goal.
+    server.begin(threadId, { text: 'Work', goal: { turn: 1, objective: 'A login' } });
+    expect(read()).toBeGreaterThan(before);
+    server.end(threadId, 'completed', 'Done.');
+    before = read();
+    server.begin(threadId, { text: 'More' });
+    expect(read()).toBe(before);
   });
 
   it('counts a choice made before the first turn, even if that never started', async () => {

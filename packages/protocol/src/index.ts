@@ -6,6 +6,7 @@ export * from './client.js';
 export * from './review.js';
 export * from './workspaces.js';
 export * from './attempts.js';
+export * from './goals.js';
 export * from './attention.js';
 export * from './usage.js';
 export * from './rewind.js';

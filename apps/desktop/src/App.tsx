@@ -16,6 +16,7 @@ import { ChangesPanel } from './components/ChangesPanel.js';
 import { DeliverySection } from './components/DeliverySection.js';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette.js';
 import { FilePanel } from './components/FilePanel.js';
+import { GoalPanel, type GoalStart } from './components/GoalPanel.js';
 import { InspectorPanel } from './components/InspectorPanel.js';
 import { InspectorRail } from './components/InspectorRail.js';
 import { ProjectPickerOverlay } from './components/ProjectPickerOverlay.js';
@@ -24,7 +25,7 @@ import { isRunning } from './components/SessionRow.js';
 import { Sidebar, type SidebarError } from './components/Sidebar.js';
 import { UpdateBanner } from './components/UpdateBanner.js';
 import { registerShortcut } from './lib/keyboard.js';
-import { noticeFor } from './lib/notices.js';
+import { noticeFor, type GoalEnd } from './lib/notices.js';
 import { loadPreferences } from './lib/preferences.js';
 import { setWaitingCount, showNotice } from './lib/tauri-api.js';
 import type { AgentEvt } from './lib/conversation.js';
@@ -39,7 +40,8 @@ import { useChanges } from './lib/use-changes.js';
 import { useDelivery } from './lib/use-delivery.js';
 import { useReview } from './lib/use-review.js';
 import { useFilePanel } from './lib/use-file-panel.js';
-import { useAttention, useCapabilities, useWorkspaces } from './lib/use-host.js';
+import { wantsUser } from './lib/goal.js';
+import { useAttention, useCapabilities, useGoal, useWorkspaces } from './lib/use-host.js';
 import { useMedia } from './lib/use-media.js';
 import { reasonOf } from './lib/errors.js';
 import { useConversationSummary, useSessions, useSessionStatuses } from './lib/use-sessions.js';
@@ -58,6 +60,8 @@ import { SettingsScreen } from './screens/Settings.js';
 import { SkillsScreen } from './screens/Skills.js';
 import { UsageScreen } from './screens/Usage.js';
 import type { ScreenName } from './types/screens.js';
+
+type Panel = 'attention' | 'changes' | 'files' | 'goal' | 'inspector';
 
 export function App(): JSX.Element {
   useLanguage();
@@ -126,41 +130,53 @@ export function App(): JSX.Element {
   useEffect(() => updater.setBusy(anyRunning), [anyRunning]);
   useEffect(() => void updater.start(loadPreferences().updates), []);
 
-  // Right side is an activity bar (48 px rail) that's always present; exactly
-  // one panel opens to its left at a time (VS Code model). `inspectorOpen`
-  // tracks the Inspector panel; the file panel tracks its own tabs + a collapse
-  // flag so it can be hidden without discarding open files.
-  const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [attentionOpen, setAttentionOpen] = useState(false);
+  // Right side is an activity bar (48 px rail) that's always present; at most
+  // one panel opens to its left at a time (VS Code model). The file panel keeps
+  // its tabs while another one, or none, is open.
+  const [panel, setPanel] = useState<Panel | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Below this width (workspace.css) a panel lies over the conversation.
   const panelCovers = useMedia('(max-width: 1180px)');
   // Right-side file panel (§3.11): opens to the left of the rail.
-  const fp = useFilePanel();
-  const [filesCollapsed, setFilesCollapsed] = useState(false);
+  const fp = useFilePanel(() => setPanel('files'));
   // Changes panel (§ review): findings + working-tree diff, same right slot.
   const activeThread = useCallback(() => store.active()?.threadId ?? null, [store]);
   const conversation = useConversationSummary(store, activeKey);
   const changes = useChanges(activeThread, conversation);
-  const [changesOpen, setChangesOpen] = useState(false);
+  const goal = useGoal(capabilities.goals, activeSessionId);
+  /** What the goal panel starts with. A new `id` starts it anew. */
+  const [wish, setWish] = useState({ id: 0, text: '' });
+  /** The sessions that a goal gives turn after turn. */
+  const goalsRunning = useRef(new Set<string>());
 
   useEffect(
     () =>
       window.deepcode.agent.onEvent((raw) => {
         const event = raw as DesktopAgentEvent;
-        if (event.kind === 'event' || event.kind === 'turn_done') {
-          store.receive(event as AgentEvt);
-          const conversation = store.byThread(event.threadId);
-          const notice = noticeFor(event as AgentEvt, loadPreferences(), {
+        const running = goalsRunning.current;
+        const tell = (threadId: string, news: AgentEvt | GoalEnd): void => {
+          const conversation = store.byThread(threadId);
+          const notice = noticeFor(news, loadPreferences(), {
             watching:
               document.hasFocus() &&
               screenRef.current === 'repl' &&
               conversation !== undefined &&
               conversation === store.active(),
-            continues: conversation?.busy ?? false,
+            continues: (conversation?.busy ?? false) || running.has(threadId),
           });
           if (notice) showNotice(notice).catch((error) => console.warn('[notice]', String(error)));
-        } else if (event.kind === 'connected' && event.reconnected) store.reconnected();
+        };
+        if (event.kind === 'event' || event.kind === 'turn_done') {
+          store.receive(event as AgentEvt);
+          tell(event.threadId, event as AgentEvt);
+        } else if (event.kind === 'goal') {
+          const { threadId, goal } = event;
+          if (goal?.state === 'running') running.add(threadId);
+          else if (running.delete(threadId) && goal) tell(threadId, { kind: 'goal', goal });
+        } else if (event.kind === 'connected' && event.reconnected) {
+          running.clear();
+          store.reconnected();
+        }
       }),
     [store],
   );
@@ -206,38 +222,18 @@ export function App(): JSX.Element {
     [fp.state.width, fp.setWidth],
   );
 
-  // Exactly one right panel at a time. Opening one closes the other; clicking
-  // an active icon closes its panel.
-  const filesVisible = fp.isOpen && !filesCollapsed;
-
-  const toggleInspector = useCallback(() => {
-    setFilesCollapsed(true); // a visible inspector hides the file panel
-    setChangesOpen(false);
-    setAttentionOpen(false);
-    setInspectorOpen((v) => !v);
-  }, []);
-
-  const toggleAttention = useCallback(() => {
-    setFilesCollapsed(true);
-    setChangesOpen(false);
-    setInspectorOpen(false);
-    setAttentionOpen((v) => !v);
-  }, []);
-
+  // Clicking an active icon closes its panel.
+  const filesVisible = fp.isOpen && panel === 'files';
+  const changesOpen = panel === 'changes';
+  const toggle = useCallback(
+    (which: Panel) => setPanel((open) => (open === which ? null : which)),
+    [],
+  );
   const toggleFiles = useCallback(() => {
-    setInspectorOpen(false);
-    setAttentionOpen(false);
-    setChangesOpen(false);
-    if (fp.isOpen) setFilesCollapsed((c) => !c);
-    else void fp.openViaPicker(); // no tabs yet — let the user pick a file
-  }, [fp.isOpen, fp.openViaPicker]);
+    if (fp.isOpen) toggle('files');
+    else void fp.openViaPicker(); // No tabs yet — let the user pick a file.
+  }, [fp.isOpen, fp.openViaPicker, toggle]);
 
-  const toggleChanges = useCallback(() => {
-    setInspectorOpen(false);
-    setAttentionOpen(false);
-    setFilesCollapsed(true);
-    setChangesOpen((open) => !open);
-  }, []);
   // Load while open rather than on mount: the diff is a Git call, and an
   // unopened panel shouldn't pay for it. Another session is another tree, and a
   // turn that ended has changed this one.
@@ -250,7 +246,7 @@ export function App(): JSX.Element {
   function tellAgent(message: string): boolean {
     if (!activeKey || !store.handOver(activeKey, message)) return false;
     setScreen('repl');
-    if (panelCovers) setChangesOpen(false);
+    if (panelCovers) setPanel(null);
     return true;
   }
   function sendReview(): void {
@@ -263,10 +259,6 @@ export function App(): JSX.Element {
   // file panel and step the inspector aside for it.
   const openFile = useCallback(
     (path: string) => {
-      setInspectorOpen(false);
-      setAttentionOpen(false);
-      setChangesOpen(false);
-      setFilesCollapsed(false);
       void fp.open(path);
     },
     [fp.open],
@@ -343,6 +335,22 @@ export function App(): JSX.Element {
     setFocusKey(showDraft(workspace.path, { draft }));
   }
 
+  /** Have the agent propose what the goal could be. It only reads for that. */
+  async function askForGoal(text: string): Promise<void> {
+    if (!activeKey) return;
+    const threadId = await store.threadOf(activeKey);
+    await window.deepcode.goals.draft({ threadId });
+    if (!(await store.send(activeKey, text, undefined, 'plan')))
+      throw new Error(t('The message was not sent. See the conversation.'));
+  }
+
+  async function startGoal({ mode, ...params }: GoalStart): Promise<void> {
+    if (!activeKey) return;
+    const threadId = await store.threadOf(activeKey);
+    const { model, effort } = store.getState().conversations[activeKey]!;
+    await window.deepcode.goals.start({ ...params, threadId, input: { mode, model, effort } });
+  }
+
   function compare(set: string): void {
     setComparing(set);
     setScreen('attempts');
@@ -411,9 +419,9 @@ export function App(): JSX.Element {
   useEffect(() => {
     return registerShortcut('meta+\\', () => {
       if (filesVisible && fp.state.view === 'diff') fp.toggleDiffMode();
-      else toggleInspector();
+      else toggle('inspector');
     });
-  }, [filesVisible, fp.state.view, fp.toggleDiffMode, toggleInspector]);
+  }, [filesVisible, fp.state.view, fp.toggleDiffMode, toggle]);
 
   async function handlePickProject(path: string): Promise<void> {
     await saveProjectPath(path);
@@ -474,30 +482,31 @@ export function App(): JSX.Element {
 
   // The rail is always the last 64px column. A panel (file OR inspector) opens
   // to its left, widening the grid so it squeezes chat rather than overlaying.
-  const changesShowing = changesOpen && !filesVisible;
-  const attentionShowing =
-    capabilities.attention && attentionOpen && !filesVisible && !changesShowing;
-  const inspectorShowing = inspectorOpen && !filesVisible && !changesShowing && !attentionShowing;
+  const attentionShowing = capabilities.attention && panel === 'attention';
+  const goalShowing = capabilities.goals && panel === 'goal';
+  const inspectorShowing = panel === 'inspector';
   // The Changes panel reuses the file panel's wider grid track — it shows diff
   // hunks and needs the same room.
   const shellClass =
     'app-shell' +
-    (filesVisible || changesShowing
+    (filesVisible || changesOpen
       ? ' file-open'
-      : inspectorShowing || attentionShowing
+      : inspectorShowing || attentionShowing || goalShowing
         ? ' inspector-open'
         : '');
   // Name of the right-side panel currently showing — surfaced in the otherwise
   // empty macOS titlebar strip so the rail toggles gain a visible, labeled echo.
   const activePanelName = filesVisible
     ? t('Files')
-    : changesShowing
+    : changesOpen
       ? t('Changes')
       : inspectorShowing
         ? t('Inspector')
         : attentionShowing
           ? t('Needs me')
-          : null;
+          : goalShowing
+            ? t('Goal')
+            : null;
 
   const switchProject = (): void => {
     if (!isNavigationLocked()) setProjectPath(null);
@@ -508,11 +517,14 @@ export function App(): JSX.Element {
       ? [{ title: 'Stop this turn', keys: '⌘.', run: () => void store.stop(activeKey) } as const]
       : []),
     ...(capabilities.attention
-      ? [{ title: 'Show or hide Needs me', run: toggleAttention } as const]
+      ? [{ title: 'Show or hide Needs me', run: () => toggle('attention') } as const]
       : []),
-    { title: 'Show or hide changes', run: toggleChanges },
+    ...(capabilities.goals
+      ? [{ title: 'Show or hide the goal', run: () => toggle('goal') } as const]
+      : []),
+    { title: 'Show or hide changes', run: () => toggle('changes') },
     { title: 'Show or hide files', run: toggleFiles },
-    { title: 'Show or hide the inspector', run: toggleInspector },
+    { title: 'Show or hide the inspector', run: () => toggle('inspector') },
     { title: 'All sessions', run: () => setScreen('sessions') },
     { title: 'Switch to another folder', run: switchProject },
   ];
@@ -604,6 +616,14 @@ export function App(): JSX.Element {
             canSteer={capabilities.steering}
             keepsShells={capabilities.shells}
             onAttempts={capabilities.attempts ? handleAttempts : undefined}
+            onGoal={
+              capabilities.goals
+                ? (text) => {
+                    setWish(({ id }) => ({ id: id + 1, text }));
+                    setPanel('goal');
+                  }
+                : undefined
+            }
             focusComposer={activeKey === focusKey}
             onNavigate={setScreen}
             onClear={() => showDraft(projectPath, { fresh: true })}
@@ -639,7 +659,7 @@ export function App(): JSX.Element {
           </SettingsLayout>
         )}
       </main>
-      {changesShowing ? (
+      {changesOpen ? (
         <ChangesPanel
           state={changes.state}
           review={review}
@@ -691,17 +711,35 @@ export function App(): JSX.Element {
           activeSessionId={screen === 'repl' && !panelCovers ? activeSessionId : null}
           onReply={(item, reply) => store.resolve(item, reply)}
           onOpen={(id) => {
-            if (panelCovers) setAttentionOpen(false);
+            if (panelCovers) setPanel(null);
             void openSession(id);
           }}
-          onCollapse={() => setAttentionOpen(false)}
+          onCollapse={() => setPanel(null)}
+        />
+      ) : goalShowing ? (
+        <GoalPanel
+          key={`${activeKey} ${wish.id}`}
+          state={goal}
+          wish={wish.text}
+          busy={conversation.busy}
+          mode={conversation.mode}
+          model={conversation.model}
+          onAsk={askForGoal}
+          onStart={startGoal}
+          onStop={async () =>
+            void (await window.deepcode.goals.stop({ threadId: activeSessionId! }))
+          }
+          onClose={async (reached) =>
+            void (await window.deepcode.goals.close({ threadId: activeSessionId!, reached }))
+          }
+          onCollapse={() => setPanel(null)}
         />
       ) : inspectorShowing ? (
         <InspectorPanel
           projectPath={projectPath}
           data={conversation}
           focusSection={null}
-          onCollapse={() => setInspectorOpen(false)}
+          onCollapse={() => setPanel(null)}
           onOpenFile={openFile}
         />
       ) : null}
@@ -711,20 +749,34 @@ export function App(): JSX.Element {
             ? {
                 active: attentionShowing,
                 waiting: attention.items.filter(isBlocking).length,
-                onToggle: toggleAttention,
+                onToggle: () => toggle('attention'),
+              }
+            : undefined
+        }
+        goal={
+          capabilities.goals
+            ? {
+                active: goalShowing,
+                state:
+                  goal.goal?.state === 'running'
+                    ? 'running'
+                    : goal.goal && wantsUser(goal.goal)
+                      ? 'waiting'
+                      : null,
+                onToggle: () => toggle('goal'),
               }
             : undefined
         }
         inspectorActive={inspectorShowing}
         filesActive={filesVisible}
-        changesActive={changesShowing}
+        changesActive={changesOpen}
         settingsActive={SETTINGS_FAMILY.includes(screen)}
         planCount={planCount}
         contextFill={contextFill}
         changesCount={changesBadge(changes.state)}
-        onToggleInspector={toggleInspector}
+        onToggleInspector={() => toggle('inspector')}
         onToggleFiles={toggleFiles}
-        onToggleChanges={toggleChanges}
+        onToggleChanges={() => toggle('changes')}
         onSettings={() => setScreen('settings')}
       />
     </div>

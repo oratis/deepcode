@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Goal, GoalStop } from '@deepcode/protocol';
 import type { AgentEvt } from './conversation.js';
 import { noticeFor } from './notices.js';
 import { loadPreferences, savePreferences, type Preferences } from './preferences.js';
@@ -28,6 +29,20 @@ describe('noticeFor', () => {
     const continues = { ...away, continues: true };
     expect(noticeFor(ended('end_turn'), on, continues)).toBeNull();
     expect(noticeFor(asks('permission_request'), on, continues)).toBe('approval');
+  });
+
+  it('says that a goal is over, unless the user ended it', () => {
+    const goal = { threadId: 'A', revision: 1, turns: 3, used: 9, budget: 9 };
+    const over = (state: Goal['state'], by?: GoalStop) =>
+      noticeFor(
+        { kind: 'goal', goal: { ...goal, state, ...(by && { stopped: { by } }) } },
+        on,
+        away,
+      );
+    expect([over('reported'), over('blocked')]).toEqual(['finished', 'finished']);
+    expect([over('stopped', 'budget'), over('stopped', 'idle')]).toEqual(['finished', 'finished']);
+    expect(over('stopped', 'failed')).toBe('failed');
+    expect([over('stopped', 'user'), over('stopped', 'closed')]).toEqual([null, null]);
   });
 
   it('has a switch for each of the two', () => {
