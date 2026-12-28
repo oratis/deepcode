@@ -9,7 +9,7 @@ import {
   claimCronJob,
   cronStorePath,
   describeLastRun,
-  dueJobs,
+  dueJobsWithTriggers,
   finishCronJob,
   isCronDue,
   listCronJobs,
@@ -94,15 +94,15 @@ describe('isCronDue', () => {
   });
 });
 
-describe('dueJobs', () => {
+describe('dueJobsWithTriggers', () => {
   const monday0930 = new Date(2026, 2, 9, 9, 30, 0);
-  it('returns only enabled + due jobs', () => {
+  it('returns only enabled + due jobs', async () => {
     const jobs = [
       { id: 'a', schedule: '30 9 * * *', prompt: '', cwd: '/', createdAt: '', enabled: true },
       { id: 'b', schedule: '0 9 * * *', prompt: '', cwd: '/', createdAt: '', enabled: true },
       { id: 'c', schedule: '30 9 * * *', prompt: '', cwd: '/', createdAt: '', enabled: false },
     ];
-    expect(dueJobs(jobs, monday0930).map((j) => j.id)).toEqual(['a']);
+    expect((await dueJobsWithTriggers(jobs, monday0930)).map(({ job }) => job.id)).toEqual(['a']);
   });
 });
 

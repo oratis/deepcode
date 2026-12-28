@@ -5,7 +5,6 @@ use crate::credentials::{self, Credentials};
 use crate::settings;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::PathBuf;
 
 #[derive(Serialize)]
@@ -69,19 +68,6 @@ pub fn load_keybindings() -> Result<serde_json::Value, String> {
     }
 }
 
-/// Write ~/.deepcode/keybindings.json (creates ~/.deepcode/ if needed).
-#[tauri::command]
-pub fn save_keybindings(value: serde_json::Value) -> Result<(), String> {
-    let Some(home) = dirs::home_dir() else {
-        return Err("no home directory".into());
-    };
-    let dir = home.join(".deepcode");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {}", dir.display(), e))?;
-    let path = dir.join("keybindings.json");
-    let raw = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
-    std::fs::write(&path, raw).map_err(|e| format!("write {}: {}", path.display(), e))
-}
-
 /// Read a session's JSONL and return its message lines (skipping the
 /// `session_meta` header and any unparseable lines). Each returned value is the
 /// canonical `{ type, role, content, timestamp }` object. Returns an empty vec
@@ -102,35 +88,6 @@ pub fn session_read(id: String) -> Result<Vec<serde_json::Value>, String> {
     parse_session_messages(&text)
 }
 
-struct SessionWriterLock {
-    path: PathBuf,
-}
-
-impl SessionWriterLock {
-    fn acquire(dir: &std::path::Path, id: &str) -> Result<Self, String> {
-        let path = dir.join(format!("{id}.writer.lock"));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|e| {
-                if e.kind() == std::io::ErrorKind::AlreadyExists {
-                    format!("session {id} already has an active writer")
-                } else {
-                    format!("open {}: {}", path.display(), e)
-                }
-            })?;
-        writeln!(file, "pid={}", std::process::id()).map_err(|e| e.to_string())?;
-        Ok(Self { path })
-    }
-}
-
-impl Drop for SessionWriterLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
 fn readable_session_path(dir: &std::path::Path, id: &str) -> PathBuf {
     let canonical = dir.join(format!("{id}.v1.jsonl"));
     if canonical.exists() {
@@ -138,50 +95,6 @@ fn readable_session_path(dir: &std::path::Path, id: &str) -> PathBuf {
     } else {
         dir.join(format!("{id}.jsonl"))
     }
-}
-
-fn ensure_canonical_session(dir: &std::path::Path, id: &str) -> Result<PathBuf, String> {
-    let canonical = dir.join(format!("{id}.v1.jsonl"));
-    if canonical.exists() {
-        return Ok(canonical);
-    }
-    let legacy = dir.join(format!("{id}.jsonl"));
-    let text = match std::fs::read_to_string(&legacy) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(format!("read {}: {}", legacy.display(), error)),
-    };
-    let messages = parse_session_messages(&text)?;
-    let sidecar = dir.join(format!("{id}.meta.json"));
-    let legacy_meta = std::fs::read_to_string(sidecar)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
-    let mut header = text
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find(|value| value.get("type").and_then(|v| v.as_str()) == Some("session_meta"))
-        .or(legacy_meta)
-        .unwrap_or_else(|| serde_json::json!({ "type": "session_meta", "id": id, "cwd": "" }));
-    header["type"] = serde_json::Value::String("session_meta".to_string());
-    header["schema_version"] = serde_json::Value::Number(1.into());
-    header["id"] = serde_json::Value::String(id.to_string());
-    if let Some(created_at) = header.get("createdAt").cloned() {
-        header["created_at"] = created_at;
-    }
-    if let Some(updated_at) = header.get("updatedAt").cloned() {
-        header["updated_at"] = updated_at;
-    }
-    let mut lines = vec![header.to_string()];
-    for mut message in messages {
-        message["type"] = serde_json::Value::String("message".to_string());
-        message["schema_version"] = serde_json::Value::Number(1.into());
-        lines.push(message.to_string());
-    }
-    let temp = dir.join(format!("{id}.v1.{}.tmp", std::process::id()));
-    std::fs::write(&temp, lines.join("\n") + "\n")
-        .map_err(|e| format!("write {}: {}", temp.display(), e))?;
-    std::fs::rename(&temp, &canonical).map_err(|e| format!("rename {}: {}", temp.display(), e))?;
-    Ok(canonical)
 }
 
 fn parse_session_messages(text: &str) -> Result<Vec<serde_json::Value>, String> {
@@ -236,7 +149,7 @@ pub struct SessionMeta {
 }
 
 /// A session's display title. Prefers a manual title set on the `session_meta`
-/// header line (via session_set_title); otherwise derives one from the first
+/// header line (from a rename); otherwise derives one from the first
 /// user message (first non-empty line, truncated). Returns None if neither.
 fn derive_session_title(path: &std::path::Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
@@ -280,43 +193,6 @@ fn derive_session_title(path: &std::path::Path) -> Option<String> {
         }
     }
     from_user
-}
-
-/// Set (or clear, with "") a session's manual title on its session_meta header.
-#[tauri::command]
-pub fn session_set_title(id: String, title: String) -> Result<(), String> {
-    safe_session_id(&id)?;
-    let Some(home) = dirs::home_dir() else {
-        return Err("no home directory".into());
-    };
-    let dir = home.join(".deepcode").join("sessions");
-    let _lock = SessionWriterLock::acquire(&dir, &id)?;
-    let path = ensure_canonical_session(&dir, &id)?;
-    let text =
-        std::fs::read_to_string(&path).map_err(|e| format!("read {}: {}", path.display(), e))?;
-    let trimmed = title.trim();
-    let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
-    let mut updated = false;
-    for line in lines.iter_mut() {
-        let Ok(mut v) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
-            continue;
-        };
-        if v.get("type").and_then(|t| t.as_str()) == Some("session_meta") {
-            v["title"] = serde_json::Value::String(trimmed.to_string());
-            *line = v.to_string();
-            updated = true;
-            break;
-        }
-    }
-    if !updated {
-        // No meta header (older session) — prepend one carrying the title.
-        let meta = serde_json::json!({
-            "type": "session_meta", "schema_version": 1, "id": id, "title": trimmed
-        });
-        lines.insert(0, meta.to_string());
-    }
-    std::fs::write(&path, lines.join("\n") + "\n")
-        .map_err(|e| format!("write {}: {}", path.display(), e))
 }
 
 /// Strip a leading <system-reminder>…</system-reminder> block (CLI-created
@@ -393,7 +269,7 @@ pub fn list_sessions() -> Result<Vec<SessionMeta>, String> {
             title,
         });
     }
-    out.sort_by(|a, b| b.updated_at_secs.cmp(&a.updated_at_secs));
+    out.sort_by_key(|session| std::cmp::Reverse(session.updated_at_secs));
     Ok(out)
 }
 
@@ -403,86 +279,6 @@ fn safe_session_id(id: &str) -> Result<(), String> {
         return Err(format!("invalid session id: {id}"));
     }
     Ok(())
-}
-
-/// Permanently delete a session's JSONL file.
-#[tauri::command]
-pub fn session_delete(id: String) -> Result<(), String> {
-    safe_session_id(&id)?;
-    let Some(home) = dirs::home_dir() else {
-        return Err("no home directory".into());
-    };
-    let dir = home.join(".deepcode").join("sessions");
-    let mut removed = false;
-    for name in [
-        format!("{id}.v1.jsonl"),
-        format!("{id}.jsonl"),
-        format!("{id}.meta.json"),
-    ] {
-        let path = dir.join(name);
-        match std::fs::remove_file(&path) {
-            Ok(()) => removed = true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("delete {}: {}", path.display(), error)),
-        }
-    }
-    if removed {
-        Ok(())
-    } else {
-        Err(format!("session not found: {id}"))
-    }
-}
-
-/// Archive a session by moving its JSONL into sessions/archived/ — excluded from
-/// list_sessions but recoverable from disk.
-#[tauri::command]
-pub fn session_archive(id: String) -> Result<(), String> {
-    safe_session_id(&id)?;
-    let Some(home) = dirs::home_dir() else {
-        return Err("no home directory".into());
-    };
-    let dir = home.join(".deepcode").join("sessions");
-    let archived = dir.join("archived");
-    std::fs::create_dir_all(&archived)
-        .map_err(|e| format!("mkdir {}: {}", archived.display(), e))?;
-    let mut moved = false;
-    for name in [
-        format!("{id}.v1.jsonl"),
-        format!("{id}.jsonl"),
-        format!("{id}.meta.json"),
-    ] {
-        let from = dir.join(&name);
-        let to = archived.join(&name);
-        match std::fs::rename(&from, &to) {
-            Ok(()) => moved = true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("archive {}: {}", from.display(), error)),
-        }
-    }
-    if moved {
-        Ok(())
-    } else {
-        Err(format!("session not found: {id}"))
-    }
-}
-
-/// Path to the `deepcode` CLI so the GUI can drop users into it for advanced
-/// workflows. Resolves a globally-installed `deepcode` on PATH (npm i -g
-/// deepcode-cli). Bundling the CLI inside the .app is separate future work.
-#[tauri::command]
-pub fn cli_path() -> Option<PathBuf> {
-    find_on_path("deepcode")
-}
-
-fn find_on_path(exe: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(exe);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 // ── Skills listing ─────────────────────────────────────────────────────
@@ -579,15 +375,6 @@ pub fn list_skills(app: tauri::AppHandle, cwd: Option<String>) -> Vec<SkillInfo>
     collect_skills(builtin.as_deref(), &user, project.as_deref())
 }
 
-/// Open a URL in the user's default browser via the plugin-opener bridge.
-/// (Wrapped here so the renderer has a single typed surface.)
-#[tauri::command]
-pub fn open_url(_url: String) -> Result<(), String> {
-    // The actual opening is done through @tauri-apps/plugin-opener from the
-    // renderer; this is a stub kept for future server-side validation.
-    Ok(())
-}
-
 // ── Serde contract ─────────────────────────────────────────────────────
 // AppInfo + SessionMeta are read by tauri-api.ts using snake_case keys
 // (home_dir, size_bytes, updated_at_secs). They intentionally do NOT use
@@ -652,45 +439,6 @@ mod contract_tests {
         );
         let error = parse_session_messages(text).unwrap_err();
         assert!(error.contains("line 2"), "got {error}");
-    }
-
-    #[test]
-    fn canonical_session_normalizes_without_touching_legacy() {
-        let root = std::env::temp_dir().join(format!(
-            "dc-session-v1-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let legacy = root.join("legacy.jsonl");
-        let original = "{\"role\":\"user\",\"content\":[]}\n";
-        std::fs::write(&legacy, original).unwrap();
-        std::fs::write(
-            root.join("legacy.meta.json"),
-            "{\"id\":\"legacy\",\"cwd\":\"/core\",\"createdAt\":\"2025-01-01T00:00:00Z\",\"updatedAt\":\"2025-01-02T00:00:00Z\"}",
-        )
-        .unwrap();
-
-        let _lock = SessionWriterLock::acquire(&root, "legacy").unwrap();
-        let canonical = ensure_canonical_session(&root, "legacy").unwrap();
-        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), original);
-        let normalized = std::fs::read_to_string(canonical).unwrap();
-        let records: Vec<serde_json::Value> = normalized
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[0]["schema_version"], 1);
-        assert_eq!(records[0]["cwd"], "/core");
-        assert_eq!(records[0]["created_at"], "2025-01-01T00:00:00Z");
-        assert_eq!(records[1]["type"], "message");
-        assert_eq!(records[1]["schema_version"], 1);
-        assert!(SessionWriterLock::acquire(&root, "legacy").is_err());
-        drop(_lock);
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

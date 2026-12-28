@@ -415,30 +415,3 @@ export class ProtocolRuntime {
     this.options.onEvent?.(event);
   }
 }
-
-export class ProtocolRecorder {
-  private readonly records: DurableProtocolEvent[] = [];
-
-  record(event: ProtocolEvent): void {
-    if (isDurableEvent(event)) this.records.push(clone(event));
-  }
-
-  replay(consumer: (event: DurableProtocolEvent) => void): void {
-    for (const event of this.records) consumer(clone(event));
-  }
-
-  snapshot(): DurableProtocolEvent[] {
-    return clone(this.records);
-  }
-}
-
-function isDurableEvent(event: ProtocolEvent): event is DurableProtocolEvent {
-  return (
-    event.type === 'thread.started' ||
-    event.type === 'turn.started' ||
-    event.type === 'item.completed' ||
-    event.type === 'turn.completed' ||
-    event.type === 'turn.interrupted' ||
-    event.type === 'turn.failed'
-  );
-}

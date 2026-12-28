@@ -6,8 +6,9 @@ DeepCode is a DeepSeek-powered coding agent with CLI, Tauri desktop, VS Code,
 and LSP surfaces. The active architecture plan is
 [`docs/HARNESS_TRANSFORMATION_PLAN.md`](docs/HARNESS_TRANSFORMATION_PLAN.md),
 with decisions in [`ADR 0003`](docs/adr/0003-plugin-composed-harness.md).
-H01–H04 foundations are implemented; see [`implementation progress`](docs/HARNESS_IMPLEMENTATION_PROGRESS.md)
-for verified scope and remaining work. The existing runtime baseline and
+H01–H14 are implemented; see [`implementation progress`](docs/HARNESS_IMPLEMENTATION_PROGRESS.md)
+for verified scope, gaps and open decisions. `pnpm lint` also checks which part may import which, and
+that tools run in one place ([`ADR 0028`](docs/adr/0028-one-path.md)). The existing runtime baseline and
 prior modernization history remain in
 [`docs/CODEX_ALIGNMENT_PLAN.md`](docs/CODEX_ALIGNMENT_PLAN.md). For future
 Harness work, use the new plan's current-code comparison and migration gates;

@@ -19,10 +19,6 @@ export const SAFE_READONLY_TOOLS = Object.freeze([
   'ToolSearch',
 ] as const);
 
-export const SAFE_DEFAULT_PERMISSIONS: Readonly<PermissionRules> = Object.freeze({
-  allow: [...SAFE_READONLY_TOOLS],
-});
-
 /**
  * The configured rules, or the default when settings name none. An "always
  * allow" answer is no such setting: it must not take the default away.

@@ -1,16 +1,10 @@
 export {
-  SAFE_DEFAULT_PERMISSIONS,
   SAFE_READONLY_TOOLS,
   effectivePermissions,
   resolveRuntimePolicy,
   type RuntimePolicyInput,
 } from './policy.js';
-export {
-  RuntimeHost,
-  createRuntimeHost,
-  type RuntimeHostOptions,
-  type RuntimeTurnOptions,
-} from './host.js';
+export { RuntimeHost, type RuntimeHostOptions, type RuntimeTurnOptions } from './host.js';
 export {
   ALWAYS_CONFIRMED_ACTIONS,
   isAlwaysConfirmed,

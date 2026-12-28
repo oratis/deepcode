@@ -232,11 +232,11 @@ export class DesktopProtocolAgent {
     return this.transport.request('thread/list', {});
   }
 
-  async renameThread(threadId: string, title: string): Promise<boolean> {
+  async renameThread(threadId: string, title: string): Promise<void> {
     const initialized = await this.connect();
-    if (!initialized.capabilities.sessionJournal) return false;
+    if (!initialized.capabilities.sessionJournal)
+      throw new Error('This version of the app-server cannot rename a session.');
     await this.transport.request('thread/rename', { threadId, title });
-    return true;
   }
   async sessionSnapshots(
     threadId: string,
@@ -247,11 +247,11 @@ export class DesktopProtocolAgent {
     return this.transport.request('session/snapshots', { threadId, path });
   }
 
-  async archiveThread(threadId: string): Promise<boolean> {
+  async archiveThread(threadId: string): Promise<void> {
     const initialized = await this.connect();
-    if (!initialized.capabilities.threadManagement) return false;
+    if (!initialized.capabilities.threadManagement)
+      throw new Error('This version of the app-server cannot archive a session.');
     await this.transport.request('thread/archive', { threadId });
-    return true;
   }
 
   /** A new thread with this one's turns so far. */
@@ -262,11 +262,11 @@ export class DesktopProtocolAgent {
     return (await this.transport.request('thread/fork', { threadId })).id;
   }
 
-  async deleteThread(threadId: string): Promise<boolean> {
+  async deleteThread(threadId: string): Promise<void> {
     const initialized = await this.connect();
-    if (!initialized.capabilities.threadManagement) return false;
+    if (!initialized.capabilities.threadManagement)
+      throw new Error('This version of the app-server cannot delete a session.');
     await this.transport.request('thread/delete', { threadId });
-    return true;
   }
 
   async resume(

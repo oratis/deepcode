@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseWhisperOutput, StubVoiceProvider, WhisperCppProvider } from './index.js';
+import { parseWhisperOutput, WhisperCppProvider } from './index.js';
 
 describe('parseWhisperOutput', () => {
   it('strips per-line timestamps', () => {
@@ -24,14 +24,6 @@ describe('parseWhisperOutput', () => {
 
   it('returns empty string on log-only input', () => {
     expect(parseWhisperOutput('whisper_init\nsystem_info: X')).toBe('');
-  });
-});
-
-describe('StubVoiceProvider', () => {
-  it('returns empty transcript', async () => {
-    const r = await new StubVoiceProvider().transcribe();
-    expect(r.text).toBe('');
-    expect(r.latencyMs).toBe(0);
   });
 });
 

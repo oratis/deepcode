@@ -5,12 +5,7 @@
 import { promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import {
-  FileContractError,
-  parseFileContract,
-  type ContractDecision,
-  type FileContract,
-} from './file-contract.js';
+import { FileContractError, parseFileContract, type FileContract } from './file-contract.js';
 
 /**
  * Outcome of looking for a contract.
@@ -139,13 +134,3 @@ rules:
     write: ask
     reason: "Settings hold the permission rules themselves."
 `;
-
-/** Decisions in this contract that only take effect while the sandbox is on. */
-export function contractNeedsSandbox(contract: FileContract | undefined): boolean {
-  if (!contract) return false;
-  const denies = (d: ContractDecision | undefined): boolean => d === 'deny';
-  return (
-    contract.defaults.read === 'deny' ||
-    contract.rules.some((r) => denies(r.read) || denies(r.execute))
-  );
-}

@@ -12,7 +12,6 @@ import {
   externalFileModifiedReminder,
   noTestYetReminder,
   planModeActiveReminder,
-  prependReminders,
   todosPendingReminder,
 } from './index.js';
 
@@ -248,21 +247,5 @@ describe('noTestYetReminder', () => {
       now: () => new Date(now),
     });
     expect(r).toMatch(/edit/);
-  });
-});
-
-describe('prependReminders', () => {
-  it('prepends block + blank line + user message', async () => {
-    const out = await prependReminders('hi', { cwd: '/x' }, { enabled: ['date'] });
-    expect(out).toMatch(/^<system-reminder>[\s\S]+<\/system-reminder>\n\nhi$/);
-  });
-
-  it('returns the user message unchanged when no reminders fire', async () => {
-    const out = await prependReminders(
-      'hi',
-      { cwd: '/x', sessionDir: '/no' },
-      { enabled: ['todos-pending'] },
-    );
-    expect(out).toBe('hi');
   });
 });

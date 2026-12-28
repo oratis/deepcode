@@ -321,7 +321,3 @@ export class RuntimeHost {
     }
   }
 }
-
-export function createRuntimeHost(options: RuntimeHostOptions): RuntimeHost {
-  return new RuntimeHost(options);
-}

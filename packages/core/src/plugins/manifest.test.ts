@@ -11,7 +11,7 @@ import {
   readManifest,
   saveTrustState,
 } from './manifest.js';
-import { installLocal } from './install.js';
+import { installFromSpec } from './install.test-util.js';
 
 async function fakePlugin(base: string, manifest: Record<string, unknown>): Promise<string> {
   const dir = join(base, 'src');
@@ -97,9 +97,9 @@ describe('plugin manifest', () => {
     expect(loaded.plugins.foo?.sourceHash).toBe('aaa');
   });
 
-  it('installLocal copies plugin + records trust', async () => {
+  it('an install copies plugin + records trust', async () => {
     await fakePlugin(src, { name: 'inst', version: '0.1.0' });
-    const result = await installLocal({ sourcePath: src, home });
+    const result = await installFromSpec(src, { home });
     expect(result.manifest.name).toBe('inst');
     expect(result.sourceHash).toMatch(/^[0-9a-f]{16}$/);
     const trust = await loadTrustState(home);
@@ -121,7 +121,7 @@ describe('plugin manifest', () => {
 
   it('discoverPlugins finds installed plugin with valid hash', async () => {
     await fakePlugin(src, { name: 'disc', version: '0.1.0' });
-    await installLocal({ sourcePath: src, home });
+    await installFromSpec(src, { home });
     const r = await discoverPlugins({ home });
     expect(r.plugins).toHaveLength(1);
     expect(r.plugins[0]?.manifest.name).toBe('disc');
@@ -132,7 +132,7 @@ describe('plugin manifest', () => {
     for (const name of ['b-second', 'a-first']) {
       const mcpServers = { db: { command: name }, [name]: { command: name } };
       await fakePlugin(src, { name, version: '1.0.0', contributes: { mcpServers } });
-      await installLocal({ sourcePath: src, home });
+      await installFromSpec(src, { home });
     }
     const both = await collectPluginContributions({ home });
     expect(Object.keys(both.mcpServers).sort()).toEqual(['a-first', 'b-second', 'db']);
@@ -153,7 +153,7 @@ describe('plugin manifest', () => {
       version: '1.0.0',
       contributes: { mcpServers: { files } },
     });
-    await installLocal({ sourcePath: src, home });
+    await installFromSpec(src, { home });
     const root = join(home, '.deepcode', 'plugins', 'served');
     expect((await collectPluginContributions({ home })).mcpServers).toEqual({
       files: {
@@ -195,7 +195,7 @@ describe('plugin manifest', () => {
 
   it('discoverPlugins flags hash mismatch', async () => {
     await fakePlugin(src, { name: 'drift', version: '0.1.0' });
-    await installLocal({ sourcePath: src, home });
+    await installFromSpec(src, { home });
     // Mutate the installed plugin (simulate tampering)
     const installedManifest = join(home, '.deepcode', 'plugins', 'drift', 'plugin.json');
     await fs.writeFile(
@@ -210,13 +210,13 @@ describe('plugin manifest', () => {
 
   it('discoverPlugins respects disabled list', async () => {
     await fakePlugin(src, { name: 'maybe', version: '0.1.0' });
-    await installLocal({ sourcePath: src, home });
+    await installFromSpec(src, { home });
     const r = await discoverPlugins({ home, disabled: ['maybe'] });
     expect(r.plugins[0]?.enabled).toBe(false);
   });
 
   it('discoverPlugins skips untrusted plugins (in dir but not in manifest)', async () => {
-    // Simulate someone manually copying a plugin directory without going through installLocal
+    // Simulate someone manually copying a plugin directory without going through an install
     const dir = join(home, '.deepcode', 'plugins', 'unknown');
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(
@@ -235,7 +235,7 @@ describe('plugin manifest', () => {
       version: '1.0.0',
       contributes: { mcpServers: { svc: { command: 'node', args: ['s.js'] } } },
     });
-    const installed = await installLocal({ sourcePath: src, home });
+    const installed = await installFromSpec(src, { home });
 
     const { dirs, mcpServers } = await collectPluginContributions({ home });
     expect(dirs).toContain(installed.path);

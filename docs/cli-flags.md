@@ -125,7 +125,8 @@ comes on top of whichever `allow` applies.
 
 ## Credentials discovery order
 
-1. `apiKeyHelper` from settings.json (executed each call, refresh on 401)
+1. What `apiKeyHelper` from settings.json prints. It runs before each request to the model, for at
+   most 10 seconds. If it fails or prints nothing, the next source is used
 2. `DEEPSEEK_API_KEY`, then `DEEPSEEK_AUTH_TOKEN` environment variables
 3. A key in `~/.deepcode/credentials.json` (chmod 600)
 4. macOS Keychain (service=`deepcode`, account=`deepseek-api-key`)
@@ -152,12 +153,10 @@ implementation and `docs/quickstart.md` were always the accurate pair.
 
 ## Environment variables
 
-| Variable                           | Effect                                                                                    |
-| ---------------------------------- | ----------------------------------------------------------------------------------------- |
-| `DEEPSEEK_API_KEY`                 | API key fallback (used if Keychain/file empty)                                            |
-| `DEEPSEEK_AUTH_TOKEN`              | Bearer token (takes precedence over API key)                                              |
-| `DEEPCODE_HOME`                    | Data directory for the app-server and workspaces                                          |
-| `DEEPCODE_SESSIONS_DIR`            | Override `~/.deepcode/sessions/`                                                          |
-| `DEEPCODE_EFFORT_LEVEL`            | Default effort (overrides settings, beneath `--effort`), also for `-p` and the app-server |
-| `DEEPCODE_STATUS_LINE_DEBOUNCE_MS` | Statusline refresh frequency (default 5000)                                               |
-| `DEEPCODE_API_KEY_HELPER_TTL_MS`   | apiKeyHelper refresh period (default 300_000)                                             |
+| Variable                | Effect                                                                                    |
+| ----------------------- | ----------------------------------------------------------------------------------------- |
+| `DEEPSEEK_API_KEY`      | API key fallback (used if Keychain/file empty)                                            |
+| `DEEPSEEK_AUTH_TOKEN`   | Bearer token (takes precedence over API key)                                              |
+| `DEEPCODE_HOME`         | Data directory for the app-server and workspaces                                          |
+| `DEEPCODE_SESSIONS_DIR` | Override `~/.deepcode/sessions/`                                                          |
+| `DEEPCODE_EFFORT_LEVEL` | Default effort (overrides settings, beneath `--effort`), also for `-p` and the app-server |

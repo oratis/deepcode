@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  MemoryThreadStore,
-  ProtocolInvariantError,
-  ProtocolRecorder,
-  ProtocolRuntime,
-  turnIdOf,
-} from './runtime.js';
+import { MemoryThreadStore, ProtocolInvariantError, ProtocolRuntime, turnIdOf } from './runtime.js';
 import type { ProtocolEvent } from './types.js';
 
 function deterministicRuntime(
@@ -120,51 +114,6 @@ describe('ProtocolRuntime', () => {
     await expect(
       runtime.appendCompletedItem(thread.id, turn.id, 'assistant_message', { text: 'late' }),
     ).rejects.toThrow(`Cannot append to terminal turn ${turn.id}`);
-  });
-
-  it('records and replays only durable events', async () => {
-    const recorder = new ProtocolRecorder();
-    const runtime = new ProtocolRuntime({
-      store: new MemoryThreadStore(),
-      now: () => '2026-08-01T00:00:00.000Z',
-      newId: (prefix) => `${prefix}-1`,
-      onEvent: (event) => recorder.record(event),
-    });
-    const thread = await runtime.startThread('/workspace');
-    const turn = await runtime.startTurn(thread.id, { text: 'hello' });
-    runtime.publishDelta({
-      threadId: thread.id,
-      turnId: turn.id,
-      itemId: 'item-streaming',
-      delta: 'hel',
-    });
-    recorder.record({
-      type: 'tool.started',
-      threadId: thread.id,
-      turnId: turn.id,
-      itemId: 'tool-1',
-      name: 'Read',
-      input: { file_path: 'README.md' },
-    });
-    recorder.record({
-      type: 'approval.requested',
-      threadId: thread.id,
-      turnId: turn.id,
-      requestId: 'request-1',
-      toolName: 'Bash',
-      reason: 'Run command?',
-    });
-    await runtime.completeTurn(thread.id, turn.id);
-
-    const replayed: ProtocolEvent[] = [];
-    recorder.replay((event) => replayed.push(event));
-    expect(replayed).toEqual(recorder.snapshot());
-    expect(replayed.map((event) => event.type)).toEqual([
-      'thread.started',
-      'turn.started',
-      'item.completed',
-      'turn.completed',
-    ]);
   });
 });
 

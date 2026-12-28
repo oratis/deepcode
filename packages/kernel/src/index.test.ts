@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Context, createKernel, KernelSlot, type KernelPlugin } from './index.js';
+import { Context, createKernel, type KernelPlugin } from './index.js';
 
 const provider = (value: number): KernelPlugin => ({
   id: 'provider',
@@ -107,33 +107,6 @@ describe('actual Cordis 4.1.0 adapter', () => {
     ]);
     await expect(kernel.close()).rejects.toThrow(/lifecycle failed/);
     expect(kernel.context.registry.size).toBe(0);
-  });
-  it('retains active graph on candidate failure and fully releases each successful reload', async () => {
-    const slot = new KernelSlot();
-    await slot.reload([provider(1)]);
-    const first = slot.active!;
-    await expect(
-      slot.reload([
-        {
-          id: 'broken',
-          apply() {
-            throw new Error('bad');
-          },
-        },
-      ]),
-    ).rejects.toThrow();
-    expect(slot.active).toBe(first);
-    expect(first.context.get('answer')).toBe(1);
-    for (let n = 2; n <= 20; n++) {
-      const previous = slot.active!;
-      await slot.reload([provider(n)]);
-      expect(previous.context.registry.size).toBe(0);
-      expect(previous.context.get('answer')).toBeUndefined();
-      expect(slot.active!.context.get('answer')).toBe(n);
-    }
-    await slot.close();
-    await slot.close();
-    await expect(slot.reload([provider(99)])).rejects.toThrow(/closed/);
   });
   it('Cordis isolation does not fall through to the parent service', async () => {
     const kernel = await createKernel([provider(1)]);

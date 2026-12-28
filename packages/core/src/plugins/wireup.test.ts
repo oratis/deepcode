@@ -18,7 +18,7 @@ import { ToolRegistry } from '../tools/registry.js';
 import { WriteTool } from '../tools/write.js';
 import { createPluginCapabilityBridge } from './capability-bridge.js';
 import { computeSourceHash, pluginsDir, saveTrustState } from './manifest.js';
-import { hasInstalledPlugins, wirePlugins } from './wireup.js';
+import { wirePlugins } from './wireup.js';
 
 async function makeInstalledPlugin(
   home: string,
@@ -382,37 +382,6 @@ describe('external command hook protocol through real Bash', () => {
       await expect(fs.access(join(home, 'target'))).rejects.toThrow();
     } finally {
       await context.close();
-    }
-  });
-});
-
-describe('hasInstalledPlugins', () => {
-  it('returns false when dir does not exist', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dc-no-plug-'));
-    try {
-      expect(await hasInstalledPlugins(dir)).toBe(false);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('returns true when at least one plugin is present', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dc-has-plug-'));
-    try {
-      await fs.mkdir(join(dir, '.deepcode', 'plugins', 'demo'), { recursive: true });
-      expect(await hasInstalledPlugins(dir)).toBe(true);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('ignores hidden entries like .staging', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dc-staging-'));
-    try {
-      await fs.mkdir(join(dir, '.deepcode', 'plugins', '.staging'), { recursive: true });
-      expect(await hasInstalledPlugins(dir)).toBe(false);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
     }
   });
 });

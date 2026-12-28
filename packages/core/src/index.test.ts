@@ -2,12 +2,11 @@
 // Real test suites land in M1+.
 
 import { describe, expect, it } from 'vitest';
-import { PROJECT_NAME, VERSION } from './index.js';
+import { VERSION } from './index.js';
 import { DEEPSEEK_MODELS, DeepSeekProvider, EFFORT_PARAMS } from './providers/deepseek.js';
 
 describe('@deepcode/core skeleton', () => {
-  it('exports project metadata', () => {
-    expect(PROJECT_NAME).toBe('DeepCode');
+  it('has a version', () => {
     expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
 

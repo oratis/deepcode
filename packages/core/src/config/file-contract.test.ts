@@ -10,11 +10,7 @@ import {
   specificity,
   type FileContract,
 } from './file-contract.js';
-import {
-  RECOMMENDED_FILE_CONTRACT,
-  contractNeedsSandbox,
-  loadFileContract,
-} from './file-contract-loader.js';
+import { RECOMMENDED_FILE_CONTRACT, loadFileContract } from './file-contract-loader.js';
 
 function contract(body: string): FileContract {
   return parseFileContract(`version: 1\n${body}`);
@@ -342,20 +338,5 @@ describe('loadFileContract', () => {
     expect(loaded.status).toBe('invalid');
     expect(loaded.error).toBeTruthy();
     expect(loaded.contract).toBeUndefined();
-  });
-});
-
-describe('contractNeedsSandbox', () => {
-  it('is true when any read or execute deny exists', () => {
-    expect(contractNeedsSandbox(contract('rules:\n  - glob: "a"\n    read: deny\n'))).toBe(true);
-    expect(contractNeedsSandbox(contract('rules:\n  - glob: "a"\n    execute: deny\n'))).toBe(true);
-  });
-
-  it('is false for a write-only contract, which Bash cannot bypass silently', () => {
-    expect(contractNeedsSandbox(contract('rules:\n  - glob: "a"\n    write: deny\n'))).toBe(false);
-  });
-
-  it('is false without a contract', () => {
-    expect(contractNeedsSandbox(undefined)).toBe(false);
   });
 });

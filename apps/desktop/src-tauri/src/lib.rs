@@ -18,15 +18,12 @@ mod snapshots;
 mod terminal;
 mod voice;
 
-use app_server::{
-    app_server_send, app_server_start, app_server_status, app_server_stop, AppServerState,
-};
+use app_server::{app_server_send, app_server_start, app_server_stop, AppServerState};
 use appearance::set_window_theme;
 use commands::{
-    cli_path, credential_status, get_app_info, get_settings_path, list_sessions, list_skills,
-    load_keybindings, load_settings_file, open_url, save_credentials, save_keybindings,
-    save_provider_key, save_settings_file, session_archive, session_delete, session_read,
-    session_set_title,
+    credential_status, get_app_info, get_settings_path, list_sessions, list_skills,
+    load_keybindings, load_settings_file, save_credentials, save_provider_key, save_settings_file,
+    session_read,
 };
 use file_preview::tool_read;
 use notices::{set_waiting_count, show_notice};
@@ -51,7 +48,6 @@ pub fn run() {
             app_server_start,
             app_server_send,
             app_server_stop,
-            app_server_status,
             credential_status,
             save_credentials,
             save_provider_key,
@@ -59,15 +55,9 @@ pub fn run() {
             save_settings_file,
             get_settings_path,
             load_keybindings,
-            save_keybindings,
             session_read,
-            session_set_title,
-            session_delete,
-            session_archive,
             list_sessions,
             list_skills,
-            cli_path,
-            open_url,
             open_terminal,
             show_notice,
             set_waiting_count,

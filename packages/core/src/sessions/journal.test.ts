@@ -17,7 +17,7 @@ import ts from 'typescript';
 import { projectJournal } from './journal.js';
 import { SessionManager } from './manager.js';
 import { importLegacySession } from './importer.js';
-import { writeMeta, appendMessage } from './storage.js';
+import { writeMeta, appendMessage } from './legacy.test-util.js';
 
 let directory: string;
 let manager: SessionManager;

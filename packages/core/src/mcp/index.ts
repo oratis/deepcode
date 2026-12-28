@@ -5,8 +5,6 @@
 
 export {
   connectMcpServer,
-  connectAllMcpServers,
-  closeAllMcpServers,
   pickTransportKind,
   parseHelperOutput,
   readMcpResource,
@@ -21,7 +19,6 @@ export {
   type McpResourceTemplateMeta,
   type McpPromptMeta,
   type McpTransportKind,
-  type ConnectAllResult,
   type ResourceRef,
   type ExpandResourcesResult,
   type McpPromptCommand,

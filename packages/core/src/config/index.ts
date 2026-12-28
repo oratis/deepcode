@@ -88,7 +88,6 @@ export {
 } from './file-contract.js';
 
 export {
-  contractNeedsSandbox,
   fileContractPaths,
   loadFileContract,
   RECOMMENDED_FILE_CONTRACT,

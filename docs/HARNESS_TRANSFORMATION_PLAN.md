@@ -320,7 +320,7 @@ H12 的所有现有功能迁移、插件开发/安装闭环和 SDK/ACP 是默认
 - SDK/模型/高级域的实验限制明确；发布、性能、许可、用户文档和质量门通过。
 - 结案报告列出每个 H 编号的 PR、证据、未交付可选项及原因；没有证据的项目不标完成。
 
-**H01–H04** 已推进到统一 bootstrap/profile 与 session-v2 基线；当前入口使用固定安全根与新 journal，具体兼容限制和验证见 [实施进度](HARNESS_IMPLEMENTATION_PROGRESS.md) 与 [使用说明](HARNESS_RUNTIME_GUIDE.md)。H05–H14 继续推进；完整插件化 backend 尚未切换。
+**H01–H04** 已推进到统一 bootstrap/profile 与 session-v2 基线；当前入口使用固定安全根与新 journal，具体兼容限制和验证见 [实施进度](HARNESS_IMPLEMENTATION_PROGRESS.md) 与 [使用说明](HARNESS_RUNTIME_GUIDE.md)。H05–H14 也已实现，逐项结论、缺口与没有照做的部分见 [结案报告](HARNESS_IMPLEMENTATION_PROGRESS.md#h14清理与结案2026-12-28)。
 
 ## 12. H00 文档交付验证（历史）
 

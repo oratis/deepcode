@@ -1,22 +1,18 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  appendMessage,
-  deleteSession,
   listSessions,
   newSessionId,
   readMessages,
   readMeta,
   readSessionRecords,
-  replaceSession,
   SessionCorruptionError,
-  SessionWriterConflictError,
   sessionFiles,
-  writeMeta,
 } from './storage.js';
-import type { StoredMessage } from '../types.js';
+import { writeMeta } from './legacy.test-util.js';
+import { SessionManager } from './manager.js';
 
 describe('session storage', () => {
   let root: string;
@@ -30,78 +26,6 @@ describe('session storage', () => {
   it('newSessionId is unique enough', () => {
     const ids = new Set(Array.from({ length: 100 }, () => newSessionId()));
     expect(ids.size).toBe(100);
-  });
-
-  it('writeMeta + readMeta round-trip', async () => {
-    const id = newSessionId();
-    const now = new Date().toISOString();
-    await writeMeta(root, {
-      id,
-      cwd: '/x',
-      createdAt: now,
-      updatedAt: now,
-      model: 'deepseek-chat',
-    });
-    const meta = await readMeta(root, id);
-    expect(meta?.id).toBe(id);
-    expect(meta?.cwd).toBe('/x');
-    expect(meta?.model).toBe('deepseek-chat');
-  });
-
-  it('appendMessage produces jsonl readable by readMessages', async () => {
-    const id = newSessionId();
-    await writeMeta(root, {
-      id,
-      cwd: '/x',
-      createdAt: '2026-01-01T00:00:00Z',
-      updatedAt: '2026-01-01T00:00:00Z',
-    });
-    const msgs: StoredMessage[] = [
-      { role: 'user', content: [{ type: 'text', text: 'hello' }] },
-      { role: 'assistant', content: [{ type: 'text', text: 'hi' }] },
-    ];
-    for (const m of msgs) await appendMessage(root, id, m);
-    const got = await readMessages(root, id);
-    expect(got).toHaveLength(2);
-    expect(got[0]?.role).toBe('user');
-    expect(got[1]?.role).toBe('assistant');
-    if (got[0]?.content[0]?.type === 'text') expect(got[0].content[0].text).toBe('hello');
-    const records = (await readFile(sessionFiles(root, id).jsonlPath, 'utf8'))
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(records[0]).toMatchObject({ type: 'session_meta', schema_version: 1, id });
-    expect(records.slice(1)).toEqual([
-      expect.objectContaining({ type: 'message', schema_version: 1, role: 'user' }),
-      expect.objectContaining({ type: 'message', schema_version: 1, role: 'assistant' }),
-    ]);
-  });
-
-  it('materializes an idempotent full projection while preserving an existing title', async () => {
-    const meta = {
-      id: 'protocol-thread',
-      cwd: '/workspace',
-      createdAt: '2026-08-01T00:00:00.000Z',
-      updatedAt: '2026-08-01T00:00:01.000Z',
-      title: 'User title',
-    };
-    await replaceSession(root, meta, [
-      { role: 'user', content: [{ type: 'text', text: 'first' }] },
-    ]);
-    await replaceSession(
-      root,
-      { ...meta, updatedAt: '2026-08-01T00:00:02.000Z', title: undefined },
-      [
-        { role: 'user', content: [{ type: 'text', text: 'first' }] },
-        { role: 'assistant', content: [{ type: 'text', text: 'second' }] },
-      ],
-    );
-
-    await expect(readMeta(root, meta.id)).resolves.toMatchObject({
-      title: 'User title',
-      updatedAt: '2026-08-01T00:00:02.000Z',
-    });
-    await expect(readMessages(root, meta.id)).resolves.toHaveLength(2);
   });
 
   it('readMessages returns [] when jsonl missing', async () => {
@@ -215,79 +139,18 @@ describe('session storage', () => {
     expect(f.writerLockPath).toBe('/root/abc.writer.lock');
     expect(f.snapshotsDir).toBe('/root/abc/snapshots');
   });
-
-  it('normalizes a legacy core session without changing legacy bytes', async () => {
-    const id = 'legacy-normalize';
-    const files = sessionFiles(root, id);
-    const legacyMeta = JSON.stringify(
-      {
-        id,
-        cwd: '/legacy',
-        createdAt: '2025-01-01T00:00:00.000Z',
-        updatedAt: '2025-01-01T00:00:00.000Z',
-      },
-      null,
-      2,
-    );
-    const legacyJsonl = `${JSON.stringify({
-      role: 'user',
-      content: [{ type: 'text', text: 'old' }],
-    })}\n`;
-    await writeFile(files.metaPath, legacyMeta, 'utf8');
-    await writeFile(files.legacyJsonlPath, legacyJsonl, 'utf8');
-
-    await appendMessage(root, id, {
-      role: 'assistant',
-      content: [{ type: 'text', text: 'new' }],
-    });
-
-    expect(await readFile(files.metaPath, 'utf8')).toBe(legacyMeta);
-    expect(await readFile(files.legacyJsonlPath, 'utf8')).toBe(legacyJsonl);
-    const parsed = await readSessionRecords(root, id);
-    expect(parsed.format).toBe('canonical-v1');
-    expect(parsed.meta).toMatchObject({ id, cwd: '/legacy' });
-    expect(parsed.messages).toHaveLength(2);
-  });
-
-  it('rejects a second writer instead of interleaving records', async () => {
-    const id = 'writer-owned';
-    const files = sessionFiles(root, id);
-    await writeFile(files.writerLockPath, '{"pid":1}', 'utf8');
-
-    await expect(
-      appendMessage(root, id, { role: 'user', content: [{ type: 'text', text: 'x' }] }),
-    ).rejects.toBeInstanceOf(SessionWriterConflictError);
-    await expect(readFile(files.jsonlPath, 'utf8')).rejects.toThrow();
-  });
 });
 
-// `deleteSession` ends in a recursive `rm` of `<root>/<id>`, so the id is a path
+// A delete ends in a recursive `rm` of `<root>/<id>`, so the id is a path
 // segment resolved from a string the caller received. AGENTS.md asks for
 // adversarial tests where a mistake destroys user work; this is that place.
-describe('deleteSession', () => {
+describe('SessionManager.delete', () => {
   let root: string;
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'deepcode-delete-'));
   });
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
-  });
-
-  it('removes every file the session owns', async () => {
-    const id = newSessionId();
-    await writeMeta(root, { id, cwd: '/w', createdAt: 'x', updatedAt: 'x' });
-    await appendMessage(root, id, { role: 'user', content: [{ type: 'text', text: 'hi' }] });
-    const files = sessionFiles(root, id);
-
-    await deleteSession(root, id);
-
-    await expect(readFile(files.metaPath, 'utf8')).rejects.toThrow();
-    await expect(readFile(files.jsonlPath, 'utf8')).rejects.toThrow();
-    expect(await listSessions(root)).toHaveLength(0);
-  });
-
-  it('is not an error when the files are already gone', async () => {
-    await expect(deleteSession(root, newSessionId())).resolves.toBeUndefined();
   });
 
   it.each(['..', '.', '', '../..', 'a/b', '../escape'])(
@@ -307,9 +170,11 @@ describe('deleteSession', () => {
       const guarded = join(root, 'keep-me.txt');
       await writeFile(guarded, 'not mine to delete', 'utf8');
 
-      await expect(deleteSession(sessionsRoot, id)).rejects.toThrow(/invalid id/);
+      const manager = new SessionManager({ root: sessionsRoot });
+      await expect((async () => manager.delete(id))()).rejects.toThrow(/session id/i);
 
       expect(await readFile(guarded, 'utf8')).toBe('not mine to delete');
+      expect(await readdir(join(root, 'deep', 'deeper'))).toEqual(['sessions']);
     },
   );
 });

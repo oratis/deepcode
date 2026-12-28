@@ -8,7 +8,7 @@ import {
   requestPlugins,
   resumeProtocolThread,
 } from './protocol-agent.js';
-import { listSessions, sessionArchive, sessionDelete, sessionRead } from './tauri-api.js';
+import { listSessions, sessionRead } from './tauri-api.js';
 
 vi.mock('./protocol-agent.js');
 vi.mock('./tauri-api.js');
@@ -22,30 +22,16 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('renderer session ownership', () => {
   it.each([
-    ['archive', archiveProtocolThread, sessionArchive],
-    ['delete', deleteProtocolThread, sessionDelete],
-  ] as const)(
-    'does not fall back to a local %s when the session owner rejects it',
-    async (action, host, legacy) => {
-      vi.mocked(host).mockRejectedValueOnce(new Error('Thread has an active writer'));
-      await expect(window.deepcode.sessions[action]({ id: 'owned' })).rejects.toThrow(
-        'active writer',
-      );
-      expect(legacy).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each([
-    ['archive', archiveProtocolThread, sessionArchive],
-    ['delete', deleteProtocolThread, sessionDelete],
-  ] as const)(
-    'uses the legacy %s only when the host explicitly lacks the capability',
-    async (action, host, legacy) => {
-      vi.mocked(host).mockResolvedValueOnce(false);
-      await window.deepcode.sessions[action]({ id: 'legacy' });
-      expect(legacy).toHaveBeenCalledWith('legacy');
-    },
-  );
+    ['archive', archiveProtocolThread],
+    ['delete', deleteProtocolThread],
+  ] as const)('leaves %s to the session owner, and says when it refuses', async (action, host) => {
+    await window.deepcode.sessions[action]({ id: 'owned' });
+    expect(host).toHaveBeenCalledWith('owned');
+    vi.mocked(host).mockRejectedValueOnce(new Error('Thread has an active writer'));
+    await expect(window.deepcode.sessions[action]({ id: 'owned' })).rejects.toThrow(
+      'active writer',
+    );
+  });
 
   it('resumes a protocol snapshot without depending on a legacy file', async () => {
     const snapshot: ThreadSnapshot = {
