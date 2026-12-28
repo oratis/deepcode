@@ -667,7 +667,7 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
   rl.on('line', (line) => {
     const text = line.trim();
     // An answer to a question that isn't there is not something to say.
-    if (!rl.terminal || !takesInput || !text || /^(y|yes|n|no|a|always|\d)$/i.test(text)) return;
+    if (!takesInput || !text || /^(y|yes|n|no|a|always|\d)$/i.test(text)) return;
     const id = String(++typed);
     const later = /^[/#]/.test(text) || !inbox.put({ id, text: line });
     if (later) upNext.push(line);

@@ -130,7 +130,8 @@ describe('background tasks', () => {
   it('of the agent end with its turn, which waits for them', async () => {
     answer = async ({ prompt, results }) => {
       if (prompt === 'dig') {
-        await sleep(200);
+        // Not done before the turn has nothing else left to do.
+        await cli.seen('Waiting for 1 background task');
         return results.length === 0 ? { tool: 'Glob', input: { pattern: '*' } } : 'gold';
       }
       if (prompt.includes('gold')) return 'They found gold.';

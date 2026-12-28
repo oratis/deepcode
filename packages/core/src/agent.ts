@@ -5,6 +5,8 @@ import { TokenBudget, type TurnLimits } from './budget.js';
 import { compact, estimateTokens, shouldCompact, type Compaction } from './compaction/index.js';
 import { prune, type Pruning } from './compaction/prune.js';
 import type { TurnInbox } from './inbox.js';
+import type { JournalInput } from './sessions/journal.js';
+import { RequestRecorder, type ModelRequest, type StepOutcome } from './sessions/requests.js';
 import type { PermissionRules } from './config/types.js';
 import type { FileContract } from './config/file-contract.js';
 import type { UnattendedApprovalPolicy } from './cron/index.js';
@@ -373,7 +375,13 @@ async function runAgentInner(
   const allowedToolNames = opts.allowedTools ? new Set(opts.allowedTools) : undefined;
   let history: StoredMessage[] = [...(opts.history ?? [])];
   const transcript: TranscriptEntry[] = [];
-  const append = async (message: StoredMessage, input?: string): Promise<void> => {
+  const requests = opts.session
+    ? new RequestRecorder(opts.session.manager.journal(opts.session.id), opts.session.turnId)
+    : undefined;
+  const append = async (
+    message: StoredMessage,
+    { input, step = [] }: { input?: string; step?: JournalInput[] } = {},
+  ): Promise<void> => {
     history.push(message);
     transcript.push(input === undefined ? { message } : { message, input });
     if (!opts.session) return;
@@ -383,7 +391,9 @@ async function runAgentInner(
         turnId: opts.session.turnId,
         payload: { message },
       },
+      ...step,
     ]);
+    requests?.appended(message);
   };
   /** What a UserPromptSubmit hook adds. A sub-agent's prompt is not one of the user. */
   const withHookContext = async (prompt: string, text: string): Promise<string> => {
@@ -667,7 +677,7 @@ async function runAgentInner(
     for (const { id, text, prompt = text } of messages) {
       const said = await withHookContext(text, prompt);
       if (opts.signal?.aborted) return false;
-      await append(userSays(said), text);
+      await append(userSays(said), { input: text });
       opts.onEvent?.({ type: 'user_message', id, text });
     }
     // The user asks for something, so doing the same again may be right now.
@@ -689,6 +699,13 @@ async function runAgentInner(
   const reportSpent = (err: unknown) => {
     const { name, message } = err as Error;
     if (name === 'PaymentError') opts.onEvent?.({ type: 'error', error: message });
+  };
+
+  /** The record of how a step ended. One with an answer is written along with it. */
+  const stepEnded = (outcome: StepOutcome): JournalInput[] =>
+    requests ? [requests.ended(outcome)] : [];
+  const noAnswer = async (outcome: StepOutcome): Promise<void> => {
+    await opts.session?.manager.record(opts.session.id, stepEnded(outcome));
   };
 
   /** Make room once `used` comes near the model's limit. */
@@ -773,20 +790,24 @@ async function runAgentInner(
     if (opts.signal?.aborted) return finish('aborted');
 
     turnsUsed++;
+    const request: ModelRequest = {
+      model: opts.model,
+      systemPrompt: opts.systemPrompt,
+      tools: opts.tools
+        .definitions()
+        .filter((definition) => !allowedToolNames || allowedToolNames.has(definition.name)),
+      // Snapshot the history slice — providers must not see mutations from
+      // subsequent turns (and tests rely on the snapshot being stable).
+      messages: [...history],
+      maxTokens: opts.maxTokens,
+      temperature: opts.temperature,
+      reasoning: opts.reasoning,
+    };
+    await requests?.asking(opts.provider.name, request);
     let result;
     try {
       result = await opts.provider.runTurn({
-        model: opts.model,
-        systemPrompt: opts.systemPrompt,
-        tools: opts.tools
-          .definitions()
-          .filter((definition) => !allowedToolNames || allowedToolNames.has(definition.name)),
-        // Snapshot the history slice — providers must not see mutations from
-        // subsequent turns (and tests rely on the snapshot being stable).
-        messages: [...history],
-        maxTokens: opts.maxTokens,
-        temperature: opts.temperature,
-        reasoning: opts.reasoning,
+        ...request,
         signal: opts.signal,
         payments: execution.modelPayments,
         handlers: {
@@ -797,15 +818,21 @@ async function runAgentInner(
     } catch (err) {
       if (opts.signal?.aborted || (err as { name?: string }).name === 'AbortError') {
         reportSpent(err);
+        await noAnswer({ stopReason: 'aborted' });
         return finish('aborted');
       }
       const message = (err as Error).message ?? 'unknown';
+      await noAnswer({ stopReason: 'error', error: message });
       opts.onEvent?.({ type: 'error', error: message });
       return finish('error');
     }
 
     budget.spend(result.usage);
-    if (opts.signal?.aborted) return finish('aborted');
+    const { stopReason, usage } = result;
+    if (opts.signal?.aborted) {
+      await noAnswer({ stopReason: 'aborted', usage });
+      return finish('aborted');
+    }
     totalUsage.inputTokens += result.usage.inputTokens;
     totalUsage.outputTokens += result.usage.outputTokens;
     totalUsage.reasoningTokens += result.usage.reasoningTokens;
@@ -823,7 +850,7 @@ async function runAgentInner(
       content: result.content,
       timestamp: new Date().toISOString(),
     };
-    await append(assistantMsg);
+    await append(assistantMsg, { step: stepEnded({ stopReason, usage }) });
 
     opts.onEvent?.({ type: 'model_step_complete', step: turnsUsed, message: assistantMsg });
 

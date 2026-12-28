@@ -351,6 +351,7 @@ USAGE
   deepcode cron <cmd>                   Scheduled tasks: install/uninstall/list/status
   deepcode contract <show|init|check>   Inspect or create the path-axis file contract
   deepcode ledger <cmd>                 What the agent changed: list/show/export/rollback
+  deepcode requests [<session>] [<n>]   What was sent to the model: the list, or one in full
   deepcode workspace <cmd>              Parallel workspaces: create/list/status/archive/setup
   deepcode payments <status|history>    x402 payment limits and past payments
   deepcode scheduler run                Run due scheduled jobs (invoked by launchd)
