@@ -200,6 +200,9 @@ const SUBAGENT_TOOL_DENYLIST = new Set([
   'TaskUpdate',
   'TaskStop',
   'Monitor',
+  // Only the agent the user talks to speaks for the session.
+  'SessionList',
+  'SessionSend',
 ]);
 /** Default turn cap for a sub-agent run when its frontmatter doesn't set one. */
 const DEFAULT_SUBAGENT_MAX_TURNS = 12;

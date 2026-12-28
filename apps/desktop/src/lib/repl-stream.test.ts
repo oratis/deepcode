@@ -401,6 +401,14 @@ describe('threadToMsgs', () => {
     ]);
   });
 
+  it('keeps which session a message came from', () => {
+    const from = { threadId: 'a', turnId: 'b', title: 'Client', root: 'b', hop: 1 };
+    const payload = { text: 'What now?', from };
+    expect(threadToMsgs(turn([{ type: 'user_message', payload }]))).toEqual([
+      { role: 'user', text: 'What now?', from },
+    ]);
+  });
+
   it('knows which turn a message began, even in a turn with several', () => {
     const says = (text: string) => ({ type: 'user_message', payload: { text } });
     const turns = [

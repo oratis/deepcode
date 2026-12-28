@@ -297,7 +297,8 @@ export class SessionStore {
     for (const turn of [...(thread?.turns ?? [])].reverse()) {
       if (turn.id === chosen?.after) break;
       const input = turn.items.find(({ type }) => type === 'user_message')?.payload;
-      if (!input?.mode) continue; // A review action carries none.
+      // A review action carries none, and another session's message not the user's.
+      if (!input?.mode || input.from) continue;
       left = input.mode;
       break;
     }
@@ -900,7 +901,10 @@ function withoutTurns(current: Conversation, thread: ThreadSnapshot): Conversati
     ...withMessages(current, kept.some(({ role }) => role !== 'system') ? kept : []),
     ...factsOf(thread),
     outcome: 'Ready',
-    draft: [first?.role === 'user' ? first.text : '', current.draft].filter(Boolean).join('\n'),
+    // What another session wrote does not become the user's words.
+    draft: [first?.role === 'user' && !first.from ? first.text : '', current.draft]
+      .filter(Boolean)
+      .join('\n'),
     rewound: rewoundOf(thread, removed),
   };
 }

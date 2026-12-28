@@ -56,6 +56,8 @@ const QUIET: ReadonlySet<string> = new Set([
   'TodoWrite',
   'SessionSearch',
   'SessionRead',
+  'SessionList',
+  'SessionSend',
   'ShellOpen',
   'ShellClose',
   'ShellList',

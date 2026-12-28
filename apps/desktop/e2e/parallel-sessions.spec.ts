@@ -581,6 +581,24 @@ test.describe('with workspaces and the needs-me queue', () => {
   });
 });
 
+test('a message of another session says whose it is, and leads there', async ({ page }) => {
+  await open(page, PARALLEL);
+  await goTo(page, 'Explain how scoring works');
+  await fixture(page, 'message', {
+    to: 'parallel-finished',
+    from: 'parallel-running',
+    text: 'Which file has the sound list?',
+  });
+  const message = transcript(page).locator('.msg.user').last();
+  await expect(message).toContainText('Written by the agent of another session:');
+  await expect(message).toContainText('Which file has the sound list?');
+  await expect(transcript(page)).toContainText('I look into it.');
+  // The turn is the user's to stop, like any other.
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await message.getByRole('button', { name: 'Add sound to every weapon' }).click();
+  await expect(header(page)).toContainText('sound-effects-and-music');
+});
+
 for (const colorScheme of ['light', 'dark'] as const) {
   test.describe(`with the system set to ${colorScheme}`, () => {
     test.use({ colorScheme });

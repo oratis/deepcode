@@ -34,6 +34,7 @@ import type { ChangeRequests } from './change-requests.js';
 import type { PluginRequests } from './plugin-requests.js';
 import type { RewindRequests } from './rewind-requests.js';
 import type { SessionMcp } from './session-mcp.js';
+import type { SessionMessages, SessionsPort } from './session-messages.js';
 import type { SessionShells } from './session-shells.js';
 import type { WorkspaceRequests } from './workspace-requests.js';
 import { RequestValidationError, requiredId, requiredString } from './request-params.js';
@@ -120,6 +121,8 @@ export interface AppServerOptions {
   usage?: () => Promise<UsageSummaryResult>;
   /** Keep the workspace containing `cwd`, if any, from being archived. */
   enterWorkspace?: (cwd: string) => Promise<(() => Promise<void>) | undefined>;
+  /** Without it no agent can send a message to another session. */
+  messages?: SessionMessages;
   /** Read before each turn, so a changed setting needs no restart. Default 4. */
   maxParallelTurns?: () => Promise<unknown>;
 }
@@ -144,6 +147,8 @@ interface ActiveTurn {
   controller: AbortController;
   inbox: MessageInbox;
   task: Promise<void>;
+  /** Gives back the place among those that run. Absent without one. */
+  release?: () => void;
 }
 
 type PendingInteraction =
@@ -170,6 +175,7 @@ export class AppServer {
   private readonly slots = new TurnSlots();
   private readonly attention?: AttentionQueue;
   private interactionSequence = 0;
+  private closing = false;
   private readonly newTraceId: () => string;
 
   constructor(private readonly options: AppServerOptions) {
@@ -206,6 +212,7 @@ export class AppServer {
       plugins: options.plugins !== undefined,
       steering: options.executor.steerable === true,
     });
+    options.messages?.connect(this.sessionsPort());
   }
 
   async handle(request: ProtocolRequest): Promise<ProtocolResponse> {
@@ -259,15 +266,16 @@ export class AppServer {
   }
 
   async shutdown(): Promise<void> {
-    const active = [...this.activeTurns.entries()];
-    await Promise.all(
-      active.map(async ([turnId, turn]) => {
-        turn.controller.abort();
-        this.cancelInteractions(turnId);
-        await turn.task;
-      }),
-    );
-    await Promise.allSettled(active.map(([, { task }]) => task));
+    this.closing = true;
+    // More than once: one that was just stopped may have begun a turn elsewhere.
+    while (this.activeTurns.size)
+      await Promise.allSettled(
+        [...this.activeTurns.entries()].map(async ([turnId, turn]) => {
+          turn.controller.abort();
+          this.cancelInteractions(turnId);
+          await turn.task;
+        }),
+      );
     await Promise.all([
       this.options.shells?.close(),
       this.options.mcp?.close(),
@@ -520,9 +528,21 @@ export class AppServer {
     if (!reviewAction && Object.hasOwn(input, 'reviewAction')) {
       throw new RequestValidationError('reviewAction is reserved for app-server review methods');
     }
+    // A client speaks for the user, never for another session.
+    if (Object.hasOwn(input, 'from')) throw new RequestValidationError('from is reserved');
+    return (await this.beginTurn(threadId, input, traceId, reviewAction)).turn;
+  }
+
+  /** Resolves once the turn is saved. `over` does when it has ended, and never rejects. */
+  private beginTurn(
+    threadId: string,
+    input: Record<string, unknown>,
+    traceId: string,
+    reviewAction?: ReviewActionRequest,
+  ): Promise<{ turn: TurnSnapshot; over: Promise<void> }> {
     // Admission and all subsequent turn writes share one cross-process lease.
     // Resolve the public acknowledgement only after startTurn has flushed.
-    return new Promise<TurnSnapshot>((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       let ownedTurnId: string | undefined;
       let finish!: () => void;
       let fail!: (error: unknown) => void;
@@ -534,11 +554,12 @@ export class AppServer {
         resolve: () => finish(),
         reject: (error: unknown) => fail(error),
       };
-      void done.promise.catch(() => undefined);
+      const over = done.promise.catch(() => undefined);
       const run = async () => {
         const thread = await this.lifecycle.resumeThread(threadId);
         const leave = await this.options.enterWorkspace?.(thread.cwd);
         try {
+          if (this.closing) throw new ProtocolInvariantError('DeepCode is closing');
           const turn = await this.lifecycle.startTurn(threadId, input, traceId);
           if (reviewAction)
             await this.lifecycle.appendCompletedItem(threadId, turn.id, 'review_action', {
@@ -546,20 +567,16 @@ export class AppServer {
               ...reviewAction,
             });
           const controller = new AbortController();
-          const inbox = new MessageInbox();
-          const task = Promise.resolve().then(() =>
-            this.executeTurn(thread, turn, input, controller, inbox),
-          );
-          ownedTurnId = turn.id;
-          this.activeTurns.set(turn.id, {
-            threadId,
-            cwd: thread.cwd,
-            controller,
-            inbox,
+          const active: ActiveTurn = {
+            ...{ threadId, cwd: thread.cwd, controller },
+            inbox: new MessageInbox(),
             task: done.promise,
-          });
+          };
+          const task = Promise.resolve().then(() => this.executeTurn(thread, turn, input, active));
+          ownedTurnId = turn.id;
+          this.activeTurns.set(turn.id, active);
           this.attention?.started(thread, turn);
-          resolve(turn);
+          resolve({ turn, over });
           await task;
         } finally {
           // A stale mark only delays archiving; it must not fail the turn.
@@ -579,10 +596,59 @@ export class AppServer {
         .finally(() => {
           if (!ownedTurnId) return;
           this.activeTurns.delete(ownedTurnId);
+          this.options.messages?.ended(ownedTurnId);
           // Only still listed when the terminal state could not be saved.
           this.attention?.ended(ownedTurnId, 'failed', this.now());
         });
     });
+  }
+
+  private sessionsPort(): SessionsPort {
+    const active = (threadId: string) =>
+      [...this.activeTurns].find(([, turn]) => turn.threadId === threadId);
+    return {
+      list: async () => (await this.lifecycle.listThreads()).threads,
+      state: (threadId) => {
+        const [turnId] = active(threadId) ?? [];
+        if (!turnId) return 'idle';
+        const asked = [...this.pendingInteractions.values()].some((of) => of.turnId === turnId);
+        return asked ? 'waiting for the user' : 'working';
+      },
+      running: (threadId) => active(threadId)?.[1].task.catch(() => undefined),
+      start: async (threadId, input) => {
+        const thread = await this.resumeThread(threadId);
+        // As the user last had it there. Without, the settings decide.
+        const last = [...thread.turns]
+          .reverse()
+          .map(({ items }) => items.find(({ type }) => type === 'user_message')?.payload)
+          .find((payload) => payload?.model || payload?.effort);
+        const { turn, over } = await this.beginTurn(
+          threadId,
+          {
+            ...(typeof last?.model === 'string' && { model: last.model }),
+            ...(typeof last?.effort === 'string' && { effort: last.effort }),
+            ...input,
+          },
+          this.newTraceId(),
+        );
+        return { turnId: turn.id, over };
+      },
+      outcome: async (threadId, turnId) => {
+        const thread = await this.lifecycle.resumeThread(threadId);
+        const turn = thread.turns.find(({ id }) => id === turnId);
+        return { status: turn?.status ?? 'interrupted', answer: turn ? lastWords(turn) : '' };
+      },
+      stepAside: (turnId) => {
+        const turn = this.activeTurns.get(turnId);
+        const release = turn?.release;
+        if (!release) return async () => undefined;
+        delete turn.release;
+        release();
+        return async (signal) => {
+          turn.release = await this.slots.acquire(signal);
+        };
+      },
+    };
   }
 
   private steerTurn(params: Record<string, unknown>): TurnSteerResult {
@@ -623,9 +689,9 @@ export class AppServer {
     thread: ThreadSnapshot,
     turn: TurnSnapshot,
     input: Record<string, unknown>,
-    controller: AbortController,
-    inbox: MessageInbox,
+    active: ActiveTurn,
   ): Promise<void> {
+    const { controller, inbox } = active;
     const traceId = turn.traceId ?? this.newTraceId();
     const startedAt = Date.now();
     this.trace({
@@ -635,7 +701,6 @@ export class AppServer {
       turnId: turn.id,
       status: 'in_progress',
     });
-    let release: (() => void) | undefined;
     let used: TurnUsage | undefined;
     try {
       const limit = await this.options.maxParallelTurns?.().catch(() => undefined);
@@ -643,7 +708,7 @@ export class AppServer {
         Number.isInteger(limit) && Number(limit) > 0 ? Number(limit) : DEFAULT_PARALLEL_TURNS,
       );
       // The turn is already on disk, so waiting here cannot lose it.
-      release = await this.slots.acquire(controller.signal);
+      active.release = await this.slots.acquire(controller.signal);
       const execution = this.options.executor.execute({
         thread,
         turn,
@@ -775,7 +840,7 @@ export class AppServer {
         durationMs: Date.now() - startedAt,
       });
     } finally {
-      release?.();
+      active.release?.();
       this.cancelInteractions(turn.id);
     }
   }
@@ -927,6 +992,21 @@ export class AppServer {
     void pending.then(cleanup, cleanup);
     return pending;
   }
+}
+
+/** The last text of the agent in that turn. */
+function lastWords({ items }: TurnSnapshot): string {
+  for (const { type, payload } of [...items].reverse()) {
+    if (type !== 'assistant_message') continue;
+    const { content } = (payload.message ?? {}) as { content?: Array<Record<string, unknown>> };
+    const text = (Array.isArray(content) ? content : [])
+      .filter((block) => block.type === 'text')
+      .map((block) => String(block.text))
+      .join('\n')
+      .trim();
+    if (text) return text;
+  }
+  return '';
 }
 
 /** For methods that only some hosts serve. The others do not advertise them. */

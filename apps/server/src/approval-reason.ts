@@ -24,6 +24,8 @@ export function approvalReason(
   toolName: string,
   input: Record<string, unknown>,
   reason = 'requires approval',
+  /** What the call is about, if its input does not tell. */
+  about?: string,
 ): string {
   // A payment's reason is already complete; the user must see it unaltered.
   if (toolName === PAYMENT_ACTION) return reason;
@@ -31,9 +33,10 @@ export function approvalReason(
   const summary =
     typeof subject === 'string'
       ? subject
-      : JSON.stringify(input, (_key, value: unknown) =>
+      : (about ??
+        JSON.stringify(input, (_key, value: unknown) =>
           typeof value === 'string' ? cut(value, PART_LIMIT) : value,
-        );
+        ));
   return `${cut(visible(reason), PART_LIMIT)}: ${cut(visible(summary), LIMIT)}`;
 }
 

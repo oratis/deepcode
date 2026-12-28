@@ -503,6 +503,26 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
+/* ── A message of another session ── */
+.msg.user.from-session .body {
+  border-style: dashed;
+}
+.msg.user .from {
+  margin-bottom: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.msg.user .from .link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--brand-ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* ── Going back to before a message ── */
 .msg.user .body {
   position: relative;

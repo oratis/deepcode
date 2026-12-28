@@ -13,9 +13,15 @@ import {
   type TurnInbox,
 } from '@deepcode/core';
 import { applyCompaction, applyPruning, matchRule, ModelCatalog } from '@deepcode/core';
-import type { CompletedItem, ThreadSnapshot, TurnSnapshot } from '@deepcode/protocol';
+import {
+  messageOrigin,
+  type CompletedItem,
+  type ThreadSnapshot,
+  type TurnSnapshot,
+} from '@deepcode/protocol';
 
 import { approvalReason, approvalRule } from './approval-reason.js';
+import { messageForModel } from './session-messages.js';
 import type { TurnExecutionArgs, TurnExecutionItem, TurnExecutor } from './server.js';
 
 export interface RuntimeHostExecutorOptions {
@@ -33,6 +39,9 @@ export interface RuntimeHostExecutorOptions {
 
 export interface RuntimeHostCreationContext {
   threadId: string;
+  turnId: string;
+  /** What the turn began with. */
+  input: Record<string, unknown>;
   modeExplicit: boolean;
   signal: AbortSignal;
   requestApproval: (toolName: string, reason: string) => Promise<'allow' | 'deny' | 'always'>;
@@ -62,6 +71,8 @@ export interface RuntimeHostLease {
       message: string;
     }>;
   }>;
+  /** What a call is about, where its input alone does not tell the user. */
+  describe?: (toolName: string, input: Record<string, unknown>) => Promise<string | undefined>;
   /** Store a permission rule for this project. Without it "always" is not offered. */
   saveAllowRule?: (rule: string) => Promise<void>;
   /** Runs what the user hooked to the end of a turn. Not called for a stopped one. */
@@ -97,6 +108,8 @@ export class RuntimeHostExecutor implements TurnExecutor {
     };
     const created = await this.options.createHost(args.thread.cwd, mode, {
       threadId: args.thread.id,
+      turnId: args.turn.id,
+      input: args.input,
       modeExplicit,
       signal: args.signal,
       requestApproval,
@@ -108,6 +121,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
       const baselineLength = history.length;
       const input =
         typeof args.input.text === 'string' ? args.input.text : JSON.stringify(args.input);
+      const from = messageOrigin(args.input);
       for (const diagnostic of lease.diagnostics ?? []) {
         interactionItems.push({ type: 'error', payload: diagnostic });
       }
@@ -119,7 +133,8 @@ export class RuntimeHostExecutor implements TurnExecutor {
         }
         return prepared.text;
       };
-      const text = await prepare(input);
+      // Only the user can point at a file or a resource and have it read.
+      const text = from ? messageForModel(input, from) : await prepare(input);
       // The runtime read its rules when the turn began, so rules added since are kept here.
       const granted: string[] = [];
       const streamingItemId = `${args.turn.id}-assistant`;
@@ -162,7 +177,12 @@ export class RuntimeHostExecutor implements TurnExecutor {
             return 'always';
           const decision = await requestApproval(
             toolName,
-            approvalReason(toolName, input, verdict.reason),
+            approvalReason(
+              toolName,
+              input,
+              verdict.reason,
+              await lease.describe?.(toolName, input).catch(() => undefined),
+            ),
             rule,
             callId,
           );
@@ -377,7 +397,12 @@ function messageFromItem(item: CompletedItem): StoredMessage | null {
   // One written during a turn comes with all that the model got.
   if (isStoredMessage(message)) return message;
   if (item.type === 'user_message' && typeof item.payload.text === 'string') {
-    return { role: 'user', content: [{ type: 'text', text: item.payload.text }] };
+    const { text } = item.payload;
+    const from = messageOrigin(item.payload);
+    return {
+      role: 'user',
+      content: [{ type: 'text', text: from ? messageForModel(text, from) : text }],
+    };
   }
   return null;
 }

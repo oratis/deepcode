@@ -12,6 +12,7 @@ export * from './mcp.js';
 export * from './plugins.js';
 export * from './steering.js';
 export * from './shells.js';
+export * from './session-messages.js';
 export * from './owners.js';
 export * from './web-connection.js';
 

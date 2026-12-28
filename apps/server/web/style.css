@@ -182,6 +182,19 @@ textarea {
   border: 1px solid var(--line);
   border-radius: 12px;
 }
+.entry .from {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+button.link {
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+}
 .entry.tool {
   white-space: normal;
   padding: 6px 12px;

@@ -3,7 +3,7 @@
 // Decision: docs/adr/0009-desktop-rewind.md
 
 import { useEffect, useRef, useState, type JSX } from 'react';
-import type { RewindFile, RewindPlanResult } from '@deepcode/protocol';
+import type { MessageOrigin, RewindFile, RewindPlanResult } from '@deepcode/protocol';
 import type { RewoundHere } from '../lib/conversation.js';
 import { reasonOf } from '../lib/errors.js';
 import { t, tKnown, type Phrase } from '../lib/i18n.js';
@@ -20,20 +20,33 @@ export interface RewindControls {
 export function UserMessage({
   text,
   turnId,
+  from,
+  onOpenSession,
   controls,
 }: {
   text: string;
   turnId?: string;
+  /** The session whose agent wrote it, not the user. */
+  from?: MessageOrigin;
+  onOpenSession?: (threadId: string) => void;
   /** Absent while there is no going back. */
   controls?: RewindControls;
 }): JSX.Element {
   const button = useRef<HTMLButtonElement>(null);
   const open = turnId !== undefined && controls?.turnId === turnId;
   return (
-    <div className="msg user">
-      <div className="avatar">{t('YO')}</div>
+    <div className={from ? 'msg user from-session' : 'msg user'}>
+      <div className="avatar">{from ? '⇄' : t('YO')}</div>
       <div className="body">
-        <div className="author">{t('You')}</div>
+        <div className="author">{from ? t('Another session') : t('You')}</div>
+        {from && (
+          <div className="from">
+            {t('Written by the agent of another session:')}{' '}
+            <button type="button" className="link" onClick={() => onOpenSession?.(from.threadId)}>
+              {from.title}
+            </button>
+          </div>
+        )}
         <div className="content">{text}</div>
         {controls && turnId && (
           <button

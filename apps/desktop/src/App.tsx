@@ -572,6 +572,7 @@ export function App(): JSX.Element {
             onNavigate={setScreen}
             onClear={() => showDraft(projectPath, { fresh: true })}
             onOpenFile={openFile}
+            onOpenSession={(id) => void openSession(id)}
           />
         </div>
         {screen === 'sessions' && (

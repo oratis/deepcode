@@ -219,6 +219,13 @@ turn is over, and when its engine takes no messages. The thread keeps what was r
 `user_message` item in the turn. If something was added to it for the model, `message` has all of it.
 `initialize` declares this as `steering`.
 
+A turn can begin without a client asking for it: the agent of another session may have written to
+this one ([messages between sessions](../session-messages.md)). `turn.started` announces it as always.
+Its `user_message` then has `from`: `threadId`, `turnId` and `title` of the session it came from,
+`root`, the turn of the user that it goes back to, `hop`, the number of messages since, and `waits` if
+that session waits for the answer. A client should say that the user did not write it. `turn/start`
+refuses an input with `from`. Only `deepcode web` and the desktop app have such turns.
+
 When a thread comes close to what the model can take, old tool output is left out of what the model
 gets and a `pruning` item records it: `keepLast`, the number of messages at the end that were left
 alone, and `maxChars`, up to which results stayed whole. If that is not enough, the older part is

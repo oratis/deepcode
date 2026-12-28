@@ -14,6 +14,7 @@ export * from './workspace-diff.js';
 export { AttentionQueue } from './attention.js';
 export { PluginRequests } from './plugin-requests.js';
 export { SessionMcp } from './session-mcp.js';
+export { SessionMessages } from './session-messages.js';
 export { SessionShells } from './session-shells.js';
 export { WorkspaceRequests, type WorkspaceService } from './workspace-requests.js';
 export { capabilitiesFor } from './capabilities.js';

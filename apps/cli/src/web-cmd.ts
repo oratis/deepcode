@@ -1,5 +1,6 @@
 import {
   AttentionQueue,
+  SessionMessages,
   runWebHost,
   WorkspaceRequests,
   type RunWebHostOptions,
@@ -22,6 +23,7 @@ export async function runWebCommand(
       profileId: 'web',
       workspaces: new WorkspaceRequests(new WorkspaceManager(home)),
       attention: AttentionQueue,
+      messages: SessionMessages,
       payments: runtimePayments,
       builtinSkills: await resolveBuiltinSkillsDir(),
       onReady: (address) =>

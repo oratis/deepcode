@@ -33,6 +33,7 @@ const ZH = {
   'Take over': '接管',
   'The line is down. Trying again…': '连接断开，正在重试……',
   'Some output was lost while the line was down.': '断线期间有部分输出没有收到。',
+  'Written by the agent of another session:': '由另一个会话的代理所写：',
   Thinking: '思考过程',
   Result: '结果',
   Good: '良好',

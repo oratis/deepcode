@@ -17,6 +17,9 @@ echo "▎ pre-commit: typecheck"
 pnpm typecheck
 
 echo "▎ pre-commit: tests"
-pnpm -r test
+# Git tells a hook where its repository is. A test that runs `git init` in a
+# folder of its own would change this repository instead: it became bare once.
+unset $(git rev-parse --local-env-vars)
+pnpm test
 
 echo "✓ pre-commit checks passed"

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   AppServer,
   AttentionQueue,
+  SessionMessages,
   WebHost,
   type TurnExecutionArgs,
   type TurnExecutionResult,
@@ -23,14 +24,16 @@ test.afterEach(async () => {
   for (const end of ends.splice(0)) await end();
 });
 
-async function serve(execute: Execute): Promise<string> {
+async function serve(execute: Execute, messages?: SessionMessages): Promise<string> {
+  const cwd = messages ? process.cwd() : '/work/game';
   const server = new AppServer({
+    messages,
     executor: { steerable: true, execute },
     attention: AttentionQueue,
     onEvent: (event) => host.publish(event),
   });
   const host: WebHost = new WebHost({
-    ...{ page, cwd: '/work/game' },
+    ...{ page, cwd },
     handle: (request) => server.handle(request),
   });
   const url = await host.listen();
@@ -98,6 +101,35 @@ test('a reload in the middle of a turn loses nothing', async ({ page: window }) 
   await expect(window.locator('.entry.tool summary')).toContainText('npm test');
   await window.getByRole('button', { name: 'Deny' }).click();
   await expect(window.getByText('Decided: deny')).toBeVisible();
+});
+
+test('a message of another session says whose it is, and leads there', async ({ page: window }) => {
+  const messages = new SessionMessages();
+  const execute: Execute = async ({ thread, turn, input, signal }) => {
+    if (input.text !== 'Ask them') return { items: [says(`Heard: ${String(input.text)}`)] };
+    const { id: threadId, cwd } = thread;
+    const [list, send] = messages.tools({
+      ...{ threadId, turnId: turn.id, cwd, mode: 'default', signal, input },
+    });
+    const { content } = await list!.execute({}, { cwd });
+    const session_id = content.split(' ')[0]!;
+    const answer = await send!.execute({ session_id, message: 'What now?' }, { cwd });
+    return { items: [says(answer.content)] };
+  };
+  await window.goto(await serve(execute, messages));
+  await ask(window, 'Design it');
+  await expect(window.getByText('Heard: Design it')).toBeVisible();
+  await window.getByRole('button', { name: 'All sessions' }).click();
+  await ask(window, 'Ask them');
+  await expect(window.locator('.entry.assistant')).toContainText('Heard: What now?');
+
+  await window.getByRole('button', { name: 'All sessions' }).click();
+  await window.getByRole('link', { name: /Design it/ }).click();
+  const message = window.locator('.entry.user').nth(1);
+  await expect(message).toContainText('Written by the agent of another session: Ask them');
+  await expect(message).toContainText('What now?');
+  await message.getByRole('button', { name: 'Ask them' }).click();
+  await expect(window.locator('.entry.user')).toHaveText(['Ask them']);
 });
 
 test('the card of a tool is there live and after a reload, as text', async ({ page: window }) => {
