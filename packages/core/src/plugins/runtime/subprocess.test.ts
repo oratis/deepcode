@@ -378,8 +378,9 @@ describe('plugin isolation and revocation regressions', () => {
     real(kill.mock.calls[0]![0], 'SIGKILL');
     await refused;
     kill.mockRestore();
-    // It would say so again.
+    // It would say so again, and it has left its folder.
     children.splice(children.indexOf(child), 1);
+    roots.push((child as unknown as { scratch: string }).scratch);
   });
   it('revokes and drains inbound capability work before stop resolves', async () => {
     let began!: () => void;
