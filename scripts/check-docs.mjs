@@ -61,7 +61,6 @@ const rootTsconfig = JSON.parse(read('tsconfig.json'));
 const refs = new Set((rootTsconfig.references ?? []).map((entry) => entry.path));
 for (const path of [
   './packages/core',
-  './packages/shared-ui',
   './apps/cli',
   './apps/desktop',
   './apps/lsp',

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { effortOptions, modelOptions, needsKey } from './choices.js';
-import { models, settingsChanged } from './models.js';
+import { models, needsDeepSeekKey, settingsChanged } from './models.js';
 
 afterEach(() => settingsChanged({}));
 
@@ -25,6 +25,19 @@ describe('the models of the user', () => {
     expect(of('qwen3-coder')).toBe('Ollama');
     expect(of('big')).toBe('lab · No stored key (Settings → Models)');
     expect(effortOptions('big').at(-1)?.meta).toBe('8.2k');
+  });
+
+  it.each([
+    [{}, true],
+    [{ model: 'deepseek-reasoner', providers: settings.providers }, true],
+    [settings, false],
+    [{ ...settings, provider: undefined, model: 'big' }, false],
+    [{ provider: 'kimi' }, false],
+    [{ apiKeyHelper: 'print-key' }, false],
+    [{ provider: 'gone' }, true],
+    [{ ...settings, providers: [] }, true],
+  ])('ask for no DeepSeek key when it is not needed: %j', (chosen, needed) => {
+    expect(needsDeepSeekKey(chosen)).toBe(needed);
   });
 
   it('need a key unless they are on this computer', () => {

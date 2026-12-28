@@ -114,7 +114,7 @@ export { HookDispatcher } from './hooks/index.js';
 export { rememberFact } from './memory/index.js';
 
 // The answer of the permission rules
-export { type DispatchVerdict } from './harness/index.js';
+export { runStatusLine, type DispatchVerdict } from './harness/index.js';
 
 // Long conversations
 export { applyCompaction, compact, type Compaction } from './compaction/index.js';
@@ -233,6 +233,8 @@ export {
   claimCronJob,
   finishCronJob,
   describeLastRun,
+  describeSchedule,
+  jobProblem,
   addCronJob,
   removeCronJob,
   listCronJobs,

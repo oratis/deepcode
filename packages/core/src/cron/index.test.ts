@@ -9,6 +9,7 @@ import {
   claimCronJob,
   cronStorePath,
   describeLastRun,
+  describeSchedule,
   dueJobsWithTriggers,
   finishCronJob,
   isCronDue,
@@ -16,6 +17,7 @@ import {
   loadCronStore,
   removeCronJob,
   resolveUnattendedApproval,
+  saveCronStore,
   updateCronStore,
   validateCronExpr,
   type CronJob,
@@ -198,6 +200,46 @@ describe('the store with several writers', () => {
     await addCronJob(job, home);
     expect((await lstat(cronStorePath(home))).isSymbolicLink()).toBe(true);
     expect(JSON.parse(await readFile(real, 'utf8')).jobs).toHaveLength(1);
+  });
+});
+
+describe('a job someone wrote by hand', () => {
+  it('that cannot run is named, and holds up no other', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dc-cron-'));
+    const now = new Date(2026, 2, 9, 9, 30);
+    const job = { prompt: 'p', cwd: home, enabled: true, createdAt: '2026-03-01T00:00:00Z' };
+    const jobs = [
+      { ...job, id: 'no-paths', trigger: { kind: 'file' } },
+      { ...job, id: 'not-a-kind', trigger: 'file' },
+      { ...job, id: 'no-time' },
+      { ...job, id: 'bad-time', schedule: '99 9 * * *' },
+      { ...job, id: 'off', trigger: { kind: 'file' }, enabled: false },
+      { ...job, id: 'good', schedule: '30 9 * * *' },
+    ];
+    await saveCronStore({ jobs: jobs as never }, home);
+    const { due, notes } = await beginCronTick(now, home);
+    expect(due.map(({ job }) => job.id)).toEqual(['good']);
+    expect(notes).toEqual([
+      'no-paths: cannot run, file trigger needs at least one path',
+      'not-a-kind: cannot run, unknown kind of trigger, not "cron", "ics" or "file"',
+      'no-time: cannot run, cron trigger needs a schedule',
+      expect.stringMatching(/^bad-time: cannot run, invalid cron field "99"/),
+    ]);
+    // Not every minute, and again if it is something else.
+    expect((await beginCronTick(now, home)).notes).toEqual([]);
+    await updateCronStore(({ jobs }) => void (jobs[2]!.schedule = '9'), home);
+    expect((await beginCronTick(now, home)).notes).toEqual([
+      expect.stringMatching(/^no-time: cannot run, cron expression must have 5 fields/),
+    ]);
+    await updateCronStore(({ jobs }) => void (jobs[2]!.schedule = '30 9 * * *'), home);
+    expect((await beginCronTick(now, home)).due.map(({ job }) => job.id)).toContain('no-time');
+    expect((await listCronJobs(home))[2]).not.toHaveProperty('problem');
+    await updateCronStore(({ jobs }) => void (jobs[2]!.schedule = '9'), home);
+    expect((await listCronJobs(home)).map(describeSchedule)).toEqual([
+      ...['never', 'never', 'never', 'never', 'never'],
+      '30 9 * * *',
+    ]);
+    await rm(home, { recursive: true, force: true });
   });
 });
 

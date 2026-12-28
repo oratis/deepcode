@@ -339,6 +339,9 @@ export const compactedNote = (): string =>
     'The conversation got long, so the model now gets a summary of its older part. Nothing was removed here.',
   );
 
+/** Where a turn was cut short, so that half an answer doesn't read as a whole one. */
+export const interruptedLine = (): Msg => ({ role: 'system', text: t('Interrupted') });
+
 // ── Resuming from a protocol thread ──────────────────────────────────────
 
 /** The subset of a protocol CompletedItem this projection needs. */
@@ -348,6 +351,7 @@ export interface ThreadItem {
 }
 export interface ThreadTurn {
   id?: string;
+  status?: string;
   items: ThreadItem[];
 }
 export interface ThreadLike {
@@ -447,6 +451,7 @@ export function threadToMsgs(thread: ThreadLike): Msg[] {
           break;
       }
     }
+    if (turn.status === 'interrupted') msgs.push(interruptedLine());
   }
   return settleHistoricalTools(msgs);
 }

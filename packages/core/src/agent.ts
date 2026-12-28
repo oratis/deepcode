@@ -733,8 +733,12 @@ async function runAgentInner(
   /** The record of how a step ended. One with an answer is written along with it. */
   const stepEnded = (outcome: StepOutcome): JournalInput[] =>
     requests ? [requests.ended(outcome)] : [];
-  const noAnswer = async (outcome: StepOutcome): Promise<void> => {
-    await opts.session?.manager.record(opts.session.id, stepEnded(outcome));
+  /** A step cut short. What it had said was on screen, so the conversation keeps it. */
+  const noAnswer = async (outcome: StepOutcome, said: string): Promise<void> => {
+    const step = stepEnded(outcome);
+    if (!said.trim()) return void (await opts.session?.manager.record(opts.session.id, step));
+    const content = [{ type: 'text' as const, text: said }];
+    await append({ role: 'assistant', content, timestamp: new Date().toISOString() }, { step });
   };
 
   /** Make room once `used` comes near the model's limit. */
@@ -834,24 +838,28 @@ async function runAgentInner(
     };
     await requests?.asking(opts.provider.name, request);
     let result;
+    let said = '';
     try {
       result = await opts.provider.runTurn({
         ...request,
         signal: opts.signal,
         payments: execution.modelPayments,
         handlers: {
-          onTextDelta: (text) => opts.onEvent?.({ type: 'text_delta', text }),
+          onTextDelta: (text) => {
+            said += text;
+            opts.onEvent?.({ type: 'text_delta', text });
+          },
           onThinkingDelta: (text) => opts.onEvent?.({ type: 'thinking_delta', text }),
         },
       });
     } catch (err) {
       if (opts.signal?.aborted || (err as { name?: string }).name === 'AbortError') {
         reportSpent(err);
-        await noAnswer({ stopReason: 'aborted' });
+        await noAnswer({ stopReason: 'aborted' }, said);
         return finish('aborted');
       }
       const message = (err as Error).message ?? 'unknown';
-      await noAnswer({ stopReason: 'error', error: message });
+      await noAnswer({ stopReason: 'error', error: message }, said);
       opts.onEvent?.({ type: 'error', error: message });
       return finish('error');
     }
@@ -859,7 +867,7 @@ async function runAgentInner(
     budget.spend(result.usage);
     const { stopReason, usage } = result;
     if (opts.signal?.aborted) {
-      await noAnswer({ stopReason: 'aborted', usage });
+      await noAnswer({ stopReason: 'aborted', usage }, said);
       return finish('aborted');
     }
     totalUsage.inputTokens += result.usage.inputTokens;

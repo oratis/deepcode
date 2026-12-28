@@ -17,8 +17,7 @@ deepcode/
 ├── package.json            # workspaces 根
 ├── pnpm-workspace.yaml
 ├── packages/
-│   ├── core/               # @deepcode/core — 内核（无 UI 依赖）
-│   └── shared-ui/          # CLI 与桌面客户端共享类型
+│   └── core/               # @deepcode/core — 内核（无 UI 依赖）
 ├── apps/
 │   ├── cli/                # @oratis/deepcode — npm 包，命令 `deepcode`
 │   └── desktop/            # Mac 客户端（Tauri 2 + Rust + React）
@@ -100,7 +99,7 @@ pnpm typecheck
 
 `scope`（参考 monorepo 结构）：
 
-- `core` / `cli` / `desktop` / `shared-ui` / `docs` / `ci`
+- `core` / `cli` / `desktop` / `docs` / `ci`
 
 例：
 

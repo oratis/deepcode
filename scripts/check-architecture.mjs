@@ -19,7 +19,6 @@ import ts from 'typescript';
 /** What each part may import of the others, besides its own files. Everything else is an error. */
 const LAYERS = {
   'packages/kernel/src': ['@deepseek-ai/cordis'],
-  'packages/shared-ui/src': [],
   'packages/protocol/src': [],
   'packages/core/src': ['node:', '@deepcode/kernel', '@modelcontextprotocol/sdk/', 'openai/'],
   'apps/server/src': [
@@ -66,12 +65,11 @@ const PROCESSES = {
   'packages/core/src/sandbox/netns.ts': 'the sandbox itself, on Linux',
   'packages/core/src/plugins/runtime/subprocess.ts': 'the program of a plugin, in its own sandbox',
   // What the user configured or started, after they trusted the folder.
-  'packages/core/src/hooks/dispatcher.ts': 'hooks',
+  'packages/core/src/hooks/dispatcher.ts': 'hooks, and the statusLine command',
   'packages/core/src/mcp/client.ts': 'the headersHelper of an MCP server',
   'packages/core/src/mcp/local-transport.ts': 'an MCP server on this computer',
   'packages/core/src/credentials/index.ts': 'the macOS Keychain, and apiKeyHelper',
   'packages/core/src/workspaces/setup.ts': 'the setup of a workspace, which the user reviewed',
-  'packages/core/src/harness/statusline.ts': 'the statusLine command. Nothing calls it yet',
   // Programs with fixed arguments, for what the user does.
   'packages/core/src/changes/github.ts': 'gh',
   'packages/core/src/mcp/oauth.ts': 'the browser, for a sign-in',
@@ -82,7 +80,7 @@ const PROCESSES = {
   'packages/core/src/voice/record.ts': 'the recorder',
   'packages/core/src/workspaces/git.ts': 'git, without the programs a repository can name',
   'packages/core/src/worktree/index.ts': 'git, for EnterWorktree and ExitWorktree',
-  'apps/cli/src/commands.ts': 'git and gh, for slash commands',
+  'apps/cli/src/commands.ts': 'gh, for /pr_comments',
   'apps/cli/src/scheduler.ts': 'launchctl',
   'apps/server/src/client.ts': 'the app-server',
 };
@@ -102,13 +100,6 @@ const UNUSED = {
   'packages/protocol/src/review.ts': ['reviewApplyPrompt'],
   'apps/cli/src/completion.ts': ['COMPLETION_SHELLS'],
   'apps/lsp/src/handler.ts': ['__test'],
-  // Written for features that were never connected. Whether they stay is open:
-  // see the list in docs/HARNESS_IMPLEMENTATION_PROGRESS.md.
-  'packages/core/src/harness/statusline.ts': ['StatusLineRunner'],
-  'packages/core/src/vision/index.ts': ['StubVisionProvider', 'OpenAICompatVisionProvider'],
-  'packages/core/src/plugins/marketplace.ts': ['resolveEntry', 'addMarketplace'],
-  'packages/core/src/cron/triggers.ts': ['describeTrigger', 'validateTrigger'],
-  'packages/shared-ui/src/index.ts': ['COLORS', 'MODE_COLORS'],
 };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -129,7 +120,7 @@ export function check(base, rules = { LAYERS, EXECUTORS, PROCESSES, UNUSED }) {
   const own = new Set(files);
   const sourceOf = (name) => (name === 'app-server' ? 'apps/server/src' : `packages/${name}/src`);
   const paths = { '@deepcode/core/dist/*': [`${sourceOf('core')}/*`] };
-  for (const name of ['core', 'protocol', 'kernel', 'shared-ui', 'app-server']) {
+  for (const name of ['core', 'protocol', 'kernel', 'app-server']) {
     paths[`@deepcode/${name}`] = [`${sourceOf(name)}/index.ts`];
     paths[`@deepcode/${name}/*`] = [`${sourceOf(name)}/*.ts`, `${sourceOf(name)}/*/index.ts`];
   }

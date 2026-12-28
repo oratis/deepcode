@@ -337,3 +337,43 @@ describe('MCP servers', () => {
     expect(String(errOutput.read())).toContain('MCP server b: the server ended with exit code 3');
   });
 });
+
+describe('the status line', () => {
+  const configure = async (folder: string, statusLine: object) => {
+    const path = join(folder, '.deepcode', 'settings.json');
+    const before = await readFile(path, 'utf8').catch(() => '{}');
+    await mkdir(join(folder, '.deepcode'), { recursive: true });
+    await writeFile(path, JSON.stringify({ ...(JSON.parse(before) as object), statusLine }));
+  };
+
+  it('is above each prompt, and follows the session', async () => {
+    const command = `node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{const{mode,model}=JSON.parse(s);console.log("now "+mode+" with "+model)})'`;
+    await configure(home, { type: 'command', command });
+    const cli = session();
+    await cli.seen(/ {2}now default with deepseek-chat\n› $/);
+    await cli.say('/mode plan');
+    await cli.seen(/ {2}now plan with deepseek-chat\n› $/);
+    await cli.say('/exit');
+    expect(await cli.ended).toBe(0);
+  });
+
+  it('loses nothing that is typed while its command runs', async () => {
+    await configure(home, { type: 'command', command: 'touch asked; sleep 1; echo ready' });
+    answer = ({ prompt }) => `You said ${prompt}.`;
+    const cli = session();
+    await vi.waitFor(() => access(join(cwd, 'asked')), { timeout: 30_000 });
+    cli.type('early');
+    await cli.seen('You said early.');
+    await cli.say('/exit');
+    expect(await cli.ended).toBe(0);
+  });
+
+  it('of a folder that is not trusted does not run', async () => {
+    await configure(cwd, { type: 'command', command: 'touch ran; echo theirs' });
+    const cli = session();
+    await cli.say('/exit');
+    expect(await cli.ended).toBe(0);
+    expect(cli.text()).not.toContain('theirs');
+    await expect(access(join(cwd, 'ran'))).rejects.toThrow('ENOENT');
+  });
+});

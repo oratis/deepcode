@@ -247,6 +247,20 @@ describe('validateTrigger', () => {
     expect(validateTrigger({ kind: 'file', paths: [] })).toMatch(/at least one path/);
   });
 
+  it.each([
+    [null, /unknown kind/],
+    ['0 9 * * *', /unknown kind/],
+    [{ kind: 'webhook' }, /unknown kind/],
+    [{ kind: 'cron' }, /needs a schedule/],
+    [{ kind: 'ics' }, /\.ics/],
+    [{ kind: 'ics', path: 't.ics', match: ['a'] }, /has to be text/],
+    [{ kind: 'file' }, /at least one path/],
+    [{ kind: 'file', paths: 'schema.json' }, /at least one path/],
+    [{ kind: 'file', paths: ['a', 7] }, /at least one path/],
+  ])('says what is wrong with %j, which someone wrote by hand', (source, problem) => {
+    expect(validateTrigger(source as never)).toMatch(problem);
+  });
+
   it('accepts a usable one', () => {
     expect(validateTrigger({ kind: 'cron', schedule: '0 9 * * *' })).toBeNull();
     expect(validateTrigger({ kind: 'ics', path: 'team.ics' })).toBeNull();
@@ -256,7 +270,7 @@ describe('validateTrigger', () => {
 
 describe('describeTrigger', () => {
   it('says what will make the job run', () => {
-    expect(describeTrigger({ kind: 'cron', schedule: '0 9 * * *' })).toBe('cron 0 9 * * *');
+    expect(describeTrigger({ kind: 'cron', schedule: '0 9 * * *' })).toBe('0 9 * * *');
     expect(describeTrigger({ kind: 'ics', path: 't.ics', match: 'release' })).toBe(
       'calendar t.ics matching "release"',
     );

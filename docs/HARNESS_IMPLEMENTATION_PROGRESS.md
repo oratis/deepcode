@@ -414,7 +414,7 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 | kernel 额外开销         | 上限仍是 15%。改为最多三组、每组 11 对，避免一次抖动误报                                                                                                                                    |
 | release profile、canary | 不做两套 runtime 并存的灰度：旧的执行路径已在 H09 合并，没有可以并行的第二套。改用升降级演练保证可以退回                                                                                    |
 | 真实模型任务            | 未做，需要用户的密钥与费用                                                                                                                                                                  |
-| 打好的 Mac 安装包       | 未做。许可证文件与无系统 Node 的检查已写进 `scripts/verify-mac-runtime.mjs`，在发布流程里执行                                                                                               |
+| 打好的 Mac 安装包       | 已在本机构建并操作过，见“实机走查”；没有用正式证书签名和公证。许可证文件与无系统 Node 的检查已写进 `scripts/verify-mac-runtime.mjs`，在发布流程里执行                                       |
 
 ## H14：清理与结案（2026-12-28）
 
@@ -432,7 +432,7 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 
 ### 每个工作包：PR、证据与没有做的部分
 
-证据所在的测试与命令见各工作包自己的一节。所有 PR 依次叠放，都还没有合并。
+证据所在的测试与命令见各工作包自己的一节。所有 PR 依次叠放，按顺序以 merge commit 合并到 main；要退回其中一个，还原它的那次合并。
 
 | 工作包  | PR                                                                                                                                                                                                                 | 没有做的部分与原因                                            |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
@@ -443,9 +443,9 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 | H08     | [#309](https://github.com/oratis/deepcode/pull/309)、[#310](https://github.com/oratis/deepcode/pull/310)                                                                                                           | VS Code 不跨轮保留 shell，也没有回退入口                      |
 | H09     | [#314](https://github.com/oratis/deepcode/pull/314)                                                                                                                                                                | —                                                             |
 | H10     | [#316](https://github.com/oratis/deepcode/pull/316)                                                                                                                                                                | 共享 UI 插槽（ADR 0016）                                      |
-| H11     | [#317](https://github.com/oratis/deepcode/pull/317)、[#318](https://github.com/oratis/deepcode/pull/318)、[#319](https://github.com/oratis/deepcode/pull/319)                                                      | 没有在真实的 Zed、JetBrains 与 VS Code 窗口里运行过           |
-| H12     | [#320](https://github.com/oratis/deepcode/pull/320)、[#321](https://github.com/oratis/deepcode/pull/321)、[#322](https://github.com/oratis/deepcode/pull/322)、[#323](https://github.com/oratis/deepcode/pull/323) | 界面插槽只有卡片；插件市场的签名与吊销没有接通                |
-| H13     | [#330](https://github.com/oratis/deepcode/pull/330)                                                                                                                                                                | 真实模型任务、打好的 Mac 安装包；不做两套 runtime 并存的灰度  |
+| H11     | [#317](https://github.com/oratis/deepcode/pull/317)、[#318](https://github.com/oratis/deepcode/pull/318)、[#319](https://github.com/oratis/deepcode/pull/319)                                                      | 没有在真实的 Zed、JetBrains 窗口里运行过                      |
+| H12     | [#320](https://github.com/oratis/deepcode/pull/320)、[#321](https://github.com/oratis/deepcode/pull/321)、[#322](https://github.com/oratis/deepcode/pull/322)、[#323](https://github.com/oratis/deepcode/pull/323) | 界面插槽只有卡片；没有插件市场                                |
+| H13     | [#330](https://github.com/oratis/deepcode/pull/330)                                                                                                                                                                | 真实模型任务；不做两套 runtime 并存的灰度                     |
 | H14     | [#331](https://github.com/oratis/deepcode/pull/331)                                                                                                                                                                | 两个版本的观察期                                              |
 
 借鉴方案的四期在 [#303](https://github.com/oratis/deepcode/pull/303)–[#308](https://github.com/oratis/deepcode/pull/308)、[#324](https://github.com/oratis/deepcode/pull/324)–[#329](https://github.com/oratis/deepcode/pull/329)，方案见 [Orca 与 Mira 借鉴方案](ORCA_MIRA_ADOPTION_PLAN.md)，状态见“多代理协作”一节。
@@ -454,17 +454,17 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 
 路径省略 `packages/core/src/`。
 
-| 边界      | 主要证据                                                                                                                                                                 | 缺口                                       |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
-| 插件图    | `packages/kernel/src/index.test.ts`、`runtime/bootstrap.test.ts`                                                                                                         | —                                          |
-| 安全      | `runtime/tool-execution.test.ts`、`runtime/tool-runner.test.ts`、`sandbox/attacks.test.ts`、`plugins/runtime/subprocess.test.ts`、`apps/server/src/web-approver.test.ts` | —                                          |
-| 文件/进程 | `runtime/tool-runner.test.ts`（硬链接、审批后换掉路径）、`runtime/lifecycle-regressions.test.ts`、`runtime/owned-work.test.ts`                                           | —                                          |
-| 上下文    | `sessions/requests.test.ts`、`compaction/prune.test.ts`、`runtime/steering.test.ts`                                                                                      | 用真实模型跑长任务                         |
-| 会话      | `sessions/journal.test.ts`、`runtime/journal-boundary.test.ts`、`sessions/compaction.test.ts`、`pnpm rehearse:upgrade`                                                   | 磁盘写满只以注入的错误验证，没有真的写满   |
-| 任务      | `runtime/owned-work.test.ts`、`tasks/manager.test.ts`、`cron/index.test.ts`、`apps/server/src/session-jobs.test.ts`                                                      | —                                          |
-| 客户端    | `apps/cli/src/entry-points.test.ts`、`apps/desktop/e2e/web-host.spec.ts`、`apps/vscode/src/chat-panel.test.ts`                                                           | 真实的编辑器窗口与手机                     |
-| 生态      | `plugins/install.test.ts`、`plugins/runtime/program.test.ts`、`apps/desktop/e2e/plugins.spec.ts`                                                                         | —                                          |
-| 分发      | `pnpm release:check`、CLI 的 `package:check`、`scripts/verify-mac-runtime.mjs`                                                                                           | Mac 安装包只在发布流程里构建，本次没有执行 |
+| 边界      | 主要证据                                                                                                                                                                 | 缺口                                     |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
+| 插件图    | `packages/kernel/src/index.test.ts`、`runtime/bootstrap.test.ts`                                                                                                         | —                                        |
+| 安全      | `runtime/tool-execution.test.ts`、`runtime/tool-runner.test.ts`、`sandbox/attacks.test.ts`、`plugins/runtime/subprocess.test.ts`、`apps/server/src/web-approver.test.ts` | —                                        |
+| 文件/进程 | `runtime/tool-runner.test.ts`（硬链接、审批后换掉路径）、`runtime/lifecycle-regressions.test.ts`、`runtime/owned-work.test.ts`                                           | —                                        |
+| 上下文    | `sessions/requests.test.ts`、`compaction/prune.test.ts`、`runtime/steering.test.ts`                                                                                      | 用真实模型跑长任务                       |
+| 会话      | `sessions/journal.test.ts`、`runtime/journal-boundary.test.ts`、`sessions/compaction.test.ts`、`pnpm rehearse:upgrade`                                                   | 磁盘写满只以注入的错误验证，没有真的写满 |
+| 任务      | `runtime/owned-work.test.ts`、`tasks/manager.test.ts`、`cron/index.test.ts`、`apps/server/src/session-jobs.test.ts`                                                      | —                                        |
+| 客户端    | `apps/cli/src/entry-points.test.ts`、`apps/desktop/e2e/web-host.spec.ts`、`apps/vscode/src/chat-panel.test.ts`                                                           | Zed、JetBrains 与手机经隧道              |
+| 生态      | `plugins/install.test.ts`、`plugins/runtime/program.test.ts`、`apps/desktop/e2e/plugins.spec.ts`                                                                         | —                                        |
+| 分发      | `pnpm release:check`、CLI 的 `package:check`、`scripts/verify-mac-runtime.mjs`                                                                                           | 没有正式签名与公证                       |
 
 ### 方案第 11 节的完成定义
 
@@ -474,20 +474,29 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 | 所有领域完成插件迁移                       | **没有照做。** 模型、服务商、引擎、工具、MCP 都是登记制，但不是 Cordis 插件；理由见 ADR 0015。用户看到的能力没有差别 |
 | 一个工具执行实现，重复的已删除             | 成立，由检查保证                                                                                                     |
 | 一份 durable journal，演练通过，旧数据保留 | 成立                                                                                                                 |
-| 各客户端符合各自矩阵，插件从编写到卸载闭环 | 自动测试范围内成立；真实编辑器、手机与安装包未验收                                                                   |
+| 各客户端符合各自矩阵，插件从编写到卸载闭环 | 成立；VS Code 与 Mac 应用另有实机走查。Zed、JetBrains 与手机经隧道未验收                                             |
 | 限制、性能、许可、文档与质量门             | 成立；真实模型未验收                                                                                                 |
 
-### 等待决定：写了一半、从未接通的功能
+### 写了一半、从未接通的功能
 
-它们没有生产代码在用，也不是重复实现，所以没有删除。`scripts/check-architecture.mjs` 把它们单独列出。
+已按推荐处理，理由见 [ADR 0028 的补充](adr/0028-one-path.md#补充写了一半的功能)。
 
-| 功能                                           | 现状                         | 要接通还差什么                                 |
-| ---------------------------------------------- | ---------------------------- | ---------------------------------------------- |
-| 状态栏命令（`statusLine`，`StatusLineRunner`） | 设置能写，没有任何效果       | CLI 里的显示；命令要经过沙箱，现在的写法不经过 |
-| 看图（`vision/`）                              | 接口与一个 OpenAI 兼容实现   | 选定收图片的模型，并说明图片会发给谁           |
-| 插件市场（`plugins/marketplace.ts`）           | 解析、签名与吊销有代码和测试 | 一份真实的目录、签名用的密钥由谁保管           |
-| 触发器说明（`describeTrigger` 等）             | 只有测试在用                 | 在 `deepcode cron list` 里显示，写入任务时检查 |
-| `packages/shared-ui`                           | 两组颜色常量，没有人导入     | 可以整个删去，需要改 lockfile                  |
+| 功能                                 | 结果                                                                                          |
+| ------------------------------------ | --------------------------------------------------------------------------------------------- |
+| 状态栏命令（`statusLine`）           | 已接到 CLI（`harness/statusline.test.ts`、`apps/cli/src/repl-session.test.ts`）               |
+| 触发器说明与检查                     | 已接到 `deepcode cron list`、`CronList` 与调度器（`cron/index.test.ts`、`scheduler.test.ts`） |
+| 看图、插件市场、`packages/shared-ui` | 已删去                                                                                        |
+
+### 实机走查（2026-12-27）
+
+用本地的假模型，在独立的用户目录里，对真实的应用操作了一遍（[#332](https://github.com/oratis/deepcode/pull/332)）。修正后重新打包，主要几处在成品里又确认了一次；选文件的起始位置只有自动测试。
+
+| 对象                       | 结果                                                                                                                                                                                                                         |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VS Code 1.151              | **对话面板从来打不开**，已发布的 0.4.0 与 0.6.1 也一样：清单没有声明它是网页视图。修正后，对话、审批、停止、切走再回来、重开窗口后继续都正常，退出后没有残留进程                                                             |
+| 打包的 Mac 应用            | 对话、审批、改动、停止、设置、重启后继续、后台任务都正常，退出后没有残留进程。查出并修正五处：用别的服务商也要求 DeepSeek 密钥；设置页被右侧面板挤没；停止后已写出的文字在重开后丢失；选文件从“文稿”开始；输入框有两圈焦点框 |
+| 真实模型                   | 未做，需要用户的密钥与费用                                                                                                                                                                                                   |
+| Zed、JetBrains、手机经隧道 | 未做，这台电脑上没有                                                                                                                                                                                                         |
 
 ## 多代理协作（借鉴方案第 3 期，2026-12-27）
 

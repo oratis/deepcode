@@ -264,6 +264,35 @@ describe('runAgent', () => {
     await expect(pending).resolves.toMatchObject({ stopReason: 'aborted', turnsUsed: 1 });
   });
 
+  it.each([
+    { how: 'the user stopped it', stopReason: 'aborted', error: 'AbortError' },
+    { how: 'the connection broke', stopReason: 'error', error: 'Error' },
+  ])('keeps what was said of an answer when $how', async ({ stopReason, error }) => {
+    const answer = (said: string) => {
+      const provider: Provider = {
+        name: 'cut-short',
+        runTurn: ({ handlers }) => {
+          if (said) handlers?.onThinkingDelta?.('hm');
+          for (const part of said.split(/(?= )/)) handlers?.onTextDelta?.(part);
+          return Promise.reject(Object.assign(new Error('cut'), { name: error }));
+        },
+      };
+      const tools = new ToolRegistry();
+      return runAgent({
+        ...{ provider, tools, cwd },
+        systemPrompt: '',
+        userMessage: 'go',
+        model: 'm',
+      });
+    };
+    const { history, transcript, ...end } = await answer('Half an');
+    expect(end.stopReason).toBe(stopReason);
+    const kept = { role: 'assistant', content: [{ type: 'text', text: 'Half an' }] };
+    expect(history.slice(1)).toEqual([expect.objectContaining(kept)]);
+    expect(transcript.at(-1)).toEqual({ message: history[1] });
+    expect((await answer(' ')).history).toHaveLength(1);
+  });
+
   it('fails safe for a legacy caller that omits mode and permissions', async () => {
     const provider = new MockProvider([
       toolUse('writing', {

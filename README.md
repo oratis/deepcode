@@ -107,7 +107,6 @@ packages/
   kernel/        # trusted Cordis bootstrap/lifecycle adapter
   protocol/      # app-server contracts and client transport
   core/          # @deepcode/core — agent loop, providers, tools, MCP, sandbox, hooks (UI-agnostic)
-  shared-ui/     # @deepcode/shared-ui — types shared between CLI + Mac client + VS Code
 apps/
   server/        # shared runtime owner and editor/desktop sidecar
   cli/           # @oratis/deepcode — Node.js CLI (run from source)

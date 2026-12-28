@@ -18,7 +18,6 @@ do not treat the old plan's historical gaps as current defects.
 
 - `packages/core`: provider, agent loop, tools, config, sessions, sandbox,
   hooks, MCP, skills, plugins, tasks, and worktrees.
-- `packages/shared-ui`: cross-client types only.
 - `apps/cli`: interactive and headless CLI.
 - `apps/desktop`: React/Vite renderer plus the Rust/Tauri backend in
   `src-tauri`.

@@ -13,7 +13,7 @@
 //      + sandbox just like any other tool call.
 //   3. Merge each plugin's `contributes.hooks` (from manifest) into the live
 //      HookDispatcher.
-//   4. Surface plugin-contributed status lines, modes, agents as metadata so
+//   4. Surface plugin-contributed modes and agents as metadata so
 //      `/plugins` can list them. (Their actual *execution* awaits M5.2-rest.)
 
 import { promises as fs } from 'node:fs';

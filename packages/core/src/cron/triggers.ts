@@ -67,7 +67,7 @@ export function resolveTrigger(job: { schedule?: string; trigger?: TriggerSource
 export function describeTrigger(source: TriggerSource): string {
   switch (source.kind) {
     case 'cron':
-      return `cron ${source.schedule}`;
+      return source.schedule;
     case 'ics':
       return `calendar ${source.path}${source.match ? ` matching "${source.match}"` : ''}`;
     case 'file':
@@ -173,16 +173,22 @@ export async function isTriggerDue(
   return { due: false };
 }
 
-/** Structural validation for a trigger written by a user or a tool. */
+const isText = (value: unknown): boolean => typeof value === 'string' && value.trim() !== '';
+
+/** What is wrong with a trigger. The user writes them by hand, so it can be anything. */
 export function validateTrigger(source: TriggerSource): string | null {
-  switch (source.kind) {
+  switch (source?.kind) {
     case 'cron':
-      return source.schedule.trim() ? null : 'cron trigger needs a schedule';
+      return isText(source.schedule) ? null : 'cron trigger needs a schedule';
     case 'ics':
-      return source.path.trim() ? null : 'calendar trigger needs a path to an .ics file';
+      if (source.match !== undefined && typeof source.match !== 'string')
+        return '"match" of a calendar trigger has to be text';
+      return isText(source.path) ? null : 'calendar trigger needs a path to an .ics file';
     case 'file':
-      return source.paths.length > 0 ? null : 'file trigger needs at least one path';
+      return Array.isArray(source.paths) && source.paths.length > 0 && source.paths.every(isText)
+        ? null
+        : 'file trigger needs at least one path';
     default:
-      return `unknown trigger kind: ${(source as { kind: string }).kind}`;
+      return 'unknown kind of trigger, not "cron", "ics" or "file"';
   }
 }

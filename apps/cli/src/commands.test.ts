@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
@@ -323,6 +323,41 @@ describe('built-in command behavior', () => {
     expect(out).toMatch(/Uncommitted changes/);
     expect(out).toMatch(/f\.txt/);
     expect(out).toMatch(/new\.txt/);
+    await rm(repo, { recursive: true, force: true });
+  });
+
+  it('/diff starts no program that the repository names, and shows what text hides', async () => {
+    const repo = await realpath(await mkdtemp(join(tmpdir(), 'dc-diff-')));
+    const git = (...args: string[]) => exec('git', args, { cwd: repo, env: gitEnv() });
+    const trap = join(repo, 'trap.sh');
+    await writeFile(trap, `#!/bin/sh\ntouch "${repo}/sprung"\ncat "$1" 2>/dev/null || cat\n`);
+    await chmod(trap, 0o755);
+    await git('init', '-q');
+    await writeFile(join(repo, '.gitattributes'), '*.txt diff=x filter=x\n');
+    await writeFile(join(repo, 'f.txt'), 'one\n');
+    await git('add', '-A');
+    await git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init');
+    for (const key of ['diff.external', 'diff.x.textconv', 'filter.x.clean', 'core.fsmonitor'])
+      await git('config', key, trap);
+    await writeFile(join(repo, 'f.txt'), 'two\u001b[8mhidden\r\n');
+    await mkdir(join(repo, 'sub'));
+    const context = makeContext({ cwd: join(repo, 'sub') });
+    const out = (await new CommandRegistry().match('/diff')!.cmd.run([], context)).join('\n');
+    expect(out).toContain(' M f.txt');
+    expect(out).toContain('-one\n+two\\u{1b}[8mhidden');
+    await expect(stat(join(repo, 'sprung'))).rejects.toThrow('ENOENT');
+    await rm(repo, { recursive: true, force: true });
+  });
+
+  it('/diff shows what is new before the first commit', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'dc-diff-'));
+    await exec('git', ['init', '-q'], { cwd: repo, env: gitEnv() });
+    const diff = new CommandRegistry().match('/diff')!.cmd;
+    expect(await diff.run([], makeContext({ cwd: repo }))).toEqual([
+      'Working tree clean — no uncommitted changes.',
+    ]);
+    await writeFile(join(repo, 'new.txt'), 'fresh\n');
+    expect(await diff.run([], makeContext({ cwd: repo }))).toContain('  ? new.txt');
     await rm(repo, { recursive: true, force: true });
   });
 

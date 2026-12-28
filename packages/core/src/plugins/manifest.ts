@@ -35,7 +35,6 @@ export interface PluginManifest {
     hooks?: Record<string, unknown>;
     mcpServers?: Record<string, unknown>;
     agents?: string[];
-    statusLines?: Array<{ name: string; command: string }>;
     modes?: Array<{ name: string; policy: Record<string, unknown> }>;
   };
 }

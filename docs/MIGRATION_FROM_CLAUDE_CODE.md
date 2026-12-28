@@ -146,8 +146,8 @@ even if `git` is excluded. (Claude Code allows the bypass.) See
 
 Plugin manifest schema is identical. Plugins authored for Claude Code
 should load in DeepCode unmodified. The trust ladder + hash pin work
-the same way. **Difference**: DeepCode's M5.2 ships marketplace +
-ed25519 signature verification; if you want that, sign your plugins.
+the same way. **Difference**: DeepCode has no plugin marketplace. Install from a
+folder, npm or GitHub; see [plugins](plugins.md).
 
 ## MCP servers
 

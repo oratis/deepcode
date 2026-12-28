@@ -273,19 +273,7 @@ export interface DeepCodeSettings {
   voice?: VoiceConfig;
 
   // Plugins (M5)
-  plugins?: {
-    globalEnabled?: boolean;
-    allowedSources?: Array<
-      | 'official'
-      | 'verified-third-party'
-      | 'unverified-marketplace'
-      | 'direct-source'
-      | 'local-path'
-    >;
-    requireMarketplace?: boolean;
-    autoUpdate?: boolean;
-    maxPlugins?: number;
-  };
+  plugins?: { globalEnabled?: boolean };
   disabledPlugins?: string[];
 
   // Tool-level config (e.g. alwaysLoad opt-out)

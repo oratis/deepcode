@@ -401,6 +401,22 @@ describe('threadToMsgs', () => {
     ]);
   });
 
+  it('says where a turn was cut short', () => {
+    const items = [
+      { type: 'user_message', payload: { text: 'hi' } },
+      {
+        type: 'assistant_message',
+        payload: { message: { role: 'assistant', content: [{ type: 'text', text: 'Half an' }] } },
+      },
+    ];
+    const shown = (status: string) => threadToMsgs({ turns: [{ status, items }] }).slice(1);
+    expect(shown('interrupted')).toEqual([
+      expect.objectContaining({ role: 'assistant' }),
+      { role: 'system', text: 'Interrupted' },
+    ]);
+    expect(shown('completed')).toHaveLength(1);
+  });
+
   it('keeps which session a message came from', () => {
     const from = { threadId: 'a', turnId: 'b', title: 'Client', root: 'b', hop: 1 };
     const payload = { text: 'What now?', from };

@@ -131,7 +131,6 @@ packages/
   client-sdk/              # transport + capability + projection/store，非 React
   client-web/              # React plugin host、typed slots、基础 UI
   protocol/                # 现有公共协议，兼容 adapter 与未来协商版本
-  shared-ui/               # 继续仅跨端类型；不塞 React 实现
   core/                    # 兼容 facade，逐步收缩，最终只保留旧 public export adapter
 apps/
   cli/  server/  desktop/  vscode/  lsp/  web/

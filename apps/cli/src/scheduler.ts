@@ -12,8 +12,10 @@ import {
   beginCronTick,
   claimCronJob,
   describeLastRun,
+  describeSchedule,
   finishCronJob,
   installPlist,
+  jobProblem,
   launchdPlistPath,
   listCronJobs,
   describeClamp,
@@ -22,6 +24,7 @@ import {
   resolveUnattendedApproval,
   tightenSandbox,
   uninstallPlist,
+  visibleLine,
   type CronJob,
 } from '@deepcode/core';
 import { execFile } from 'node:child_process';
@@ -223,7 +226,8 @@ async function cronList(home: string, out: Writable): Promise<number> {
   }
   for (const j of jobs) {
     out.write(
-      `${j.id}  [${j.schedule}]${j.enabled ? '' : ' (disabled)'}  ${j.cwd}\n` +
+      `${j.id}  [${visibleLine(describeSchedule(j))}]${j.enabled ? '' : ' (disabled)'}  ${j.cwd}\n` +
+        (jobProblem(j) ? `    ⚠ cannot run: ${jobProblem(j)}\n` : '') +
         `    ${j.prompt.slice(0, 100)}\n` +
         (describeLastRun(j) ? `    last run: ${describeLastRun(j)}\n` : ''),
     );
@@ -244,6 +248,8 @@ async function cronStatus(home: string, out: Writable): Promise<number> {
   out.write(`Jobs: ${jobs.length} (${jobs.filter((j) => j.enabled).length} enabled)\n`);
   for (const job of jobs.filter(({ running, lastResult }) => running ?? lastResult === 'failed'))
     out.write(`  ${job.id}: ${describeLastRun(job)}\n`);
+  for (const job of jobs.filter((job) => job.enabled && jobProblem(job)))
+    out.write(`  ${job.id}: cannot run, ${jobProblem(job)}\n`);
   return 0;
 }
 

@@ -19,7 +19,9 @@ import {
   findCustomCommand,
   rememberFact,
   loadSlashCommands,
+  runStatusLine,
   settingsPaths,
+  VERSION,
   type Effort,
   type Mode,
   type AgentEvent,
@@ -426,9 +428,15 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
   /** Typed during a turn, for after it. */
   let upNext: string[] = [];
   let takesInput = false;
+  /** The next prompt is not there yet. What is typed meanwhile is for it. */
+  let preparing = false;
   let typed = 0;
   rl.on('line', (line) => {
     const text = line.trim();
+    if (preparing) {
+      if (text) upNext.push(line);
+      return;
+    }
     // An answer to a question that isn't there is not something to say.
     if (!takesInput || !text || /^(y|yes|n|no|a|always|\d)$/i.test(text)) return;
     const id = String(++typed);
@@ -438,9 +446,24 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
     output.write(`  ${palette.dim(later ? '↳ after this turn' : '↳ read after this step')}\n`);
   });
 
+  const showStatusLine = async (): Promise<void> => {
+    preparing = true;
+    try {
+      const line = await runStatusLine(ctx.settings.statusLine, {
+        ...{ session_id: ctx.sessionId, cwd: ctx.cwd, version: VERSION },
+        ...{ model: ctx.model, mode: ctx.mode, effort: ctx.effort },
+        output_style: ctx.settings.outputStyle,
+      });
+      if (line) output.write(`  ${palette.dim(line)}\n`);
+    } finally {
+      preparing = false;
+    }
+  };
+
   while (true) {
     let userInput: string;
     try {
+      if (upNext.length === 0) await showStatusLine();
       const next = upNext.shift();
       if (next !== undefined) output.write(`› ${next}\n`);
       const question = next ?? rl.question('› ');
