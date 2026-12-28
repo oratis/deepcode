@@ -1,4 +1,4 @@
-import type { ProtocolEvent, TurnSnapshot } from '@deepcode/protocol';
+import type { CompletedItemType, ProtocolEvent, TurnSnapshot } from '@deepcode/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatPanelController, type ChatPanelMessage } from './chat-panel.js';
 import { chatHtml } from './chat-html.js';
@@ -478,5 +478,124 @@ describe('chat webview security and accessible controls', () => {
     expect(html).toContain('aria-label="Message DeepCode"');
     expect(html).toContain('aria-live="polite"');
     expect(html).toContain('!event.isComposing');
+  });
+});
+
+describe('conversations', () => {
+  const at = '2026-12-01T10:00:00Z';
+  const item = (id: string, type: CompletedItemType, payload: Record<string, unknown>) => ({
+    ...{ id, threadId: 'thread-9', turnId: 'turn-9', completedAt: at },
+    ...{ type, payload },
+  });
+  const content = (...blocks: unknown[]) => ({ message: { role: 'assistant', content: blocks } });
+  const stored = (status: TurnSnapshot['status'], ...items: TurnSnapshot['items']) => ({
+    ...{ id: 'thread-9', cwd: '/work', createdAt: at, updatedAt: at },
+    turns: [{ id: 'turn-9', threadId: 'thread-9', status, startedAt: at, items }],
+  });
+
+  it('shows a stored one as it was, and goes on with it', async () => {
+    const s = setup();
+    await s.panel.open(async () =>
+      stored(
+        'completed',
+        item('a', 'user_message', { text: 'List the files' }),
+        item('b', 'assistant_message', {
+          ...content(
+            { type: 'text', text: 'Sure.' },
+            { type: 'tool_use', id: 'c1', name: 'Bash', input: { command: 'ls' } },
+            { type: 'tool_use', id: 'c2', name: 'Read', input: { file_path: 'x' } },
+          ),
+        }),
+        item('c', 'tool_result', content({ type: 'tool_result', tool_use_id: 'c1', content: 'x' })),
+        item('d', 'error', { severity: 'warning', message: 'A hook was slow' }),
+        item('e', 'error', { message: 'It broke' }),
+      ),
+    );
+    const shown = s.messages.slice(s.messages.findIndex(({ kind }) => kind === 'reset') + 1);
+    expect(
+      shown.map((message) =>
+        message.kind === 'message'
+          ? `${message.role}: ${message.text}`
+          : message.kind === 'tool'
+            ? `${message.name ?? ''} ${message.status}`
+            : message.kind,
+      ),
+    ).toEqual([
+      'thread',
+      'user: List the files',
+      'assistant: Sure.',
+      'Bash running',
+      'Read running',
+      ' completed',
+      'notice: A hook was slow',
+      'error: It broke',
+      ' unsettled',
+      'status',
+    ]);
+    expect(s.status()).toMatchObject({ status: 'ready' });
+    await s.panel.receive({ kind: 'send', text: 'And now?' });
+    expect(s.runtime.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('says what a stopped turn and one that may still run are', async () => {
+    const s = setup();
+    for (const [status, text] of [
+      ['interrupted', 'Turn interrupted'],
+      ['in_progress', 'This turn has not ended'],
+    ] as const) {
+      await s.panel.open(async () => stored(status, item('a', 'user_message', { text: 'go' })));
+      const notices = s.messages.flatMap((m) => (m.kind === 'message' ? [m.text] : []));
+      expect(notices.at(-1)).toContain(text);
+    }
+  });
+
+  it('shows the last turns of a long one', async () => {
+    const s = setup();
+    const thread = stored('completed');
+    const turns = Array.from({ length: 60 }, (_, n) => ({
+      ...thread.turns[0]!,
+      ...{ id: `t${n}`, items: [item(`i${n}`, 'user_message', { text: `Message ${n}` })] },
+    }));
+    await s.panel.open(async () => ({ ...thread, turns }));
+    const texts = s.messages.flatMap((m) => (m.kind === 'message' ? [m.text] : []));
+    expect(texts).toHaveLength(51);
+    expect(texts.slice(0, 2)).toEqual(['10 earlier turns are not shown here.', 'Message 10']);
+  });
+
+  it('sends nothing while one is read, and does not switch during a turn', async () => {
+    const s = setup();
+    let found!: (thread: null) => void;
+    const opened = s.panel.open(() => new Promise((resolve) => (found = resolve)));
+    expect(s.status()).toMatchObject({ status: 'opening' });
+    await s.panel.receive({ kind: 'send', text: 'Too early' });
+    expect(s.runtime.start).not.toHaveBeenCalled();
+    found(null);
+    await opened;
+    expect(s.messages.some(({ kind }) => kind === 'reset')).toBe(false);
+
+    await s.panel.receive({ kind: 'send', text: 'Work' });
+    const read = vi.fn();
+    await expect(s.panel.open(read)).rejects.toThrow('Stop the running turn');
+    expect(read).not.toHaveBeenCalled();
+    s.finish('turn.completed');
+    await s.panel.open(async () => 'new');
+    s.messages.length = 0;
+    await s.panel.receive({ kind: 'ready' });
+    expect(s.messages.map(({ kind }) => kind)).toEqual(['reset', 'status']);
+  });
+
+  it('stays usable, with what it showed, when one cannot be read', async () => {
+    const s = setup();
+    await s.panel.receive({ kind: 'send', text: 'Work' });
+    s.finish('turn.completed');
+    await s.panel.open(async () => {
+      throw new Error('This conversation was deleted.');
+    });
+    expect(s.status()).toMatchObject({ status: 'ready' });
+    s.messages.length = 0;
+    await s.panel.receive({ kind: 'ready' });
+    const texts = s.messages.flatMap((m) => (m.kind === 'message' ? [m.text] : []));
+    expect(texts[0]).toBe('Work');
+    expect(texts.at(-1)).toBe('This conversation was deleted.');
   });
 });

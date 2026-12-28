@@ -269,4 +269,50 @@ describe('EditorProtocolRuntime', () => {
     await runtime.close();
     expect(client.close).toHaveBeenCalledOnce();
   });
+
+  it('opens a conversation without writing to it, and claims it with the next message', async () => {
+    const client = new FakeClient();
+    const remember = vi.fn();
+    const runtime = new EditorProtocolRuntime(client, () => '/workspace', remember);
+    expect(await runtime.open('thread-1')).toMatchObject({ id: 'thread-1' });
+    expect(client.requests.map(({ method }) => method)).toEqual(['thread/read']);
+    expect(remember).toHaveBeenLastCalledWith('thread-1');
+    await runtime.start({ text: 'go on' }, () => undefined);
+    expect(client.requests.slice(1).map(({ method }) => method)).toEqual([
+      'thread/resume',
+      'turn/start',
+    ]);
+
+    runtime.startNew();
+    expect(remember).toHaveBeenLastCalledWith(undefined);
+    await runtime.start({ text: 'something else' }, () => undefined);
+    expect(client.requests.slice(3).map(({ method }) => method)).toEqual([
+      'thread/start',
+      'turn/start',
+    ]);
+  });
+
+  it('opens no conversation that is gone or of another folder', async () => {
+    const client = new FakeClient();
+    const remember = vi.fn();
+    expect(
+      await new EditorProtocolRuntime(client, () => '/elsewhere', remember).open('thread-1'),
+    ).toBeNull();
+    client.deleted = true;
+    expect(
+      await new EditorProtocolRuntime(client, () => '/workspace', remember).open('thread-1'),
+    ).toBeNull();
+    expect(remember).not.toHaveBeenCalled();
+  });
+
+  it('sends the rule along with "always"', async () => {
+    const client = new FakeClient();
+    const runtime = new EditorProtocolRuntime(client, () => '/workspace');
+    const { turnId } = await runtime.start({ text: 'go' }, () => undefined);
+    await runtime.approve(turnId, 'request-1', 'always', 'Bash(npm test)');
+    expect(client.requests.at(-1)).toMatchObject({
+      method: 'approval/respond',
+      params: { decision: 'always', rule: 'Bash(npm test)' },
+    });
+  });
 });

@@ -353,7 +353,7 @@ describe('handleMessage — protocol commands', () => {
     await execute(
       6,
       'deepcode.respondApproval',
-      { turnId: 'turn-1', requestId: 'approval-1', decision: 'allow' },
+      { turnId: 'turn-1', requestId: 'approval-1', decision: 'always', rule: 'Bash(ls)' },
       send,
     );
     await execute(
@@ -366,7 +366,10 @@ describe('handleMessage — protocol commands', () => {
     expect(client.requests.slice(-2)).toEqual([
       expect.objectContaining({
         method: 'approval/respond',
-        params: expect.objectContaining({ threadId: 'thread-1', requestId: 'approval-1' }),
+        params: {
+          ...{ threadId: 'thread-1', turnId: 'turn-1', requestId: 'approval-1' },
+          ...{ decision: 'always', rule: 'Bash(ls)' },
+        },
       }),
       expect.objectContaining({
         method: 'user-input/respond',

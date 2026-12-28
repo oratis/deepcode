@@ -33,6 +33,16 @@
         "title": "DeepCode: Open Panel"
       },
       {
+        "command": "deepcode.newConversation",
+        "title": "DeepCode: New Conversation",
+        "icon": "$(add)"
+      },
+      {
+        "command": "deepcode.openConversation",
+        "title": "DeepCode: Open Conversation…",
+        "icon": "$(history)"
+      },
+      {
         "command": "deepcode.run",
         "title": "DeepCode: Run on selection"
       },
@@ -57,6 +67,20 @@
         "title": "DeepCode: Show Configuration Diagnostics"
       }
     ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "deepcode.newConversation",
+          "when": "view == deepcode.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "deepcode.openConversation",
+          "when": "view == deepcode.chat",
+          "group": "navigation@2"
+        }
+      ]
+    },
     "configuration": {
       "title": "DeepCode",
       "properties": {

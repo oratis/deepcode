@@ -1,10 +1,12 @@
 import {
   turnIdOf,
+  type ApprovalDecision,
   type ConfigDiagnosticsResult,
   type InitializeResult,
   type ProtocolEvent,
   type ProtocolRequester,
   type ReviewFindingPayload,
+  type ThreadListEntry,
   type ThreadSnapshot,
   type TurnSnapshot,
   type WorkspaceDiffResult,
@@ -43,6 +45,8 @@ export class EditorProtocolRuntime {
   constructor(
     private readonly client: EditorProtocolClient,
     private readonly cwd: () => string,
+    /** Called with the conversation that the next message goes to. */
+    private readonly remember: (threadId: string | undefined) => void = () => undefined,
   ) {
     this.unsubscribe = client.subscribe((event) => this.route(event));
     this.unsubscribeDisconnect = client.subscribeDisconnect((error) => {
@@ -90,9 +94,46 @@ export class EditorProtocolRuntime {
     const epoch = this.connectionEpoch;
     const thread = await this.client.request('thread/resume', { threadId });
     this.assertConnectedEpoch(epoch);
-    this.threadId = thread.id;
+    this.use(thread.id);
     this.needsResume = false;
     return thread;
+  }
+
+  /** The conversations of this folder, the newest first. */
+  async conversations(): Promise<ThreadListEntry[]> {
+    const { capabilities } = await this.client.connect();
+    if (!capabilities.threadManagement)
+      throw new Error('The app-server does not support a list of conversations');
+    const cwd = this.cwd();
+    const { threads } = await this.client.request('thread/list');
+    return threads.filter((thread) => thread.cwd === cwd && thread.turnCount > 0);
+  }
+
+  /**
+   * The next message goes to this conversation. Null if it is gone, or belongs
+   * to another folder. Until that message nothing is written: a turn may run in
+   * it in another client.
+   */
+  async open(threadId: string): Promise<ThreadSnapshot | null> {
+    await this.client.connect();
+    const epoch = this.connectionEpoch;
+    const thread = await this.client.request('thread/read', { threadId });
+    this.assertConnectedEpoch(epoch);
+    if (thread?.cwd !== this.cwd()) return null;
+    this.use(thread.id);
+    this.needsResume = true;
+    return thread;
+  }
+
+  /** The next message begins a conversation. */
+  startNew(): void {
+    this.use(undefined);
+    this.needsResume = false;
+  }
+
+  private use(threadId: string | undefined): void {
+    this.threadId = threadId;
+    this.remember(threadId);
   }
 
   async read(threadId: string): Promise<ThreadSnapshot | null> {
@@ -177,9 +218,11 @@ export class EditorProtocolRuntime {
   async approve(
     turnId: string,
     requestId: string,
-    decision: 'allow' | 'deny' | 'always',
+    decision: ApprovalDecision,
+    /** The one of the request, which `always` needs. */
+    rule?: string,
   ): Promise<{ accepted: boolean }> {
-    const params = { ...this.interaction(turnId), requestId, decision };
+    const params = { ...this.interaction(turnId), requestId, decision, rule };
     return this.client.request('approval/respond', params);
   }
 
@@ -204,7 +247,7 @@ export class EditorProtocolRuntime {
     if (threadId && (threadId !== this.threadId || this.needsResume)) {
       const thread = await this.client.request('thread/resume', { threadId });
       this.assertConnectedEpoch(epoch);
-      this.threadId = thread.id;
+      this.use(thread.id);
       this.needsResume = false;
       return thread;
     }
@@ -215,7 +258,7 @@ export class EditorProtocolRuntime {
     }
     const thread = await this.client.request('thread/start', { cwd: this.cwd() });
     this.assertConnectedEpoch(epoch);
-    this.threadId = thread.id;
+    this.use(thread.id);
     return thread;
   }
 

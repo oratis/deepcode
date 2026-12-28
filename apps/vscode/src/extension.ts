@@ -14,11 +14,13 @@ import { EditorAppServerClient } from './editor-client.js';
 import { ChatPanelController } from './chat-panel.js';
 import { chatHtml } from './chat-html.js';
 import { formatConfigDiagnostics } from './diagnostics.js';
-import { plainText } from './plain-text.js';
+import { approvalPrompt, plainText } from './plain-text.js';
 import { explicitConfigValue } from './settings.js';
 import { formatWorkspaceDiffForReview } from './workspace-diff.js';
 
 type V = typeof import('vscode');
+
+const LAST_CONVERSATION = 'deepcode.lastConversation';
 
 let activeRuntime: EditorProtocolRuntime | undefined;
 const latestReviewFindings = new Map<string, ReviewFindingPayload>();
@@ -33,15 +35,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       new SpawnedAppServerConnection({ command: process.execPath, args: [appServer] }),
     ),
     () => workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd(),
+    (threadId) => void context.workspaceState.update(LAST_CONVERSATION, threadId),
   );
   activeRuntime = runtime;
-  const chatView = new ChatViewProvider(vscodeMod, runtime);
+  const chatView = new ChatViewProvider(
+    vscodeMod,
+    runtime,
+    context.workspaceState.get<string>(LAST_CONVERSATION),
+  );
 
   context.subscriptions.push(
     chatView,
     commands.registerCommand('deepcode.openPanel', () => {
       void commands.executeCommand('workbench.view.extension.deepcode');
     }),
+    commands.registerCommand('deepcode.newConversation', () => chatView.startNew()),
+    commands.registerCommand('deepcode.openConversation', () => chatView.choose()),
     commands.registerCommand('deepcode.run', async () => {
       const editor = window.activeTextEditor;
       if (!editor) {
@@ -266,15 +275,16 @@ async function respondToInteraction(
   runtime: EditorProtocolRuntime,
 ): Promise<void> {
   if (event.type === 'approval.requested') {
+    const { message, rule } = approvalPrompt(event);
     const choice = await vscodeMod.window.showWarningMessage(
-      plainText(`${event.toolName}: ${event.reason}`),
+      message,
       'Allow once',
       'Deny',
-      'Always allow',
+      ...(rule ? ['Always allow'] : []),
     );
     const decision =
       choice === 'Always allow' ? 'always' : choice === 'Allow once' ? 'allow' : 'deny';
-    await runtime.approve(event.turnId, event.requestId, decision);
+    await runtime.approve(event.turnId, event.requestId, decision, rule);
   } else if (event.type === 'user-input.requested') {
     const answer = event.options.length
       ? await vscodeMod.window.showQuickPick(
@@ -311,7 +321,11 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
   private readonly panel: ChatPanelController;
 
-  constructor(vscodeMod: V, runtime: EditorProtocolRuntime) {
+  constructor(
+    private readonly vscodeMod: V,
+    private readonly runtime: EditorProtocolRuntime,
+    private last: string | undefined,
+  ) {
     this.panel = new ChatPanelController(
       runtime,
       (message) => {
@@ -326,6 +340,48 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     this.panel.dispose();
   }
 
+  /** For the commands: the panel says itself what went wrong while reading. */
+  private async open(read: Parameters<ChatPanelController['open']>[0]): Promise<void> {
+    this.last = undefined;
+    void this.vscodeMod.commands.executeCommand('workbench.view.extension.deepcode');
+    await this.panel.open(read).catch((error: Error) => {
+      void this.vscodeMod.window.showInformationMessage(`DeepCode: ${error.message}`);
+    });
+  }
+
+  startNew(): Promise<void> {
+    return this.open(async () => {
+      this.runtime.startNew();
+      return 'new';
+    });
+  }
+
+  async choose(): Promise<void> {
+    const { window } = this.vscodeMod;
+    try {
+      const threads = await this.runtime.conversations();
+      if (threads.length === 0) {
+        void window.showInformationMessage('DeepCode: no conversations in this folder yet.');
+        return;
+      }
+      const chosen = await window.showQuickPick(
+        threads.map(({ id, title, updatedAt }) => ({
+          ...{ id, label: title ?? 'Untitled' },
+          description: new Date(updatedAt).toLocaleString(),
+        })),
+        { placeHolder: 'Open a conversation', matchOnDescription: true },
+      );
+      if (!chosen) return;
+      await this.open(async () => {
+        const thread = await this.runtime.open(chosen.id);
+        if (!thread) throw new Error('This conversation was deleted.');
+        return thread;
+      });
+    } catch (error) {
+      void window.showErrorMessage(plainText(`DeepCode: ${(error as Error).message}`));
+    }
+  }
+
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
     view.webview.options = { enableScripts: true, localResourceRoots: [] };
@@ -337,6 +393,10 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       if (this.view === view) this.view = undefined;
     });
     view.webview.html = chatHtml();
+    // After a reload of the window the panel goes on where it was.
+    const { last } = this;
+    this.last = undefined;
+    if (last && !this.panel.busy) void this.panel.open(() => this.runtime.open(last));
   }
 }
 

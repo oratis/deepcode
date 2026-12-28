@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`deepcode web`**: your sessions in a browser on this computer. Start turns, allow or deny what DeepCode asks for, answer its questions, and stop it, in one window or several. See [DeepCode in a browser](docs/web.md).
 - **`deepcode acp`**: DeepCode as an agent inside Zed, the JetBrains IDEs and other editors with the Agent Client Protocol. You see its edits and commands there, approve them, and can go on with a session from the terminal or the desktop app. See [how to set it up](docs/acp.md).
 - **An SDK in the npm package**: `import { DeepCode } from '@oratis/deepcode/sdk'` runs turns from your own program, with their events, their result, and your function deciding what they may do. Without one, the answer is no. See [the guide](docs/sdk.md).
+- VS Code: the panel goes on with its conversation after the window was reloaded. **Open Conversation** lists those of the folder, also from the CLI and the desktop app, and **New Conversation** begins another one.
 - **Use any server with an OpenAI-compatible endpoint**: a gateway of your company, OpenRouter, or Ollama and LM Studio on your own computer. Add it under **Settings → Models** in the desktop app, or under `providers` in the settings. It gets its own key and never the one of DeepSeek. See [your own providers](docs/multi-model.md#自己的服务商).
 - `/model` without a name lists the models of each provider.
 - `deepseek-flash` in the model lists. See [models and thinking](docs/multi-model.md#deepseek).
@@ -71,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Always allow** in VS Code allowed a call only once. It now shows the rule and stores it, and is not offered for calls that can't be allowed for good. `deepcode.respondApproval` of the language server takes `rule`.
 - In VS Code and the language server, a request failed when the conversation had been deleted in another client. It now goes on in a new one.
 - A message for a turn that had just ended with an error was accepted, and nobody read it. The client is now told that it came too late.
 - **Sub-agents of your own (`.deepcode/agents`) did not work in the installed CLI, the desktop app and the editor extension**, and there the model was not told today's date, the working directory, open to-dos or files that changed outside of the conversation. The code for both was not in the packages.
