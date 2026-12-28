@@ -108,7 +108,7 @@ it('leaves no text on a screen out of the dictionary', () => {
   );
   expect(files.length).toBeGreaterThan(30);
   // Examples of what to type.
-  const examples = [/^Onboarding\.tsx:\d+ (sk-\.\.\.|https:)/];
+  const examples = [/^Onboarding\.tsx:\d+ (sk-\.\.\.|https:)/, /^Plugins\.tsx:\d+ gh:/];
   expect(
     files.flatMap(untranslated).filter((text) => !examples.some((example) => example.test(text))),
   ).toEqual([]);

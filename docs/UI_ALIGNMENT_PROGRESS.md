@@ -35,7 +35,7 @@ CLI 的 [render.ts](../apps/cli/src/render.ts) 已有工具目标摘要、输出
 - 工具卡箭头展开详情；失败输出保留末尾诊断，**Show full output** 展示客户端已收到的完整文本。它不是服务器 spill/artifact 下载功能。
 - **Allow once** 只处理当前请求。旧按钮曾写着“本会话 always allow”，实际会写全局 permissions.allow；本轮移除该误导动作。持久规则继续通过 **Settings → Permissions** 管理，不在本轮删除既有规则。
 - **Stop / ⌘.** 后保持 Cancelling，不能将中断请求的响应当成进程已经停止。失败时可重试；不自动重放可能已产生副作用的工具。
-- 插件安装使用 `deepcode plugins install <spec>`；桌面显示已安装信息与配置偏好，实际加载仍受信任和 host 检查约束。
+- 插件在 **Settings → Plugins** 或用 `deepcode plugins install <spec>` 安装，两处都先列出它做什么（[ADR 0019](adr/0019-plugin-installation.md)）。
 
 ## 安全、迁移与兼容边界
 

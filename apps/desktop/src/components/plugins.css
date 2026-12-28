@@ -1,0 +1,114 @@
+/* Settings → Plugins */
+.plugin-find {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.plugin-find input {
+  flex: 1 1 260px;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--text-0);
+  font: inherit;
+  font-size: 13px;
+}
+.plugin-hint {
+  margin: 0 0 12px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.plugin-note {
+  margin: 12px 0 0;
+  color: var(--text-1);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.plugin-note.error {
+  color: var(--error-ink);
+}
+.plugin-review {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.plugin-review > * {
+  margin: 0;
+}
+.plugin-review h3,
+.plugin-review h4 {
+  margin: 0;
+  color: var(--text-0);
+  font-size: 14px;
+}
+.plugin-review h4 {
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+.plugin-review .warn,
+.plugin-abilities .warn {
+  color: var(--warn-ink);
+}
+.plugin-abilities {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.plugin-abilities li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+}
+.plugin-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.plugin-list > li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  overflow-wrap: anywhere;
+}
+.plugin-list > li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.plugin-list p {
+  margin: 0;
+}
+.plugin-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.plugin-title b {
+  color: var(--text-0);
+  font-size: 13px;
+}
+.plugin-title label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.plugin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.plugin-actions button {
+  padding: 4px 10px;
+  font-size: 12px;
+}

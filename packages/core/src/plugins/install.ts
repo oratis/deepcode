@@ -15,6 +15,7 @@ import { promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { processAlive, withLock } from '../process-lock.js';
+import { programPath } from '../util/program-path.js';
 import { git } from '../workspaces/git.js';
 import {
   hashFiles,
@@ -56,6 +57,19 @@ export interface PluginInstallOptions {
   signal?: AbortSignal;
 }
 
+/** What deserves a second look. */
+export interface PluginWarning {
+  /**
+   * About the files under this name: `changed` since they were approved,
+   * `unapproved`, or `here`, which are those that are being looked at. About the
+   * new ones: `older`, `different` ones of the same version, or `elsewhere` from.
+   */
+  kind: 'changed' | 'unapproved' | 'here' | 'older' | 'different' | 'elsewhere';
+  /** The installed version, or where it came from. */
+  value?: string;
+  text: string;
+}
+
 /** A plugin that was fetched and looked at, but is not installed. */
 export interface PluginCandidate {
   manifest: PluginManifest;
@@ -68,8 +82,7 @@ export interface PluginCandidate {
   added: PluginPermission[];
   /** What only the installed version can do. */
   removed: PluginPermission[];
-  /** What deserves a second look, in plain words. */
-  warnings: string[];
+  warnings: PluginWarning[];
   /** Put it in place. Fails if anything changed since it was looked at. */
   install(): Promise<InstalledPlugin>;
   /** Remove what was fetched. Does nothing after `install`. */
@@ -100,6 +113,9 @@ export async function preparePlugin(
     const permissions = await readPermissions(files, manifest);
     const before = await installedNow(root, home, directory, manifest.name);
     const { source } = fetched;
+    // The user approves what became of the installed files. They still came from
+    // where they came from, which is where an update has to look.
+    const here = source === join(root, manifest.name);
 
     return {
       ...{ manifest, source, permissions, discard },
@@ -113,7 +129,7 @@ export async function preparePlugin(
       }),
       added: missingPermissions(permissions, before.permissions ?? []),
       removed: missingPermissions(before.permissions ?? [], permissions),
-      warnings: warningsFor(manifest, hashes.integrity, source, before),
+      warnings: warningsFor(manifest, hashes.integrity, here ? undefined : source, before),
       install: () =>
         withLock(join(root, '.lock'), async () => {
           options.signal?.throwIfAborted();
@@ -130,7 +146,7 @@ export async function preparePlugin(
             ...{ version: manifest.version, installedAt: new Date().toISOString() },
             ...hashes,
             trustedBy: options.trustedBy ?? 'user',
-            ...{ permissions, source },
+            ...{ permissions, source: here ? now.trust?.source : source },
             // Only files the user approved are worth going back to.
             ...(now.intact && { previous: last }),
           };
@@ -208,15 +224,6 @@ export async function uninstallPlugin(
     await fs.rm(join(root, '.previous', name), { recursive: true, force: true });
     return existed || known;
   });
-}
-
-/** Where the installed version came from; nothing for one from an older DeepCode. */
-export async function pluginSource(
-  name: string,
-  { home = homedir(), directory }: Pick<PluginInstallOptions, 'home' | 'directory'> = {},
-): Promise<{ known: boolean; source?: string }> {
-  const trust = entryOf(await loadTrustState(home, directory), name);
-  return { known: trust !== undefined, source: trust?.source };
 }
 
 // ── The same without looking at it first, for programs that install their own ──
@@ -319,10 +326,17 @@ function runCommand(
   signal?: AbortSignal,
 ): Promise<void> {
   return new Promise((done, reject) => {
-    const child = spawn(command, args, { cwd, signal, stdio: ['ignore', 'ignore', 'pipe'] });
+    const env = { ...process.env, PATH: programPath() };
+    const child = spawn(command, args, { cwd, env, signal, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk).slice(-2_000)));
-    child.on('error', reject);
+    child.on('error', (error: NodeJS.ErrnoException) =>
+      reject(
+        error.code === 'ENOENT'
+          ? new Error(`This needs ${command}, and it is not installed.`, { cause: error })
+          : error,
+      ),
+    );
     child.on('close', (code) => {
       if (code === 0) done();
       else reject(new Error(`${command} ${args[0]} exited ${code}: ${stderr.trim()}`));
@@ -457,23 +471,39 @@ async function installedNow(
 function warningsFor(
   { version }: PluginManifest,
   integrity: string,
-  source: string,
+  /** Undefined for the installed files themselves. */
+  source: string | undefined,
   { trust, present, intact }: Installed,
-): string[] {
-  const warnings: string[] = [];
-  if (present && !intact)
-    warnings.push(
-      trust
-        ? 'The installed files are not the ones you approved. They will be replaced.'
-        : 'There are files under this name that nobody approved. They will be replaced.',
-    );
+): PluginWarning[] {
+  const warnings: PluginWarning[] = [];
+  const add = (kind: PluginWarning['kind'], text: string, value?: string) =>
+    void warnings.push({ kind, text, ...(value && { value }) });
+  if (source === undefined) {
+    if (!intact)
+      add('here', 'These are the files under this name as they are now. Nobody approved them yet.');
+    return warnings;
+  }
+  if (present && !intact) {
+    if (trust)
+      add('changed', 'The installed files are not the ones you approved. They will be replaced.');
+    else
+      add(
+        'unapproved',
+        'There are files under this name that nobody approved. They will be replaced.',
+      );
+  }
   if (!trust) return warnings;
   const order = compareVersions(version, trust.version);
-  if (order < 0) warnings.push(`This is older than the installed version ${trust.version}.`);
+  if (order < 0)
+    add('older', `This is older than the installed version ${trust.version}.`, trust.version);
   if (order === 0 && trust.integrity && trust.integrity !== integrity)
-    warnings.push(`Its files differ from the installed ones, although both are ${version}.`);
+    add(
+      'different',
+      `Its files differ from the installed ones, although both are ${version}.`,
+      version,
+    );
   if (trust.source !== undefined && origin(trust.source) !== origin(source))
-    warnings.push(`The installed version came from ${trust.source}.`);
+    add('elsewhere', `The installed version came from ${trust.source}.`, trust.source);
   return warnings;
 }
 

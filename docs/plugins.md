@@ -35,6 +35,8 @@ DeepCode reads this list from the files of the plugin, by the same rules by whic
 | Starts or contacts a tool server, outside the sandbox                          | An [MCP server](mcp.md). It is a program with the same rights as you, so this is the line to look at most closely. |
 | Adds the skill, agent or command                                               | Text that the model reads. It can influence what the agent does, within your permission rules.                     |
 
+In the desktop app, open **Settings → Plugins**. Enter the same address or choose a folder, and press **Look at it**. You get the same list, with **Install** or **Cancel** under it.
+
 In a script there is nobody to ask, so nothing is installed. Add `--yes` if you have looked at the plugin before.
 
 ## Update, go back, remove
@@ -50,11 +52,12 @@ deepcode plugins uninstall word-tools
 - A new version replaces the old one as a whole. If it is interrupted, you have the old version, the new one, or none that loads. Never a mix.
 - **Rollback** goes back to the version before, once. Doing it again goes forward.
 - **Uninstall** removes the approval and the files of both versions.
-- To switch a plugin off without removing it, use **Settings → Plugins** in the desktop app, or put its name in `disabledPlugins` in `~/.deepcode/settings.json`.
+- The desktop app has a button for each of these under **Settings → Plugins**. `deepcode web` and editors use your plugins, but cannot install any.
+- To switch a plugin off without removing it, use the switch in the desktop app, or put its name in `disabledPlugins` in `~/.deepcode/settings.json`.
 
 Changes count from the next session of the CLI, and from the next message elsewhere.
 
-If a file of an installed plugin changes, DeepCode does not load the plugin any more, and says so. Install it again to approve the files as they are.
+If a file of an installed plugin changes, DeepCode does not load the plugin any more, and says so. To approve the files as they are, install the plugin from its own folder, `~/.deepcode/plugins/<name>`, or press **Look at its files** in the desktop app. Updates still come from where the plugin came from.
 
 ## Write one
 

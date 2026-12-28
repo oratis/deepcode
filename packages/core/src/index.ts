@@ -425,8 +425,9 @@ export {
   installFromGithub,
   installFromNpm,
   installFromSpec,
+  listPlugins,
   preparePlugin,
-  pluginSource,
+  preparePluginUpdate,
   rollbackPlugin,
   uninstallPlugin,
   isPluginName,
@@ -586,6 +587,7 @@ export {
 
 // Scrubbed environment for spawning `git` against an explicit cwd (strips
 // inherited GIT_* so a leaked GIT_DIR can't redirect the call).
+export { visible, visibleLine } from './util/visible.js';
 export { gitSpawnEnv } from './util/git-env.js';
 export { computeLineDiff, hasChanges, type DiffLine } from './util/diff.js';
 

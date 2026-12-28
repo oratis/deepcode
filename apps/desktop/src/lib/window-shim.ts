@@ -28,6 +28,7 @@ import {
   listWorkspaces,
   protocolThreadActivity,
   reconnectMcpServer,
+  requestPlugins,
   requestRewind,
   resumeProtocolThread,
   startProtocolTurn,
@@ -36,7 +37,6 @@ import {
 import {
   credentialStatus,
   getAppInfo,
-  listPlugins,
   listSessions,
   listSkills,
   loadSettingsFile,
@@ -178,17 +178,14 @@ export function installTauriShim(): void {
     },
     usage: getUsageSummary,
     plugins: {
-      async list() {
-        // Reads ~/.deepcode/plugins via the list_plugins Rust command (the
-        // renderer can't run core's node:fs discoverPlugins).
-        return listPlugins();
+      list: () => requestPlugins('plugins/list', {}),
+      inspect: (params) => requestPlugins('plugins/inspect', params),
+      install: (params) => requestPlugins('plugins/install', params),
+      async discard() {
+        await requestPlugins('plugins/discard', {});
       },
-      async install() {
-        return { name: '', version: '' };
-      },
-      async setEnabled() {
-        return false;
-      },
+      rollback: (params) => requestPlugins('plugins/rollback', params),
+      uninstall: (params) => requestPlugins('plugins/uninstall', params),
     },
     mcp: {
       async list(params) {

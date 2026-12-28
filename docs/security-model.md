@@ -365,7 +365,8 @@ See [Plugins](plugins.md) and [ADR 0019](adr/0019-plugin-installation.md).
 - **Approval of what it does** — installing shows the program, its possible requests, every hook
   command, every tool server and every skill, read from the files and not from what the plugin says.
   An update shows the difference. Outside a terminal nothing is installed without `--yes`. Install
-  scripts of npm packages never run.
+  scripts of npm packages never run. The desktop app asks in the same way: its app-server installs only
+  what it showed last, by an id. No other client can install over the protocol.
 - **The files as approved** — a SHA-256 over all files; if they differ, the plugin is not loaded and
   that is reported. A version is replaced as a whole.
 - **A process of its own in an OS sandbox** — a plugin's program reads its own folder and has a

@@ -13,6 +13,7 @@ export {
   trustFilePath,
   type PluginManifest,
   type InstalledPlugin,
+  type PluginIssue,
   type PluginTrust,
   type TrustState,
   type DiscoverOptions,
@@ -53,15 +54,17 @@ export {
   installFromNpm,
   installFromSpec,
   installLocal,
-  pluginSource,
   preparePlugin,
   rollbackPlugin,
   uninstallPlugin,
   type InstallOptions,
   type PluginCandidate,
   type PluginInstallOptions,
+  type PluginWarning,
   type RemoteInstallOpts,
 } from './install.js';
+
+export { listPlugins, preparePluginUpdate, type ListedPlugin } from './installed.js';
 
 export {
   describePermission,

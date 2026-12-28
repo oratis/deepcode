@@ -4,7 +4,7 @@
 - 状态：**Accepted，已实施**
 - 方案：[Harness 改造方案](../HARNESS_TRANSFORMATION_PLAN.md) H12、[运行时契约](../design/harness-runtime-v2.md) §6.3
 - 依赖：[ADR 0003](0003-plugin-composed-harness.md) 的双层插件，[插件安全模型](../design/plugin-security.md)
-- 代码：`packages/core/src/plugins/install.ts`、`permissions.ts`、`manifest.ts`、`apps/cli/src/plugins-cmd.ts`
+- 代码：`packages/core/src/plugins/install.ts`、`installed.ts`、`permissions.ts`、`manifest.ts`、`apps/cli/src/plugins-cmd.ts`、`apps/server/src/plugin-requests.ts`、`apps/desktop/src/screens/Plugins.tsx`
 - 用户文档：[Plugins](../plugins.md)
 
 ## 背景
@@ -27,6 +27,8 @@
 5. **记录批准的内容。** `plugins-trust.json` 增加完整的 SHA-256（带长度，原来的写法可以让一个文件看起来像两个）、批准过的能力、来源和上一版本。原有字段照写，旧版本的 DeepCode 仍能读取和校验。
 6. **没有人可问就不装。** 不在终端里时需要 `--yes`。这改变了脚本里的行为，写进了变更日志。
 7. **插件不自动更新。** `plugins update` 按记录的来源重新走一遍同样的流程。
+8. **桌面端走同一条路，分两次请求。** `plugins/inspect` 取到暂存区并返回能做什么和一个编号，`plugins/install` 只接受这个编号，不接受地址。所以界面上看到的就是装进去的，两次请求之间地址指向的内容变了也不影响。服务端同一时刻只留一个候选；取消、再看另一个或关闭都会停止下载并删掉它。插件写的文字在服务端转义不可见字符。
+9. **只有桌面端的宿主提供 `plugins/*`。** 能装插件就能决定这台电脑上运行什么。网页（[ADR 0016](0016-web-host.md)）的令牌、编辑器和 ACP 客户端都得不到这组方法，也不会在能力里看到它。桌面端的界面本来就能写设置里的 hook，这里没有给它新的权力。
 
 ## 备选
 
@@ -41,10 +43,11 @@
 
 - 插件带来的 MCP 服务器在沙箱外运行，权限与用户相同。安装时单独写明，没有另加隔离。
 - 市场（`marketplace.ts` 的签名与撤销列表）仍没有接到安装流程，因为目前没有这样的市场。
-- 桌面端暂时只能开关插件，安装在终端里进行。
+- 桌面端获取 npm 包需要电脑上有 `npm`；GitHub 需要 Git。应用不自带它们，找不到时直接说明。
 
 ## 迁移与回滚
 
 - 已装的插件不需要处理。第一次更新时按现有文件推出原来的能力，再显示差异。
 - 脚本里的 `deepcode plugins install <spec>` 需要加上 `--yes`。
+- 桌面端原来由 Rust 命令 `list_plugins` 自己读插件目录，它不核对文件，会把不会加载的插件列为启用。它已删除，列表与 CLI 用同一份 `listPlugins`。
 - 要退回：还原本次提交。已装的插件继续可用，`.previous` 和 `.staging` 可以直接删除。

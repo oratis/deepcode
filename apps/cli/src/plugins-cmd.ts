@@ -8,19 +8,19 @@ import { createInterface } from 'node:readline/promises';
 import type { Writable } from 'node:stream';
 import {
   describePermission,
-  discoverPlugins,
+  listPlugins,
   loadSettings,
-  loadTrustState,
-  pluginSource,
   preparePlugin,
+  preparePluginUpdate,
   rollbackPlugin,
   uninstallPlugin,
   VERSION,
+  visible,
+  visibleLine,
   type PluginCandidate,
   type PluginPermission,
 } from '@deepcode/core';
 import { newPlugin, tryPlugin } from './plugin-dev.js';
-import { visible, visibleLine } from './visible.js';
 
 export interface PluginsCmdDeps {
   cwd: string;
@@ -96,22 +96,12 @@ export async function runPluginsCommand(args: string[], deps: PluginsCmdDeps): P
     return failed({ new: 'New', rollback: 'Rollback' }[command] ?? 'Uninstall', error);
   }
 
-  let spec = target!;
-  if (command === 'update') {
-    const { known: installed, source } = await pluginSource(target!, { home });
-    if (!source) {
-      const why = installed
-        ? 'It is not known where it came from. Install it again from there: deepcode plugins install <spec>'
-        : `No plugin named "${visibleLine(target!)}".`;
-      return failed('Update', new Error(why));
-    }
-    spec = source;
-  }
-  if (command === 'test') spec = resolve(deps.cwd, spec);
+  const spec = command === 'test' ? resolve(deps.cwd, target!) : target!;
   const what = { inspect: 'Inspect', install: 'Install', update: 'Update', test: 'Test' }[command]!;
   let candidate: PluginCandidate;
   try {
-    candidate = await preparePlugin(spec, { home, cwd: deps.cwd, version: VERSION });
+    const prepare = command === 'update' ? preparePluginUpdate : preparePlugin;
+    candidate = await prepare(spec, { home, cwd: deps.cwd, version: VERSION });
   } catch (error) {
     return failed(what, error);
   }
@@ -133,8 +123,6 @@ export async function runPluginsCommand(args: string[], deps: PluginsCmdDeps): P
         out.write(`✓ Its program loads${said && ` and has the tools: ${said}`}\n`);
       return 0;
     }
-    if (command === 'update' && manifest.name !== target)
-      throw new Error(`What is there now is another plugin, "${manifest.name}".`);
     if (installed?.integrity === integrity) {
       out.write(`${manifest.name} ${installed.version} is already installed. Nothing to do.\n`);
       return 0;
@@ -199,7 +187,7 @@ function describe(candidate: PluginCandidate, everything = false): string {
     listing('New since the installed version:', '+', added);
     listing('No longer in it:', '-', removed);
   }
-  lines.push(...warnings.map((warning) => `⚠ ${warning}`));
+  lines.push(...warnings.map(({ text }) => `⚠ ${text}`));
   return lines.map((line) => `${visibleLine(line)}\n`).join('');
 }
 
@@ -213,23 +201,13 @@ async function list(deps: PluginsCmdDeps, json: boolean, out: Writable): Promise
   const { cwd, home = homedir() } = deps;
   const settings = await loadSettings({ cwd, home });
   const disabled = new Set(settings.merged.disabledPlugins ?? []);
-  // discoverPlugins only returns trusted + hash-matched plugins (what the agent
-  // actually loads); everything else on disk surfaces in hashMismatches.
-  const { plugins, hashMismatches: issues } = await discoverPlugins({ home });
-  const { plugins: trust } = await loadTrustState(home);
-  const rows = plugins.map(({ manifest, path }) => ({
-    name: manifest.name,
-    version: manifest.version,
-    description: manifest.description,
+  const listed = await listPlugins({ home });
+  const rows = listed.plugins.map(({ manifest, path, source, previous }) => ({
+    ...{ name: manifest.name, version: manifest.version, description: manifest.description },
     enabled: !disabled.has(manifest.name),
-    path,
-    source: trust[manifest.name]?.source,
-    previous: trust[manifest.name]?.previous?.version,
+    ...{ path, source, previous },
   }));
-  const found = new Set([...rows.map(({ name }) => name), ...issues.map((i) => i.split(':')[0]!)]);
-  for (const name of Object.keys(trust))
-    if (!found.has(name))
-      issues.push(`${name}: its files are missing; install it again, or uninstall it`);
+  const issues = listed.issues.map(({ name, text }) => `${name}: ${text}`);
   if (json) {
     out.write(JSON.stringify({ plugins: rows, issues }, null, 2) + '\n');
     return 0;

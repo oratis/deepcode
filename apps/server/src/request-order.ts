@@ -9,19 +9,19 @@ export class RequestOrder {
   /** The last request of each thread whose interrupted turn is still ending. */
   private readonly settling = new Map<unknown, Promise<unknown>>();
 
-  /** Everything but workspaces and changes, which nobody has to wait for. */
+  /** Everything but workspaces, changes and plugins, which nobody has to wait for. */
   async settled(): Promise<void> {
     await this.tail;
     await Promise.all(this.settling.values());
   }
 
   run<T>(request: ProtocolRequest, work: () => Promise<T>): Promise<T> {
-    // A checkout, a push and the end of an interrupted turn can take a while.
+    // A checkout, a push, a download and the end of an interrupted turn can take a while.
     // Other sessions must not wait behind them.
     const threadId = request.params?.threadId;
     const earlier = this.settling.get(threadId);
     const before = this.tail;
-    if (/^(?:workspaces|changes)\//.test(request.method)) return before.then(work);
+    if (/^(?:workspaces|changes|plugins)\//.test(request.method)) return before.then(work);
     if (!earlier && request.method !== 'turn/interrupt') {
       const task = before.then(work);
       this.tail = task.catch(() => undefined);

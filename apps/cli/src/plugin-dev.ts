@@ -18,10 +18,10 @@ import {
   ToolExecutionService,
   ToolRegistry,
   VERSION,
+  visibleLine,
   type PluginManifest,
 } from '@deepcode/core';
 import { TrustStore } from './trust.js';
-import { visibleLine } from './visible.js';
 
 const INDEX = `/** @type {import('@oratis/deepcode/plugin').Plugin} */
 export default {

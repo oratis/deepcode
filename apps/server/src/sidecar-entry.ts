@@ -5,6 +5,7 @@ import { ChangeManager, runtimePayments, WorkspaceManager } from '@deepcode/core
 
 import { AttentionQueue } from './attention.js';
 import { ChangeRequests } from './change-requests.js';
+import { PluginRequests } from './plugin-requests.js';
 import { RewindRequests } from './rewind-requests.js';
 import { runAppServer } from './run.js';
 import { SessionShells } from './session-shells.js';
@@ -23,6 +24,7 @@ runAppServer({
   changes: new ChangeRequests(new ChangeManager(home)),
   rewind: RewindRequests,
   shells: SessionShells,
+  plugins: new PluginRequests(home),
   attention: AttentionQueue,
   usage: usageSummary,
   payments: runtimePayments,

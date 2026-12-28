@@ -20,8 +20,12 @@ import {
   saveTrustState,
   type PluginManifest,
 } from './manifest.js';
+import { listPlugins, preparePluginUpdate } from './installed.js';
 import { describePermission } from './permissions.js';
+import { programPath } from '../util/program-path.js';
 import { compareVersions, inVersionRange } from './versions.js';
+
+vi.mock('../util/program-path.js', { spy: true });
 
 const TOOL = { name: 'look', description: 'Looks.' };
 
@@ -134,11 +138,74 @@ describe('installing a plugin', () => {
     await installFromSpec(source, { home });
     await fs.writeFile(join(plugins, 'demo', 'index.js'), 'evil()');
     const candidate = await preparePlugin(source, { home });
-    expect(candidate.warnings).toEqual([expect.stringContaining('not the ones you approved')]);
+    expect(candidate.warnings).toMatchObject([{ kind: 'changed' }]);
     await candidate.install();
     expect(await loaded()).toEqual(['demo@1.0.0']);
     await expect(rollbackPlugin('demo', { home })).rejects.toThrow('no earlier version');
     expect(await left(join(plugins, '.previous'))).toEqual([]);
+  });
+
+  it('approves what became of the installed files, and still knows where they came from', async () => {
+    await write({});
+    await installFromSpec(source, { home });
+    const path = join(plugins, 'demo');
+    await fs.writeFile(join(path, 'index.js'), 'mine()');
+    expect(await listPlugins({ home })).toMatchObject({
+      plugins: [],
+      issues: [{ name: 'demo', kind: 'changed', path, text: expect.stringMatching(/^hash drift/) }],
+    });
+    const candidate = await preparePlugin(path, { home });
+    expect(candidate.warnings).toMatchObject([{ kind: 'here' }]);
+    expect(candidate.added.map(({ value }) => value)).toContain('index.js');
+    await candidate.install();
+    expect(await listPlugins({ home })).toMatchObject({
+      plugins: [{ manifest: { name: 'demo' }, source }],
+      issues: [],
+    });
+    const again = await preparePlugin(path, { home });
+    expect(again.warnings).toEqual([]);
+    await again.discard();
+  });
+
+  it('lists what is there, with what is not loaded and why', async () => {
+    expect(await listPlugins({ home })).toEqual({ plugins: [], issues: [] });
+    for (const version of ['1.0.0', '2.0.0']) {
+      await write({ version }, { 'agents/a.md': '' });
+      await installFromSpec(source, { home });
+    }
+    await write({ name: 'gone' });
+    await installFromSpec(source, { home });
+    await fs.rm(join(plugins, 'gone'), { recursive: true });
+    await write({ name: 'stray' });
+    await fs.rename(source, join(plugins, 'stray'));
+    const { plugins: found, issues } = await listPlugins({ home });
+    expect(found).toEqual([
+      expect.objectContaining({
+        ...{ path: join(plugins, 'demo'), source, previous: '1.0.0' },
+        permissions: [{ kind: 'agent', value: 'a' }],
+      }),
+    ]);
+    expect(issues.map(({ name, kind }) => [name, kind])).toEqual([
+      ['stray', 'unapproved'],
+      ['gone', 'missing'],
+    ]);
+  });
+
+  it('looks for an update where the plugin came from, and only for this one', async () => {
+    await expect(preparePluginUpdate('demo', { home })).rejects.toThrow('No plugin named "demo"');
+    await write({});
+    await installFromSpec(source, { home });
+    await write({ version: '1.1.0' });
+    const candidate = await preparePluginUpdate('demo', { home });
+    expect(candidate).toMatchObject({ manifest: { version: '1.1.0' }, source });
+    await candidate.discard();
+    await write({ name: 'other' });
+    await expect(preparePluginUpdate('demo', { home })).rejects.toThrow('another plugin, "other"');
+    expect(await left(join(plugins, '.staging'))).toEqual([]);
+    const state = await loadTrustState(home);
+    delete state.plugins.demo!.source;
+    await saveTrustState(home, state);
+    await expect(preparePluginUpdate('demo', { home })).rejects.toThrow('not known where');
   });
 
   it('installs nothing if something changed after the user looked', async () => {
@@ -185,7 +252,7 @@ describe('installing a plugin', () => {
     const warnings = async (): Promise<string[]> => {
       const candidate = await preparePlugin(source, { home });
       await candidate.discard();
-      return candidate.warnings;
+      return candidate.warnings.map(({ text }) => text);
     };
     expect(await warnings()).toEqual([]);
     await write({ version: '2.0.0' }, { 'index.js': '' });
@@ -354,6 +421,19 @@ describe('installing a plugin', () => {
       server.close();
     }
   }, 60_000);
+
+  it('says so if npm is not there', async () => {
+    vi.stubEnv('PATH', join(root, 'nothing'));
+    vi.mocked(programPath).mockImplementationOnce((path = process.env.PATH!) => path);
+    try {
+      await expect(installFromSpec('demo-plugin@npm', { home })).rejects.toThrow(
+        'This needs npm, and it is not installed.',
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(await left(join(plugins, '.staging'))).toEqual([]);
+  });
 
   it('gives Git and npm nothing that they would take for an option, a script or a path', async () => {
     for (const spec of ['gh:a', 'gh:-a/b', 'gh:a/..', 'gh:a/b@--upload-pack=x', 'gh:a/b/c', 'x'])

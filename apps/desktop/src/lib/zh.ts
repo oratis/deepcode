@@ -900,34 +900,95 @@ export const zh = {
     'Model Context Protocol 服务器为智能体提供更多工具、资源和提示词。它们在一个会话的各条消息之间保持连接，以你的权限在沙箱之外运行，并随会话一起结束。',
 
   // Settings → Plugins
-  official: '官方',
-  marketplace: '市场',
-  'user-installed': '用户安装',
-  'Plugin listing is unavailable in this client.': '这个客户端无法列出插件。',
-  'Saved: "{name}" is configured on for future turns. Trust and runtime checks still apply.':
-    '已保存：“{name}”从以后的轮次起设为启用。信任和运行时检查仍然有效。',
-  'Saved: "{name}" is configured off for future turns. Trust and runtime checks still apply.':
-    '已保存：“{name}”从以后的轮次起设为停用。信任和运行时检查仍然有效。',
-  'Could not save preference: {reason}': '无法保存选择：{reason}',
-  '{count} installed · User load preferences': '已安装 {count} 个 · 用户加载选择',
-  'User load preferences': '用户加载选择',
-  'Install from the terminal': '从终端安装',
-  'Desktop installation is not available yet. Use the CLI to install a plugin, then refresh this list.':
-    '桌面应用还不能安装插件。请用命令行安装，然后刷新这个列表。',
-  'Accepts gh:owner/repo, a package with @npm, or a local path.':
-    '可以是 gh:owner/repo、带 @npm 的包，或本地路径。',
+  '{count} installed': '已安装 {count} 个',
+  'Install a plugin': '安装插件',
+  'From GitHub (gh:owner/repo), npm (package@npm) or a folder. You see what it does before you decide.':
+    '可以来自 GitHub（gh:owner/repo）、npm（package@npm）或一个文件夹。决定之前，你会先看到它做什么。',
+  'Which plugin': '哪个插件',
+  'Look at it': '看看它',
+  'Choose a folder…': '选择文件夹…',
+  'Choose the folder of a plugin': '选择插件所在的文件夹',
+  'Getting {plugin}. Nothing of it runs.': '正在获取 {plugin}，不会运行其中的任何内容。',
+  'Install {name}?': '安装 {name}？',
+  'Update {name}?': '更新 {name}？',
+  Install: '安装',
+  Update: '更新',
+  'Installing…': '正在安装…',
+  From: '来源',
+  'From {source}': '来自 {source}',
+  'By, as it says itself': '作者（插件自称）',
+  'What it does': '它做什么',
+  'Everything it does ({count})': '它做的全部事情（{count}）',
+  'New since the installed version': '比已安装的版本多出',
+  'No longer in it': '不再包含',
+  'It can do the same as the installed version.': '它能做的与已安装的版本相同。',
+  'It adds nothing that DeepCode would load.': '其中没有 DeepCode 会加载的内容。',
+  'DeepCode read this from its files. Nothing of it has run yet, and nobody has checked it for you.':
+    '以上由 DeepCode 从它的文件中读出。它还没有运行过任何内容，也没有人替你审查过它。',
+  'Runs its own program, without direct access to your files and the network':
+    '运行自己的程序，不能直接访问你的文件和网络',
+  'The program can ask to: {value}': '程序可以请求：{value}',
+  'The program can ask to read files': '程序可以请求读取文件',
+  'The program can ask to change files': '程序可以请求修改文件',
+  'The program can ask to run commands': '程序可以请求运行命令',
+  'The program can ask to fetch web pages': '程序可以请求获取网页',
+  'Gives the model the tool {value}, run by its program': '给模型提供工具 {value}，由它的程序运行',
+  'Runs on {value}': '在以下时机运行：{value}',
+  'Starts or contacts a tool server, outside the sandbox: {value}':
+    '在沙箱之外启动或连接工具服务器：{value}',
+  'Adds the skill {value}': '添加技能 {value}',
+  'Adds the agent {value}': '添加代理 {value}',
+  'Adds the command {value}': '添加命令 {value}',
+  'The installed files are not the ones you approved. They will be replaced.':
+    '已安装的文件不是你批准过的那些，它们会被替换。',
+  'There are files under this name that nobody approved. They will be replaced.':
+    '这个名字下有没人批准过的文件，它们会被替换。',
+  'These are the files under this name as they are now. Nobody approved them yet.':
+    '这是这个名字下现有的文件，还没有人批准过它们。',
+  'This is older than the installed version {value}.': '它比已安装的版本 {value} 旧。',
+  'Its files differ from the installed ones, although both are {value}.':
+    '版本同为 {value}，但文件与已安装的不同。',
+  'The installed version came from {value}.': '已安装的版本来自 {value}。',
+  '{name} {version} is what you have. There is nothing to do.':
+    '你用的就是 {name} {version}，不需要做什么。',
+  '{name} {version} is installed. It counts from your next message.':
+    '{name} {version} 已安装，从你的下一条消息起生效。',
+  '{name} {version} is installed. It is still switched off.':
+    '{name} {version} 已安装，它仍处于关闭状态。',
+  '{name} is back at {version}.': '{name} 已回到 {version}。',
+  '{name} is uninstalled.': '{name} 已卸载。',
   'Installed plugins': '已安装的插件',
-  'Load preferences apply to future turns. This list shows installed manifests and saved preferences; it does not confirm that a plugin is active. Untrusted plugins still need approval through the CLI.':
-    '加载选择从以后的轮次起生效。这个列表显示已安装的清单和保存的选择，不代表插件正在工作。不受信任的插件仍要通过命令行批准。',
   'Could not load plugins: {error}': '无法加载插件：{error}',
   'Loading plugins…': '正在加载插件…',
   'No plugins installed yet.': '还没有安装插件。',
-  'Load {name} on future turns': '在以后的轮次里加载 {name}',
-  'Configured on': '设为启用',
-  'Configured off': '设为停用',
-  'Hooks: {events}': '钩子：{events}',
-  'Recorded hash {hash}': '记录的哈希 {hash}',
-  'No recorded trust hash': '没有记录信任哈希',
+  On: '开启',
+  'Use {name}': '使用 {name}',
+  'Look for an update': '查看更新',
+  'Look for an update of {name}': '查看 {name} 的更新',
+  'Back to {version}': '回到 {version}',
+  'Take {name} back to {version}': '把 {name} 退回到 {version}',
+  Uninstall: '卸载',
+  'Uninstall {name}': '卸载 {name}',
+  'Uninstall {name}?': '卸载 {name}？',
+  'Uninstalling…': '正在卸载…',
+  'This deletes its files, and those of the version before.':
+    '这会删除它的文件，以及上一个版本的文件。',
+  'Not loaded': '没有加载',
+  'Its files are not the ones you approved.': '它的文件不是你批准过的那些。',
+  'Nobody approved its files.': '没有人批准过它的文件。',
+  'Its files cannot be checked: {reason}': '无法检查它的文件：{reason}',
+  'Its files are missing. Install it again, or uninstall it.':
+    '它的文件不见了。请重新安装，或者卸载。',
+  'Look at its files': '看看它的文件',
+  'Look at the files of {name}': '看看 {name} 的文件',
+  'This is not what you looked at last. Look at it again.':
+    '这不是你最后看过的那一个。请重新看一遍。',
+  'The files changed after you looked at them. Nothing was installed.':
+    '你看过之后文件变了。没有安装任何内容。',
+  'Expected gh:owner/repo, a package with @npm, or the whole path of a folder.':
+    '应为 gh:owner/repo、带 @npm 的包，或文件夹的完整路径。',
+  'It is not known where it came from. Install it again from there.':
+    '不知道它来自哪里。请从原来的地方重新安装。',
 
   // Settings → Skills
   'built-in': '内置',

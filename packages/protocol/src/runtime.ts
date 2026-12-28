@@ -97,6 +97,7 @@ export interface ProtocolRuntimeOptions {
   rewind?: boolean;
   shells?: boolean;
   mcp?: boolean;
+  plugins?: boolean;
   steering?: boolean;
 }
 
@@ -174,6 +175,7 @@ export class ProtocolRuntime {
         ...(this.options.rewind ? { rewind: true } : {}),
         ...(this.options.shells ? { shells: true } : {}),
         ...(this.options.mcp ? { mcp: true } : {}),
+        ...(this.options.plugins ? { plugins: true } : {}),
         ...(this.options.steering ? { steering: true } : {}),
         threadManagement:
           typeof this.options.store.list === 'function' &&
