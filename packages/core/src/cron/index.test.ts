@@ -1,17 +1,24 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   addCronJob,
+  beginCronTick,
+  claimCronJob,
   cronStorePath,
+  describeLastRun,
   dueJobs,
+  finishCronJob,
   isCronDue,
   listCronJobs,
   loadCronStore,
   removeCronJob,
   resolveUnattendedApproval,
+  updateCronStore,
   validateCronExpr,
+  type CronJob,
 } from './index.js';
 
 describe('validateCronExpr', () => {
@@ -146,6 +153,129 @@ describe('cron store CRUD', () => {
     await expect(addCronJob({ schedule: 'bad', prompt: 'x', cwd: '/' }, home)).rejects.toThrow(
       /5 fields/,
     );
+  });
+});
+
+describe('the store with several writers', () => {
+  let home: string;
+  const job = { schedule: '* * * * *', prompt: 'x', cwd: '/' };
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'dc-cron-shared-'));
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('loses none of their changes', async () => {
+    const [first] = await Promise.all(Array.from({ length: 8 }, () => addCronJob(job, home)));
+    await Promise.all([removeCronJob(first!.id, home), addCronJob(job, home)]);
+    const ids = (await listCronJobs(home)).map(({ id }) => id);
+    expect(new Set(ids).size).toBe(8);
+    expect(ids).not.toContain(first!.id);
+  });
+
+  it('keeps what it does not know, and a file it cannot read', async () => {
+    const path = cronStorePath(home);
+    await mkdir(join(home, '.deepcode'));
+    await writeFile(path, JSON.stringify({ version: 9, jobs: [{ id: 'a', colour: 'red' }] }));
+    await addCronJob(job, home);
+    expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({
+      version: 9,
+      jobs: [{ id: 'a', colour: 'red' }, job],
+    });
+    await writeFile(path, '{"jobs": [');
+    await expect(addCronJob(job, home)).rejects.toThrow();
+    expect(await readFile(path, 'utf8')).toBe('{"jobs": [');
+  });
+
+  it('writes through a link, and only if something changed', async () => {
+    const real = join(home, 'dotfiles.json');
+    await mkdir(join(home, '.deepcode'));
+    await writeFile(real, '{"jobs":[]}');
+    await symlink(real, cronStorePath(home));
+    await updateCronStore(() => undefined, home);
+    expect(await readFile(real, 'utf8')).toBe('{"jobs":[]}');
+    await addCronJob(job, home);
+    expect((await lstat(cronStorePath(home))).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await readFile(real, 'utf8')).jobs).toHaveLength(1);
+  });
+});
+
+describe('claiming a job', () => {
+  let home: string;
+  let id: string;
+  const now = new Date(2026, 2, 9, 9, 30, 10);
+  const stored = async (): Promise<CronJob> => (await listCronJobs(home))[0]!;
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'dc-cron-claim-'));
+    id = (await addCronJob({ schedule: '30 9 * * *', prompt: 'x', cwd: '/' }, home)).id;
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('succeeds once, however many try', async () => {
+    const claims = await Promise.all([1, 2, 3, 4, 5].map(() => claimCronJob(id, now, home)));
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const [claimed] = claims.filter(Boolean);
+    // On record before anything runs, so that a crash cannot repeat it.
+    expect(await stored()).toEqual(claimed);
+    expect(claimed).toMatchObject({
+      lastRunAt: now.toISOString(),
+      running: { pid: process.pid, token: expect.any(String) },
+    });
+    await finishCronJob(claimed!, now, undefined, home);
+    expect(await claimCronJob(id, now, home)).toBeUndefined();
+    expect(describeLastRun(await stored())).toBe(`${now.toISOString()} completed`);
+  });
+
+  it('fails for a job that was deleted or switched off since', async () => {
+    expect((await beginCronTick(now, home)).due).toHaveLength(1);
+    await updateCronStore(({ jobs }) => void (jobs[0]!.enabled = false), home);
+    expect(await claimCronJob(id, now, home)).toBeUndefined();
+    await removeCronJob(id, home);
+    expect(await claimCronJob(id, now, home)).toBeUndefined();
+  });
+
+  it('is not possible while the last run goes on, and the log says so', async () => {
+    const claimed = await claimCronJob(id, now, home);
+    const tomorrow = new Date(2026, 2, 10, 9, 30);
+    expect(await beginCronTick(tomorrow, home)).toEqual({
+      due: [],
+      notes: [expect.stringMatching(/skipped, it still runs since .* \(process \d+\)/)],
+    });
+    expect(await claimCronJob(id, tomorrow, home)).toBeUndefined();
+    expect(describeLastRun(await stored())).toMatch(/^running since/);
+    await finishCronJob(claimed!, now, 'it broke', home);
+    expect(await stored()).toMatchObject({ lastResult: 'failed', lastError: 'it broke' });
+    expect((await beginCronTick(tomorrow, home)).due).toHaveLength(1);
+  });
+
+  it('of a scheduler that is gone ends, and its run is not repeated', async () => {
+    await claimCronJob(id, now, home);
+    const { pid } = spawnSync(process.execPath, ['-e', '']);
+    await updateCronStore(({ jobs }) => void (jobs[0]!.running!.pid = pid), home);
+    expect(describeLastRun(await stored())).toMatch(/^interrupted/);
+    // Ten minutes later, when a missed run would still be made up for.
+    expect(await beginCronTick(new Date(2026, 2, 9, 9, 40), home)).toEqual({
+      due: [],
+      notes: [expect.stringContaining('was interrupted and is not repeated')],
+    });
+    const after = await stored();
+    expect(after.running).toBeUndefined();
+    expect(after.lastResult).toBe('interrupted');
+    expect((await beginCronTick(new Date(2026, 2, 10, 9, 30), home)).due).toHaveLength(1);
+  });
+
+  it('is ended by nobody but its owner', async () => {
+    const claimed = await claimCronJob(id, now, home);
+    const other = { ...claimed!, running: { ...claimed!.running!, token: 'other' } };
+    await finishCronJob(other, now, undefined, home);
+    expect((await stored()).running).toEqual(claimed!.running);
+    // Deleted during the run: it does not come back.
+    await removeCronJob(id, home);
+    await finishCronJob(claimed!, now, undefined, home);
+    expect(await listCronJobs(home)).toEqual([]);
   });
 });
 

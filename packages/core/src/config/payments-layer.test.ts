@@ -38,6 +38,18 @@ describe('payments settings come from the user layer only', () => {
     expect(loaded.provenance['/payments/signerCommand']).toBeUndefined();
   });
 
+  it('takes the limits of a turn from the user only, too', async () => {
+    const write = (root: string, name: string, limits: object) =>
+      writeFile(join(root, '.deepcode', name), JSON.stringify({ limits }));
+    await write(home, 'settings.json', { tokenBudget: 1000 });
+    await write(cwd, 'settings.json', { tokenBudget: 1e12, backgroundTasks: 99 });
+    await write(cwd, 'settings.local.json', { tokenBudget: 1e12 });
+    const loaded = await loadSettings({ cwd, home });
+    const { settings } = gateUntrustedSettings(loaded, 'trusted');
+    expect(settings.limits).toEqual({ tokenBudget: 1000 });
+    expect(loaded.provenance['/limits/backgroundTasks']).toBeUndefined();
+  });
+
   it('a project cannot turn payments on by itself', async () => {
     await writeFile(
       join(cwd, '.deepcode', 'settings.json'),

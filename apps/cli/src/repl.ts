@@ -18,6 +18,10 @@ import {
   ShellRegistry,
   TaskManager,
   ToolRegistry,
+  type CreateTaskSpec,
+  type ProviderUsage,
+  type TaskRunHandle,
+  type TurnLimits,
   applyStyle,
   buildSkillsDescriptionBlock,
   closeAllMcpServers,
@@ -98,6 +102,7 @@ export interface ReplOpts {
   disallowedTools?: string[];
   /** Cap on agent loop turns. */
   maxTurns?: number;
+  tokenBudget?: number;
   // Session resume (--resume / --continue / --fork-session)
   /** `--resume` with no id → pick a session interactively. */
   resume?: boolean;
@@ -240,15 +245,24 @@ async function pickSessionId(
  * @returns Process exit code.
  */
 export async function startRepl(opts: ReplOpts): Promise<number> {
-  const shells = new ShellRegistry();
+  const owned: SessionWork = { shells: new ShellRegistry() };
   try {
-    return await runReplSession(opts, shells);
+    return await runReplSession(opts, owned);
   } finally {
-    await shells.closeAll();
+    // Already done, unless the session threw. Its error is the one to report.
+    await owned.tasks?.stopAll().catch(() => undefined);
+    await owned.shells.closeAll();
   }
 }
 
-async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<number> {
+/** What goes on between turns, and ends with the session. */
+interface SessionWork {
+  shells: ShellRegistry;
+  tasks?: TaskManager;
+}
+
+async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<number> {
+  const { shells } = owned;
   const { output, cwd } = opts;
 
   // Load config + creds. Trust-gate first: in an untrusted directory, project
@@ -494,6 +508,10 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
   }
 
   let history: StoredMessage[] = resolved.seededHistory;
+  const limits: TurnLimits = {
+    ...settings.limits,
+    ...(opts.tokenBudget && { tokenBudget: opts.tokenBudget }),
+  };
   const runtime = new RuntimeHost({
     profileId,
     profileLayers,
@@ -514,6 +532,7 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
       cwd,
     ),
     home: opts.home,
+    limits,
     payments: runtimePayments(loaded, `${opts.home ?? runtimeHome()}/.deepcode`),
   });
   await runtime.bootstrap.start();
@@ -566,13 +585,14 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
   };
 
   // Session-scoped background-task manager (M3.15.3 / parity: /tasks, /background).
-  // ONE manager for the whole REPL session so tasks persist across turns and are
-  // visible to both the agent (via TaskCreate) and slash commands. Each turn's
-  // runAgent attaches a richer runner (named sub-agents + SubagentStop). This
-  // baseline runner only handles `/background` started before the first turn:
-  // it runs the prompt as a depth-1 sub-agent (clean context, no nested tasks),
-  // reading ctx.model/ctx.mode live so /model and /mode switches are honored.
-  const tasks = new TaskManager((spec) => {
+  // One manager for the whole session, so that slash commands and the agent see
+  // all of its tasks. Those that the agent starts belong to its turn. This runner
+  // is for `/background`: the prompt runs as a depth-1 sub-agent (clean context,
+  // no nested tasks) with a token budget of its own, whatever turns come and go.
+  // ctx.model/ctx.mode are read live so /model and /mode switches are honored.
+  const tasks = new TaskManager(startTask, { maxRunning: limits.backgroundTasks });
+  owned.tasks = tasks;
+  function startTask(spec: CreateTaskSpec): TaskRunHandle {
     const ac = new AbortController();
     const done = runtime
       .run({
@@ -586,9 +606,14 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
         subAgentDepth: 1,
         systemReminders: false,
       })
-      .then((r) => assistantText(r.history));
+      .then((r) => {
+        addUsage(ctx.usage, r.usage);
+        const text = assistantText(r.history);
+        if (r.stopReason === 'end_turn' || r.stopReason === 'stop_sequence') return text;
+        throw new Error(`it did not finish (${r.stopReason}).${text && `\n\n${text}`}`);
+      });
     return { done, abort: () => ac.abort() };
-  });
+  }
   ctx.tasks = tasks;
   ctx.shells = shells;
 
@@ -607,23 +632,33 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
   }
 
   const rl = createInterface({ input: opts.input, output, terminal: true });
+  // A turn and its background tasks may ask at the same time. A second question
+  // would replace the first one, which then never gets an answer.
+  let asking: Promise<unknown> = Promise.resolve();
+  let openQuestion: string | undefined;
+  const oneAtATime = <T>(ask: () => Promise<T>): Promise<T> => {
+    const next = asking.then(ask);
+    asking = next.catch(() => undefined);
+    return next;
+  };
 
   // Now that readline exists, let MCP servers elicit structured input from the
   // user: print the server's message, prompt for each requested field.
-  elicitHolder.fn = async (req) => {
-    output.write(`\n  ⊞ ${req.server} requests input: ${req.message}\n`);
-    const props = (req.requestedSchema.properties ?? {}) as Record<
-      string,
-      { description?: string }
-    >;
-    const content: Record<string, string> = {};
-    for (const [key, spec] of Object.entries(props)) {
-      const label = spec.description ? `${key} (${spec.description})` : key;
-      const ans = (await rl.question(`     ${label}: `)).trim();
-      if (ans) content[key] = ans;
-    }
-    return Object.keys(content).length > 0 ? { action: 'accept', content } : { action: 'cancel' };
-  };
+  elicitHolder.fn = (req) =>
+    oneAtATime(async () => {
+      output.write(`\n  ⊞ ${req.server} requests input: ${req.message}\n`);
+      const props = (req.requestedSchema.properties ?? {}) as Record<
+        string,
+        { description?: string }
+      >;
+      const content: Record<string, string> = {};
+      for (const [key, spec] of Object.entries(props)) {
+        const label = spec.description ? `${key} (${spec.description})` : key;
+        const ans = (await rl.question(`     ${label}: `)).trim();
+        if (ans) content[key] = ans;
+      }
+      return Object.keys(content).length > 0 ? { action: 'accept', content } : { action: 'cancel' };
+    });
 
   let ctrlCCount = 0;
   let activeTurn: AbortController | undefined;
@@ -798,38 +833,59 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
         // given to the background-task runner below — two agents interleaving
         // commands in one shell would each be wrong about its state.
         shells,
-        approval: approvalPrompt({
-          output,
-          palette,
-          cwd: ctx.cwd,
-          question: (text) => rl.question(text, { signal: turnController.signal }),
-        }),
-        askUser: async (req) => {
-          output.write(`\n  ❓ ${req.question}\n`);
-          const opts = req.options ?? [];
-          opts.forEach((o, i) => {
-            output.write(
-              `     ${i + 1}. ${o.label}${o.description ? ` — ${o.description}` : ''}\n`,
-            );
-          });
-          if (opts.length === 0) {
-            return (await rl.question('     Answer: ', { signal: turnController.signal })).trim();
-          }
-          const reply = (
-            await rl.question(`     Pick 1-${opts.length} (or type free text): `, {
-              signal: turnController.signal,
-            })
-          ).trim();
-          const n = Number(reply);
-          if (Number.isInteger(n) && n >= 1 && n <= opts.length) {
-            return opts[n - 1]!.label;
-          }
-          return `Other: ${reply}`;
-        },
+        approval: (tool, input, verdict) =>
+          oneAtATime(async () => {
+            const { signal } = turnController;
+            if (signal.aborted) return false;
+            const ask = approvalPrompt({
+              output,
+              palette,
+              cwd: ctx.cwd,
+              question: async (text) => {
+                openQuestion = text;
+                try {
+                  return await rl.question(text, { signal });
+                } finally {
+                  openQuestion = undefined;
+                }
+              },
+            });
+            try {
+              return await ask(tool, input, verdict);
+            } catch (error) {
+              if (signal.aborted) return false;
+              throw error;
+            }
+          }),
+        askUser: (req) =>
+          oneAtATime(async () => {
+            output.write(`\n  ❓ ${req.question}\n`);
+            const opts = req.options ?? [];
+            opts.forEach((o, i) => {
+              output.write(
+                `     ${i + 1}. ${o.label}${o.description ? ` — ${o.description}` : ''}\n`,
+              );
+            });
+            if (opts.length === 0) {
+              return (await rl.question('     Answer: ', { signal: turnController.signal })).trim();
+            }
+            const reply = (
+              await rl.question(`     Pick 1-${opts.length} (or type free text): `, {
+                signal: turnController.signal,
+              })
+            ).trim();
+            const n = Number(reply);
+            if (Number.isInteger(n) && n >= 1 && n <= opts.length) {
+              return opts[n - 1]!.label;
+            }
+            return `Other: ${reply}`;
+          }),
         onEvent: (e: AgentEvent) => {
           // A summary or a sub-agent has a context of its own.
           if (e.type === 'usage' && !e.aside) ctx.contextTokens = e.inputTokens + e.outputTokens;
           formatEvent(output, e, palette, thinking);
+          // What a task asked may be far up by now, and all waits for the answer.
+          if (e.type === 'waiting' && openQuestion) output.write(openQuestion);
         },
       })
       .catch((error: Error) => {
@@ -844,10 +900,7 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
     history = result.history;
     ctx.costModel =
       ctx.costModel === undefined ? ctx.model : ctx.costModel === ctx.model ? ctx.model : null;
-    ctx.usage.inputTokens += result.usage.inputTokens;
-    ctx.usage.outputTokens += result.usage.outputTokens;
-    ctx.usage.reasoningTokens += result.usage.reasoningTokens;
-    ctx.usage.cacheReadTokens += result.usage.cacheReadTokens;
+    addUsage(ctx.usage, result.usage);
     // M3c-rest: honor ExitPlanMode tool signal — flip plan → default
     if (result.modeSignal?.exitPlanMode && ctx.mode === 'plan') {
       ctx.mode = 'default';
@@ -866,6 +919,9 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
     ) {
       output.write(`  Run stopped: ${result.stopReason}. Continue when ready.\n`);
     }
+    if (result.stopReason === 'budget') {
+      output.write('  Run stopped: this turn used up its token budget. Send a message to go on.\n');
+    }
     if (result.stopReason === 'error') {
       output.write('  ✕ Error during agent loop. Try again or /status to inspect.\n\n');
     }
@@ -876,6 +932,9 @@ async function runReplSession(opts: ReplOpts, shells: ShellRegistry): Promise<nu
     });
   }
 
+  const running = tasks.list().filter(({ status }) => status === 'running').length;
+  if (running > 0) output.write(`  Stopping ${running} background task(s)…\n`);
+  await tasks.stopAll().catch((error: Error) => output.write(`  ⚠ ${error.message}\n`));
   await fireLifecycle('SessionEnd', { sessionId: session.id });
   rl.close();
   // Clean up MCP server connections
@@ -924,6 +983,10 @@ function formatEvent(
       closeThinking();
       out.write(renderToolResult(e.result.content, e.result.isError === true, palette));
       return;
+    case 'waiting':
+      closeThinking();
+      out.write(`\n  ${palette.dim(`Waiting for ${e.tasks} background task(s)…`)}\n`);
+      return;
     case 'usage':
     case 'model_step_complete':
       return;
@@ -934,6 +997,13 @@ function formatEvent(
     case 'turn_complete':
       return;
   }
+}
+
+function addUsage(total: ProviderUsage, more: ProviderUsage): void {
+  total.inputTokens += more.inputTokens;
+  total.outputTokens += more.outputTokens;
+  total.reasoningTokens += more.reasoningTokens;
+  total.cacheReadTokens += more.cacheReadTokens;
 }
 
 /** Flatten an agent run's assistant text — the result of a background task. */

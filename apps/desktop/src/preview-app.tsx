@@ -7,6 +7,7 @@
 //   /preview-app.html?scenario=parallel   three workspaces and a needs-me queue
 //   /preview-app.html?capabilities=changes  a branch to commit, push and open
 //   /preview-app.html?capabilities=rewind   messages to go back to before
+//   /preview-app.html?capabilities=shells   shells the agent left open
 //   …&capabilities=attention              only some of them (`none` for neither)
 //   …&update=0.7.0                        a newer version is there to install
 
@@ -15,6 +16,7 @@ import type {
   CompletedItem,
   ProtocolEvent,
   ProtocolRequest,
+  SessionShell,
   ThreadSnapshot,
   TurnSnapshot,
   WorkspaceCreateParams,
@@ -175,14 +177,17 @@ const query = new URLSearchParams(window.location.search);
 const parallel = query.get('scenario') === 'parallel';
 const offered =
   query.get('capabilities')?.split(',') ??
-  (parallel ? ['workspaces', 'attention', 'changes', 'rewind'] : []);
+  (parallel ? ['workspaces', 'attention', 'changes', 'rewind', 'shells'] : []);
 const capabilities = {
   workspaces: offered.includes('workspaces'),
   attention: offered.includes('attention'),
   changes: offered.includes('changes'),
   rewind: offered.includes('rewind'),
+  shells: offered.includes('shells'),
 };
 const rewind = new PreviewRewind();
+/** By thread, as `openShell` below left them. */
+const shells = new Map<string, SessionShell[]>();
 const changes = new PreviewChanges(query.get('checks') ?? '');
 
 const PROJECT = '/Users/oratis/Projects/DeepCode/test';
@@ -342,6 +347,10 @@ async function attentionChanged(): Promise<void> {
       method: 'event',
       params: { type: 'attention.changed', revision: attentionRevision },
     });
+}
+
+async function shellsChanged(threadId: string): Promise<void> {
+  await sendProtocol({ method: 'event', params: { type: 'shells.changed', threadId } });
 }
 
 /** Keep the server's own record in step with what it announces. */
@@ -611,6 +620,17 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       const answer = rewind.answer(request.method, request.params, threadRecord(threadId));
       if (answer instanceof Error) await refuse('invalid_request', answer.message);
       else await respond({ ...answer, thread: threadSnapshot(threadId) });
+      break;
+    }
+    case 'shells/list':
+      await respond({ shells: shells.get(threadId) ?? [] });
+      break;
+    case 'shells/close': {
+      const open = shells.get(threadId) ?? [];
+      const left = open.filter(({ id }) => id !== request.params.shellId);
+      shells.set(threadId, left);
+      await respond({ closed: left.length < open.length });
+      await shellsChanged(threadId);
       break;
     }
     case 'review/apply': {
@@ -1026,6 +1046,15 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
     editFile(path: string) {
       rewind.edited.add(path);
       changes.edit(path);
+    },
+    /** The agent opens a shell in the latest thread and runs something in it. */
+    async openShell(lastCommand: string, busy = false) {
+      const open = shells.get(latestThreadId) ?? [];
+      const at = iso();
+      const id = `shell-${open.length + 1}`;
+      const shell = { id, cwd: PROJECT, openedAt: at, lastUsedAt: at, lastCommand, busy };
+      shells.set(latestThreadId, [...open, shell]);
+      await shellsChanged(latestThreadId);
     },
     /** A queue notice that arrived late, for a list already replaced. */
     async staleAttention() {

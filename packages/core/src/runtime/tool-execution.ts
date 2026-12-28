@@ -210,7 +210,9 @@ export class ToolExecutionService {
           agentType: handler.agent,
           signal: current.signal,
         });
-        return { stdout: result.text, stderr: '', exitCode: 0 };
+        return result.unfinished
+          ? { stdout: result.text, stderr: `Unfinished: ${result.unfinished}`, exitCode: 1 }
+          : { stdout: result.text, stderr: '', exitCode: 0 };
       });
     }, true);
   }

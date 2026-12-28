@@ -18,6 +18,7 @@ interface SettingsFormProps {
 type Option = readonly [value: string, label: string];
 
 const TURNS = ['1', '2', '3', '4', '6', '8', '12'];
+const MILLIONS = [1, 2, 5, 10, 20, 50];
 
 export function SettingsForm({ settings, disabled, onChange }: SettingsFormProps): JSX.Element {
   const text = (path: string): string => {
@@ -92,7 +93,7 @@ export function SettingsForm({ settings, disabled, onChange }: SettingsFormProps
       <Card title={t('How turns run')}>
         <p className="muted setting-note">
           {t(
-            'From the next turn on. A project you trust can bring its own, except for the number of turns.',
+            'From the next turn on. A project you trust can bring its own, except for the number of turns and tokens.',
           )}
         </p>
         {select(
@@ -140,6 +141,24 @@ export function SettingsForm({ settings, disabled, onChange }: SettingsFormProps
           disabled={disabled}
           onChange={(value) =>
             onChange({ 'workspaces.maxParallelTurns': value ? Number(value) : undefined })
+          }
+        />
+        <Choice
+          label={t('Tokens per turn')}
+          hint={t(
+            'Sent and received, sub-agents included. The turn stops when they are used up, and you can go on with a message.',
+          )}
+          value={text('limits.tokenBudget')}
+          options={[
+            ['', t('No limit')],
+            ...MILLIONS.map((count): Option => [
+              String(count * 1e6),
+              t('{count} million', { count }),
+            ]),
+          ]}
+          disabled={disabled}
+          onChange={(value) =>
+            onChange({ 'limits.tokenBudget': value ? Number(value) : undefined })
           }
         />
         <div className="setting">

@@ -1,3 +1,4 @@
+import { limitErrors } from '../budget.js';
 import { validModelId } from '../providers/catalog.js';
 
 /**
@@ -5,7 +6,7 @@ import { validModelId } from '../providers/catalog.js';
  * schema reader so CJS sidecar bundles do not need `import.meta.url`.
  */
 export function validateSettingsShallow(settings: Record<string, unknown>): string[] {
-  const errors: string[] = [];
+  const errors: string[] = limitErrors(settings.limits);
 
   if (settings.model !== undefined && !validModelId(settings.model)) {
     errors.push('settings.model must be a non-empty model identifier');

@@ -14,6 +14,7 @@ import {
   defaultModel,
   type LoadedSettings,
   type RuntimePayments,
+  type ShellRegistry,
 } from '@deepcode/core';
 import {
   RuntimeHost,
@@ -43,6 +44,8 @@ export function createDefaultTurnExecutor(
     /** `DEEPCODE_*` variables for commands in a workspace; nothing elsewhere. */
     workspaceVariables?: (cwd: string) => Promise<Record<string, string> | undefined>;
     payments?: PaymentsFactory;
+    /** The shells a session keeps between turns. Without it they end with the turn. */
+    shells?: (threadId: string) => ShellRegistry;
   } = {},
 ): RuntimeHostExecutor {
   const trustStore = new DirectoryTrustStore({ directory: home });
@@ -58,6 +61,7 @@ export function createDefaultTurnExecutor(
     return saved;
   };
   return new RuntimeHostExecutor({
+    shells: options.shells,
     createHost: async (cwd, mode, context) => {
       const loaded = await loadSettings({ cwd, directory: home });
       const trustStatus = await trustStore.statusFor(cwd);
@@ -109,6 +113,7 @@ export function createDefaultTurnExecutor(
           cwd,
         ),
         pluginDirs: composition.pluginDirs,
+        limits: settings.limits,
         payments: options.payments?.(loaded, home ?? `${homedir()}/.deepcode`),
       });
       try {

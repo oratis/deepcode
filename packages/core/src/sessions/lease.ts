@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { mkdir, open, readFile, readdir, link, unlink, lstat } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rename, rm, link, unlink, lstat } from 'node:fs/promises';
 import { SessionWriterConflictError } from './storage.js';
 
 export function assertSessionId(id: string): void {
@@ -27,6 +27,16 @@ export async function durableFile(path: string, data: string | Buffer): Promise<
     await handle.sync();
   } finally {
     await handle.close();
+  }
+}
+/** A reader sees the old content or the new one, and so does whoever looks after a crash. */
+export async function replaceFile(path: string, data: string | Buffer): Promise<void> {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    await durableFile(temporary, data);
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
   }
 }
 interface Owner {

@@ -57,9 +57,14 @@ export const TaskTool: ToolHandler = {
         prompt,
         agentType: input.subagent_type,
         description: input.description,
+        signal: ctx.signal,
       });
+      const text = result.text || '(sub-agent produced no output)';
       return {
-        content: result.text || '(sub-agent produced no output)',
+        content: result.unfinished
+          ? `The sub-agent did not finish: ${result.unfinished}. What it had until then:\n\n${text}`
+          : text,
+        ...(result.unfinished ? { isError: true } : {}),
         data: {
           agentType: result.agentType,
           turnsUsed: result.turnsUsed,

@@ -85,6 +85,15 @@ describe('parseArgs', () => {
     expect(parseArgs(['--effort', 'wrong']).unknownFlags).toContain('--effort wrong');
   });
 
+  it('--token-budget takes a positive whole number only', () => {
+    expect(parseArgs(['--token-budget', '500000']).tokenBudget).toBe(500_000);
+    for (const wrong of ['0', '-5', '1e6', '1.5', 'NaN', '10k']) {
+      const args = parseArgs(['--token-budget', wrong]);
+      expect(args.tokenBudget).toBeUndefined();
+      expect(args.unknownFlags).toContain(`--token-budget ${wrong}`);
+    }
+  });
+
   it('--max-turns parses to number', () => {
     expect(parseArgs(['--max-turns', '5']).maxTurns).toBe(5);
     expect(parseArgs(['--max-turns', 'NaN']).unknownFlags).toContain('--max-turns NaN');

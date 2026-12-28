@@ -44,6 +44,8 @@ const protocolMethods = {
   'rewind/plan': true,
   'rewind/apply': true,
   'rewind/undo': true,
+  'shells/list': true,
+  'shells/close': true,
 } satisfies Record<ProtocolMethod, true>;
 
 export function encodeProtocolMessage(

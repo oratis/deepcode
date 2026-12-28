@@ -28,6 +28,7 @@ import {
 import type { AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
 import type { RewindRequests } from './rewind-requests.js';
+import type { SessionShells } from './session-shells.js';
 import type { WorkspaceRequests } from './workspace-requests.js';
 import { RequestValidationError, requiredId, requiredString } from './request-params.js';
 import { DEFAULT_PARALLEL_TURNS, TurnSlots } from './turn-slots.js';
@@ -91,6 +92,8 @@ export interface AppServerOptions {
   changes?: ChangeRequests;
   /** Without it `rewind/*` is neither served nor advertised. */
   rewind?: RewindRequests;
+  /** Without it `shells/*` is neither served nor advertised, and shells end with their turn. */
+  shells?: SessionShells;
   /** Without it `workspaces/*` is neither served nor advertised. */
   workspaces?: WorkspaceRequests;
   /** Without it `attention/*` is neither served nor advertised, and sends no events. */
@@ -179,6 +182,7 @@ export class AppServer {
       usage: options.usage !== undefined,
       changes: options.changes !== undefined,
       rewind: options.rewind !== undefined,
+      shells: options.shells !== undefined,
     });
   }
 
@@ -242,7 +246,11 @@ export class AppServer {
       }),
     );
     await Promise.allSettled(active.map(([, { task }]) => task));
-    await Promise.all([this.options.workspaces?.close(), this.options.changes?.close()]);
+    await Promise.all([
+      this.options.shells?.close(),
+      this.options.workspaces?.close(),
+      this.options.changes?.close(),
+    ]);
   }
 
   private async dispatch(request: ProtocolRequest, traceId: string): Promise<unknown> {
@@ -311,6 +319,7 @@ export class AppServer {
           ? this.lifecycle.archiveThread(threadId)
           : this.lifecycle.deleteThread(threadId));
         this.attention?.forget(threadId);
+        await this.options.shells?.forget(threadId);
         return result;
       }
       case 'turn/start':
@@ -325,7 +334,12 @@ export class AppServer {
       case 'workspaces/create':
       case 'workspaces/status':
       case 'workspaces/archive':
-        return handledBy(this.options.workspaces, 'Workspaces are').handle(request);
+        return handledBy(this.options.workspaces, 'Workspaces are').handle(request, (folder) =>
+          Promise.resolve(this.options.shells?.leave(folder)),
+        );
+      case 'shells/list':
+      case 'shells/close':
+        return handledBy(this.options.shells, 'Open shells are').handle(request);
       case 'attention/list':
       case 'attention/ack':
         return handledBy(this.attention, 'The attention queue is').handle(request);
@@ -346,10 +360,17 @@ export class AppServer {
       case 'rewind/apply':
       case 'rewind/undo': {
         const rewind = handledBy(this.options.rewind, 'Rewinding is');
+        const threadId = requiredId(request.params, 'threadId');
+        const before = this.options.shells && (await this.lifecycle.readThread(threadId));
         const result = await rewind.handle(request, [...this.activeTurns.values()]);
+        if (request.method !== 'rewind/apply') return result;
         // How the last turn ended is no news to somebody who goes back to before it.
-        if (request.method === 'rewind/apply')
-          this.attention?.forget(requiredId(request.params, 'threadId'));
+        this.attention?.forget(threadId);
+        if ('thread' in result) {
+          const left = new Set(result.thread.turns.map(({ id }) => id));
+          const first = before?.turns.find(({ id }) => !left.has(id));
+          if (first) await this.options.shells?.takeBack(threadId, first.startedAt);
+        }
         return result;
       }
     }

@@ -4,6 +4,8 @@
 import type {
   AttentionListResult,
   ConfigDiagnosticsResult,
+  SessionShell,
+  ShellsCloseParams,
   UsageSummaryResult,
   WorkspaceArchiveResult,
   WorkspaceCreateParams,
@@ -94,6 +96,12 @@ export interface DeepCodeAPI {
     list: () => Promise<AttentionListResult>;
     /** Clear a finished or failed item. */
     ack: (args: { id: string }) => Promise<void>;
+  };
+  /** Shells that stay open between turns. Only when `capabilities().shells`. */
+  shells: {
+    list: (args: { threadId: string }) => Promise<SessionShell[]>;
+    /** Ends everything that runs in it. */
+    close: (args: ShellsCloseParams) => Promise<void>;
   };
   /** What the recorded turns used. Rejects where the server cannot say. */
   usage: () => Promise<UsageSummaryResult>;

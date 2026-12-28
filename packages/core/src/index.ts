@@ -115,6 +115,7 @@ export {
 // Agent loop
 export { runAgent, AGENT_MODULE_VERSION } from './agent.js';
 export type { RunAgentOptions, RunAgentResult, TranscriptEntry } from './agent.js';
+export { TokenBudget, limitErrors, type TurnLimits } from './budget.js';
 
 // Config + Permissions (M2)
 export {
@@ -285,6 +286,7 @@ export {
   PersistentShell,
   ShellRegistry,
   type ShellInfo,
+  type ShellPolicy,
   type ShellRegistryOptions,
   type ShellRunResult,
   type ShellSessionOptions,
@@ -467,6 +469,7 @@ export {
 // Background tasks (M3.15.3 — TaskCreate family + Monitor)
 export {
   TaskManager,
+  type TaskManagerOptions,
   type Task,
   type TaskStatus,
   type TaskRunner,
@@ -572,6 +575,11 @@ export {
   cronStorePath,
   loadCronStore,
   saveCronStore,
+  updateCronStore,
+  beginCronTick,
+  claimCronJob,
+  finishCronJob,
+  describeLastRun,
   addCronJob,
   removeCronJob,
   listCronJobs,
@@ -595,6 +603,7 @@ export {
   type TriggerProfile,
   type CronJob,
   type CronStore,
+  type CronTick,
   type DueJob,
   type IcsCalendar,
   type IcsEvent,

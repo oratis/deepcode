@@ -65,6 +65,8 @@ by expecting partial deltas to replay.
 | `rewind/plan`          | `threadId`, `turnId`            | what going back to before that turn would change                    |
 | `rewind/apply`         | see below                       | the shorter thread and the files that were put back                 |
 | `rewind/undo`          | see below                       | the thread as it was, or the files that are in the way              |
+| `shells/list`          | `threadId`                      | the shells the agent left open in this session                      |
+| `shells/close`         | `threadId`, `shellId`           | whether there was such a shell                                      |
 
 `turn/start` returns before model work finishes. The server emits transient deltas while the turn
 runs, then persists new provider-history messages as completed items before emitting exactly one
@@ -126,6 +128,21 @@ true.
 All three are refused while a turn runs in the thread. Files are also left alone while one runs for
 another thread in the same folder, or in one above or below it. See
 [ADR 0009](../adr/0009-desktop-rewind.md).
+
+### Shells that stay open
+
+`initialize` declares `shells` only when the host passed the feature in; today that is the desktop
+app. There a persistent shell stays open between turns, so a client must show the open ones and offer
+to close them. Everywhere else shells close when their turn ends, and both methods are refused as
+`invalid_request`.
+
+A shell has an `id`, the `cwd` it started in, `openedAt`, `lastUsedAt`, `lastCommand` (one shortened
+line) and `busy`. `shells.changed` names only the `threadId`; ask again with `shells/list`. The event
+belongs to no turn, and like `attention.changed` it is not replayed. Archiving or deleting a thread,
+archiving its workspace, and taking back the turn that used a shell close it. See
+[ADR 0010](../adr/0010-owned-background-work.md).
+
+A turn that used up the user's token budget ends as `failed` with the error code `budget`.
 
 ### Workspaces and the needs-me queue
 

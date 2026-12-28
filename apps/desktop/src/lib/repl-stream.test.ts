@@ -279,6 +279,20 @@ describe('repl-stream mutators', () => {
     expect(msgs[2]).toMatchObject({ role: 'assistant', turn: { text: 'Done.' } });
   });
 
+  it('storedToMsgs leaves out what DeepCode told the model', () => {
+    const note = '<system-reminder>\nThe background tasks have ended.\n</system-reminder>';
+    const user = (text: string) => ({ role: 'user' as const, content: [{ type: 'text', text }] });
+    const msgs = storedToMsgs([
+      user('What does <system-reminder>x</system-reminder> mean?'),
+      user(note),
+      user(`${note}\n\n${note}\nand this`),
+    ]);
+    expect(msgs).toEqual([
+      { role: 'user', text: 'What does <system-reminder>x</system-reminder> mean?' },
+      { role: 'user', text: 'and this' },
+    ]);
+  });
+
   it('storedToMsgs marks errored tool results', () => {
     const msgs = storedToMsgs([
       { role: 'assistant', content: [{ type: 'tool_use', id: 'x', name: 'Bash', input: {} }] },

@@ -26,6 +26,7 @@ export interface ParsedArgs {
   model?: string;
   effort?: Effort;
   maxTurns?: number;
+  tokenBudget?: number;
   bare: boolean;
   /**
    * `--sandbox <mode>` — what a command may touch. Orthogonal to `--mode`,
@@ -222,6 +223,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
         else out.unknownFlags.push(`--max-turns ${v ?? ''}`);
         break;
       }
+      case a === '--token-budget': {
+        const v = next();
+        if (v && /^[1-9]\d*$/.test(v)) out.tokenBudget = Number(v);
+        else out.unknownFlags.push(`--token-budget ${v ?? ''}`);
+        break;
+      }
       case a === '--bare':
         out.bare = true;
         break;
@@ -376,6 +383,7 @@ MODEL & EFFORT
   --model <id>                          deepseek-chat | deepseek-flash | deepseek-v4-pro
   --effort <tier>                       low | medium | high | xhigh | max
   --max-turns <n>                       Cap agent loop turns
+  --token-budget <n>                    Cap tokens per turn, sub-agents included
 
 SYSTEM PROMPT
   --system-prompt "<text>"              Replace default system prompt
@@ -392,7 +400,7 @@ HEADLESS / CI (-p mode only)
   --include-partial-messages            Stream partial deltas
   --verbose                             Print LLM/tool call traces
 
-Exit codes (headless): 0 ok · 1 generic · 2 bad-input · 3 api/auth · 4 max-turns · 5 aborted
+Exit codes (headless): 0 ok · 1 generic · 2 bad-input · 3 api/auth · 4 max-turns or budget · 5 aborted
 
 OVERRIDES
   --settings <path>                     Override settings.json discovery (highest-precedence layer)

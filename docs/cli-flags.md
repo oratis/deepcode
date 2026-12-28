@@ -44,11 +44,12 @@ deepcode workspace <cmd>                # parallel workspaces, see workspaces.md
 
 ## Model & effort
 
-| Flag              | Effect                                                   | Milestone |
-| ----------------- | -------------------------------------------------------- | --------- |
-| `--model <id>`    | `deepseek-chat` \| `deepseek-flash` \| `deepseek-v4-pro` | M2 ✅     |
-| `--effort <tier>` | `low` \| `medium` \| `high` \| `xhigh` \| `max`          | M2 ✅     |
-| `--max-turns <n>` | Cap agent loop turns                                     | M2 ✅     |
+| Flag                 | Effect                                                                                                      | Milestone |
+| -------------------- | ----------------------------------------------------------------------------------------------------------- | --------- |
+| `--model <id>`       | `deepseek-chat` \| `deepseek-flash` \| `deepseek-v4-pro`                                                    | M2 ✅     |
+| `--effort <tier>`    | `low` \| `medium` \| `high` \| `xhigh` \| `max`                                                             | M2 ✅     |
+| `--max-turns <n>`    | Cap agent loop turns                                                                                        | M2 ✅     |
+| `--token-budget <n>` | Cap the tokens of each turn, sub-agents included ([guide](background-work.md#a-token-budget-for-each-turn)) | ✅        |
 
 ## System prompt
 
@@ -130,7 +131,7 @@ then their own entry under `providers` in the file. See [multi-model.md](multi-m
 | `1`  | General error (uncaught)                                                                     |
 | `2`  | Unknown flag / bad argument                                                                  |
 | `3`  | API / provider error (network, auth, no credentials)                                         |
-| `4`  | `--max-turns` reached                                                                        |
+| `4`  | `--max-turns` reached, or the token budget used up                                           |
 | `5`  | Aborted by signal (SIGINT / SIGTERM)                                                         |
 | `6`  | Unattended run stopped: a call needed approval and the job set `onApprovalRequired: "abort"` |
 

@@ -191,8 +191,8 @@ export interface SessionContext {
   /** Set by /rewind to request history replacement. REPL applies after run. */
   newHistory?: StoredMessage[];
   /** Session-scoped background-task manager (REPL-injected) — backs /tasks and
-   *  /background. Same instance the agent loop uses, so tasks the agent starts
-   *  are visible here and vice-versa. */
+   *  /background. The agent loop makes its own out of it, so tasks the agent
+   *  starts are visible here and vice-versa. */
   tasks?: TaskManager;
   /** Session-scoped persistent shells (REPL-injected) — backs /shells. Same
    *  instance the agent loop uses, so a shell the agent opened is listed here
@@ -1346,9 +1346,21 @@ export const BtwCommand: SlashCommand = {
 
 export const TasksCommand: SlashCommand = {
   name: '/tasks',
-  description: 'List background tasks this session, or `/tasks <id>` to show one’s output.',
-  run(args, ctx) {
+  description:
+    'List background tasks this session; `/tasks <id>` shows one, `/tasks stop <id>` ends it.',
+  async run(args, ctx) {
     if (!ctx.tasks) return ['(Background tasks are unavailable here.)'];
+    if (args[0] === 'stop') {
+      const id = args[1]?.trim();
+      if (!id) return ['Usage: /tasks stop <id>'];
+      if (ctx.tasks.get(id)?.status !== 'running')
+        return [`No running task "${id}". Run /tasks to list them.`];
+      return [
+        (await ctx.tasks.stopAndWait(id))
+          ? `Stopped ${id}.`
+          : `${id} was told to stop, but has not ended yet.`,
+      ];
+    }
     // `/tasks <id>` → show that task's status + output so far.
     if (args[0]) {
       const id = args[0].trim();
@@ -1369,7 +1381,9 @@ export const TasksCommand: SlashCommand = {
     const lines = [`Background tasks (${tasks.length}):`];
     for (const t of tasks) lines.push(`  ${t.id}  [${t.status}]  ${t.description}`);
     lines.push('');
-    lines.push('Show one with `/tasks <id>`; cancel via the agent’s TaskStop tool.');
+    lines.push(
+      'Show one with `/tasks <id>`, end one with `/tasks stop <id>`. All of them end when this session does.',
+    );
     return lines;
   },
 };
@@ -1491,6 +1505,7 @@ export const BackgroundCommand: SlashCommand = {
       return [
         `Started background task ${task.id}: “${task.description}”.`,
         'It runs while you keep chatting. Check it with `/tasks` (or `/tasks ' + task.id + '`).',
+        'It can’t ask you: what needs your approval is refused. `/rewind` doesn’t undo what it changes.',
       ];
     } catch (err) {
       return [`Could not start background task: ${(err as Error).message}`];

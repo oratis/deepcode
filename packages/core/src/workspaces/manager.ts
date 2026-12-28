@@ -15,7 +15,8 @@ import { withAdditionalWritableDirs } from '../sandbox/additional-dirs.js';
 import { git, gitOr, registeredWorktrees, worktreeGitDirectory } from './git.js';
 import { copyIncludedFiles, INCLUDE_FILE } from './include.js';
 import { isDirectory, liveOwner, liveTurns, sameId, variablesOf } from './presence.js';
-import { thisProcess, WorkspaceRegistry } from './registry.js';
+import { thisProcess } from '../process-lock.js';
+import { WorkspaceRegistry } from './registry.js';
 import { reviewSetup, runSetup } from './setup.js';
 import { PORT_BLOCK, WorkspaceError, type WorkspaceRecord, type WorkspaceRow } from './types.js';
 import { refuseLost, refuseUnsaved, unsavedFiles } from './unsaved.js';
@@ -198,17 +199,18 @@ export class WorkspaceManager {
   }
 
   /** Remove a clean worktree. Never forces, and never touches a branch. */
-  async archive(id: string) {
+  /** `release` stops what still runs in the folder. Not called if it can't be archived anyway. */
+  async archive(id: string, release?: (folder: string) => Promise<void>) {
     const found = await this.find(id);
     let { branch } = found;
     if (found.state !== 'archived') {
       const setup = this.setups.get(id);
-      if (setup) {
-        // Anything else that stands in the way must not cost the user the script.
+      if (setup ?? release) {
+        // Anything else that stands in the way must not cost the user these.
         refuseInUse(found);
         await inspect(found);
-        setup.cancel();
-        await setup.done;
+        setup?.cancel();
+        await Promise.all([setup?.done, release?.(found.path)]);
       }
       branch = await this.track(this.remove(await this.patch(id, {}, 'archive')));
     }

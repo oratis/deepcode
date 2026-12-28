@@ -6,6 +6,7 @@
 
 import {
   addCronJob,
+  describeLastRun,
   listCronJobs,
   removeCronJob,
   resolveUnattendedApproval,
@@ -115,7 +116,7 @@ export const CronListTool: ToolHandler = {
       (j) =>
         `${j.id}  [${j.schedule}]${j.enabled ? '' : ' (disabled)'}  ` +
         `approval=${resolveUnattendedApproval(j)}  ${j.prompt.slice(0, 60)}` +
-        (j.lastRunAt ? `  (last: ${j.lastRunAt})` : ''),
+        (describeLastRun(j) ? `  (last: ${describeLastRun(j)})` : ''),
     );
     return { content: lines.join('\n'), data: { jobs } };
   },

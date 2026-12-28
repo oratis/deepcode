@@ -89,6 +89,8 @@ Not covered:
 - **Folders that are not in a Git repository.** The record of a command says so.
   `Write` and `Edit` can still be undone there.
 - **Background commands**, beyond the moment they were started.
+- **Tasks you start with `/background`** in the CLI. Those the agent starts are
+  recorded with its turn.
 - **Large files and changes**: over 16 MB in one file, or over 64 MB or 2,000
   files in one command.
 - **Very busy folders**: more than 10,000 uncommitted files, or so large that

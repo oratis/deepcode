@@ -23,7 +23,7 @@ import { gitSpawnEnv } from '../util/git-env.js';
 import { copyIncludedFiles, createInside, openInside } from './include.js';
 import { WorkspaceManager } from './manager.js';
 import { enterWorkspace, workspaceVariables } from './presence.js';
-import { withLock } from './registry.js';
+import { withLock } from '../process-lock.js';
 import { approveSetup, redactEnvironment, reviewSetup } from './setup.js';
 import { PORT_BLOCK } from './types.js';
 
@@ -270,7 +270,9 @@ describe('the registry', () => {
     );
     expect(most).toBe(1);
     await writeFile(join(lock, `${process.pid}-${randomUUID()}`), '');
-    await expect(withLock(lock, async () => 1, 30)).rejects.toThrow(/locked by process/);
+    await expect(withLock(lock, async () => 1, { timeoutMs: 30 })).rejects.toThrow(
+      /Locked by process/,
+    );
   });
 
   it('refuses to overwrite a registry it cannot read', async () => {

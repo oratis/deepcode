@@ -108,7 +108,7 @@ class ToolProvider implements Provider {
 }
 
 describe('RuntimeHostExecutor', () => {
-  it.each(['max_tokens', 'error', 'max_turns', 'blocked'] as const)(
+  it.each(['max_tokens', 'error', 'max_turns', 'blocked', 'budget'] as const)(
     'projects %s as failed with an explicit reason',
     async (stopReason) => {
       const host = new RuntimeHost({

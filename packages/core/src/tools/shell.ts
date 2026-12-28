@@ -21,7 +21,7 @@ export const ShellOpenTool: ToolHandler = {
   definition: {
     name: 'ShellOpen',
     description:
-      'Opens a shell that stays alive across calls, keeping its working directory, environment, shell functions, and background jobs. Use it when several commands depend on each other (activate a venv then install; cd then build; start a server then watch its log). One-off commands should still use Bash. Full-screen interactive programs (vim, top, less) do NOT work — commands run with stdin closed. Close it with ShellClose when done.',
+      'Opens a shell that stays alive across calls, keeping its working directory, environment, shell functions, and background jobs. Use it when several commands depend on each other (activate a venv then install; cd then build; start a server then watch its log). One-off commands should still use Bash. Full-screen interactive programs (vim, top, less) do NOT work — commands run with stdin closed. In most apps it is still there in the next turn: ShellList shows what is open. Close it with ShellClose when done. It also closes, with everything running in it, when nothing was run in it for 30 minutes, when the user stops a turn that used it, and when the session ends.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -44,6 +44,7 @@ export const ShellOpenTool: ToolHandler = {
         cwd,
         // `cwd` is the model's choice, and the sandbox makes its workspace writable.
         workspace: ctx.cwd,
+        signal: ctx.signal,
         ...(ctx.sandboxConfig !== undefined ? { sandboxConfig: ctx.sandboxConfig } : {}),
         ...(ctx.sandboxDefaultMode !== undefined
           ? { sandboxDefaultMode: ctx.sandboxDefaultMode }
@@ -56,7 +57,7 @@ export const ShellOpenTool: ToolHandler = {
         ? '\n[sandbox] It has NO network: the network allowlist is not supported in persistent shells. Use the Bash tool for commands that need it.'
         : '';
       return {
-        content: `Opened ${id} in ${cwd}. Run commands with ShellRun({ shell_id: "${id}", command: "..." }).\nIts sandbox policy is fixed as of now; changing sandbox settings later will not re-arm it.${network}`,
+        content: `Opened ${id} in ${cwd}. Run commands with ShellRun({ shell_id: "${id}", command: "..." }).\nIts sandbox policy is fixed as of now; when the sandbox settings change, it is closed before the next turn.${network}`,
         data: { shellId: id, cwd },
       };
     } catch (err) {
@@ -88,14 +89,6 @@ export const ShellRunTool: ToolHandler = {
     if (typeof shellId !== 'string' || typeof command !== 'string' || command.length === 0) {
       return { content: 'Error: shell_id and command are required (strings).', isError: true };
     }
-    const shell = ctx.shells.get(shellId);
-    if (!shell) {
-      return {
-        content: `Error: no open shell ${shellId}. It may have been closed or timed out; open a new one with ShellOpen.`,
-        isError: true,
-      };
-    }
-
     const requested = rawInput['timeout'];
     const timeoutMs =
       typeof requested === 'number' && requested > 0
@@ -104,12 +97,18 @@ export const ShellRunTool: ToolHandler = {
 
     let result;
     try {
-      result = await shell.run(command, timeoutMs);
+      result = await ctx.shells.run(shellId, command, timeoutMs, ctx.signal);
     } catch (err) {
       return { content: `Error: ${(err as Error).message}`, isError: true };
     }
-    ctx.shells.touch(shellId);
 
+    if (result.discarded && !result.timedOut) {
+      return {
+        content: `${result.output}\n\n[${shellId} is closed, and so is everything that ran in it.${ctx.signal?.aborted ? '' : ' The command ended the shell, as `exit` does.'} Open a new shell.]`,
+        isError: true,
+        data: { shellId, discarded: true, timedOut: false },
+      };
+    }
     if (result.discarded) {
       // Say what is actually true: the command was interrupted, the shell could
       // not be brought back, and any state it held is gone.

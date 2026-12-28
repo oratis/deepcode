@@ -9,13 +9,13 @@
 // so it survives `nvm`/path quirks) and best-effort `launchctl load`s it.
 
 import {
-  dueJobsWithTriggers,
-  resolveTrigger,
+  beginCronTick,
+  claimCronJob,
+  describeLastRun,
+  finishCronJob,
   installPlist,
   launchdPlistPath,
   listCronJobs,
-  loadCronStore,
-  saveCronStore,
   describeClamp,
   loadSettings,
   resolveTriggerMode,
@@ -45,52 +45,56 @@ export interface SchedulerDeps {
   runJob?: (job: CronJob) => Promise<void>;
 }
 
-/** Execute every job due at `now`, update lastRunAt, persist. Returns ids run. */
+/**
+ * Run every job due at `now`, one after the other. Returns those that ran to
+ * the end. Another scheduler may be doing the same: each job goes to whoever
+ * claims it first, and never to both.
+ */
 export async function runSchedulerRun(deps: SchedulerDeps = {}): Promise<{ ran: string[] }> {
   const now = deps.now ?? new Date();
   const home = deps.home ?? homedir();
   const out = deps.output ?? process.stdout;
-  const store = await loadCronStore(home);
-  const due = await dueJobsWithTriggers(store.jobs, now);
+  const run = deps.runJob ?? ((job: CronJob) => defaultRunJob(job, home));
+  const log = (line: string): void => void out.write(`[scheduler] ${line}\n`);
+  const started = Date.now();
   const ran: string[] = [];
 
-  // A file trigger compares mtimes against `lastRunAt`, so a job that has never
-  // run has nothing to compare against and deliberately does not fire. Stamp
-  // the baseline here — otherwise it has no way to ever acquire one, and the
-  // job stays silent forever while looking configured.
-  let stamped = false;
-  for (const job of store.jobs) {
-    if (!job.enabled || job.lastRunAt) continue;
-    if (resolveTrigger(job).kind !== 'file') continue;
-    job.lastRunAt = now.toISOString();
-    stamped = true;
-    out.write(`[scheduler] ${job.id}: watching from ${job.lastRunAt}\n`);
-  }
+  const { due, notes } = await beginCronTick(now, home);
+  notes.forEach(log);
+  if (due.length > 0) log(`${now.toISOString()} — ${due.length} job(s) due`);
 
-  if (due.length === 0) {
-    if (stamped) await saveCronStore(store, home);
-    return { ran };
-  }
-
-  out.write(`[scheduler] ${now.toISOString()} — ${due.length} job(s) due\n`);
-  for (const { job, verdict } of due) {
+  for (const { job: seen, verdict } of due) {
     // Say what the calendar could not express, next to the job it belongs to.
-    for (const note of verdict.diagnostics ?? []) {
-      out.write(`[scheduler] ${job.id}: ${note}\n`);
-    }
+    for (const note of verdict.diagnostics ?? []) log(`${seen.id}: ${note}`);
     try {
-      await (deps.runJob ?? ((j) => defaultRunJob(j, home)))(job);
-      job.lastRunAt = now.toISOString();
-      ran.push(job.id);
-      out.write(`[scheduler] ran ${job.id}${verdict.reason ? ` — ${verdict.reason}` : ''}\n`);
-    } catch (err) {
-      out.write(`[scheduler] job ${job.id} failed: ${(err as Error).message}\n`);
+      const job = await claimCronJob(seen.id, now, home);
+      if (!job) {
+        log(`${seen.id}: skipped, another scheduler has run it or it was changed`);
+        continue;
+      }
+      const failure = await run(job).then(
+        () => undefined,
+        (error: Error) => error.message,
+      );
+      if (failure === undefined) {
+        ran.push(job.id);
+        log(`ran ${job.id}${verdict.reason ? ` — ${verdict.reason}` : ''}`);
+      } else log(`job ${job.id} failed: ${failure}`);
+      await finishCronJob(job, new Date(now.getTime() + Date.now() - started), failure, home);
+    } catch (error) {
+      log(`job ${seen.id}: ${(error as Error).message}`);
     }
   }
-  // Persist lastRunAt updates (the in-memory jobs are the same objects in store).
-  await saveCronStore(store, home);
   return { ran };
 }
+
+/** Why a headless run stopped, by exit code. See the header of headless.ts. */
+const STOPPED: Record<number, string> = {
+  3: 'the request to the model failed',
+  4: 'it used up its steps or its token budget',
+  5: 'it was aborted',
+  6: 'a tool call required approval and onApprovalRequired=abort',
+};
 
 /** Default execution: run the prompt headlessly in the job's cwd, logging to a file. */
 async function defaultRunJob(job: CronJob, home: string): Promise<void> {
@@ -126,11 +130,8 @@ async function defaultRunJob(job: CronJob, home: string): Promise<void> {
       ...(sandbox ? { sandbox } : {}),
       ...(job.profile?.permissions ? { permissionsOverride: job.profile.permissions } : {}),
     });
-    // Exit 6 means the run stopped because a call needed an approver. Surface it
-    // as a failure so the scheduler log does not read like a clean run.
-    if (code === 6) {
-      throw new Error('stopped: a tool call required approval and onApprovalRequired=abort');
-    }
+    // A failure, so that neither the log nor the job list reads like a clean run.
+    if (code !== 0) throw new Error(`stopped: ${STOPPED[code] ?? `exit code ${code}`}`);
   } finally {
     log.end();
   }
@@ -224,7 +225,7 @@ async function cronList(home: string, out: Writable): Promise<number> {
     out.write(
       `${j.id}  [${j.schedule}]${j.enabled ? '' : ' (disabled)'}  ${j.cwd}\n` +
         `    ${j.prompt.slice(0, 100)}\n` +
-        (j.lastRunAt ? `    last run: ${j.lastRunAt}\n` : ''),
+        (describeLastRun(j) ? `    last run: ${describeLastRun(j)}\n` : ''),
     );
   }
   return 0;
@@ -241,6 +242,8 @@ async function cronStatus(home: string, out: Writable): Promise<number> {
     `Scheduler: ${installed ? `installed (${path})` : 'NOT installed — run `deepcode cron install`'}\n`,
   );
   out.write(`Jobs: ${jobs.length} (${jobs.filter((j) => j.enabled).length} enabled)\n`);
+  for (const job of jobs.filter(({ running, lastResult }) => running ?? lastResult === 'failed'))
+    out.write(`  ${job.id}: ${describeLastRun(job)}\n`);
   return 0;
 }
 

@@ -19,7 +19,7 @@ export const TaskCreateTool: ToolHandler = {
   definition: {
     name: 'TaskCreate',
     description:
-      'Start a background task: a sub-agent runs `prompt` concurrently while you keep working. Returns a task id immediately — use Monitor/TaskOutput to collect the result, TaskStop to cancel.',
+      'Start a background task: a sub-agent runs `prompt` concurrently while you keep working. Returns a task id immediately — use Monitor/TaskOutput to collect the result, TaskStop to cancel. Tasks belong to your turn: if you end it while some run, it goes on when they have ended, and you get their results.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -34,11 +34,16 @@ export const TaskCreateTool: ToolHandler = {
     if (!ctx.tasks) return noManager();
     const input = raw as { description?: string; prompt?: string; agentType?: string };
     if (!input.prompt) return { content: 'Error: prompt is required.', isError: true };
-    const task = ctx.tasks.create({
-      description: input.description ?? input.prompt.slice(0, 60),
-      prompt: input.prompt,
-      agentType: input.agentType,
-    });
+    let task;
+    try {
+      task = ctx.tasks.create({
+        description: input.description ?? input.prompt.slice(0, 60),
+        prompt: input.prompt,
+        agentType: input.agentType,
+      });
+    } catch (err) {
+      return { content: `Error: ${(err as Error).message}`, isError: true };
+    }
     return {
       content: `Started background task ${task.id} ("${task.description}"). Use Monitor("${task.id}") to await it.`,
       data: { id: task.id },
@@ -50,7 +55,8 @@ export const TaskListTool: ToolHandler = {
   name: 'TaskList',
   definition: {
     name: 'TaskList',
-    description: 'List background tasks (id, status, description).',
+    description:
+      'List background tasks (id, status, description), including those the user started.',
     inputSchema: { type: 'object', properties: {}, required: [] },
   },
   async execute(_raw, ctx: ToolContext): Promise<ToolResult> {
@@ -103,6 +109,7 @@ export const TaskOutputTool: ToolHandler = {
     const { id } = raw as { id?: string };
     const task = id ? ctx.tasks.get(id) : undefined;
     if (!task) return { content: `No task "${id}".`, isError: true };
+    if (task.status !== 'running') ctx.tasks.markSeen(task.id);
     return {
       content: task.output || `(task ${task.id} is ${task.status} with no output yet)`,
       data: { id: task.id, status: task.status },
@@ -148,9 +155,11 @@ export const TaskStopTool: ToolHandler = {
     if (!ctx.tasks) return noManager();
     const { id } = raw as { id?: string };
     if (!id) return { content: 'Error: id is required.', isError: true };
-    return ctx.tasks.stop(id)
+    if (ctx.tasks.get(id)?.status !== 'running')
+      return { content: `Task "${id}" is unknown or already finished.`, isError: true };
+    return (await ctx.tasks.stopAndWait(id))
       ? { content: `Stopped task ${id}.` }
-      : { content: `Task "${id}" is unknown or already finished.`, isError: true };
+      : { content: `Task ${id} was told to stop, but has not ended yet.`, isError: true };
   },
 };
 
@@ -171,8 +180,11 @@ export const MonitorTool: ToolHandler = {
     const { id } = raw as { id?: string };
     if (!id) return { content: 'Error: id is required.', isError: true };
     if (!ctx.tasks.get(id)) return { content: `No task "${id}".`, isError: true };
-    const task = await ctx.tasks.wait(id);
+    const task = await ctx.tasks.wait(id, ctx.signal);
     if (!task) return { content: `No task "${id}".`, isError: true };
+    if (task.status === 'running')
+      return { content: `Stopped waiting. Task ${task.id} is still running.`, isError: true };
+    ctx.tasks.markSeen(task.id);
     return {
       content: `Task ${task.id} ${task.status}.\n\n${task.output}`,
       isError: task.status === 'failed',

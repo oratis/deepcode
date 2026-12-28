@@ -1,4 +1,5 @@
 import type { Rewound } from './rewind.js';
+import type { ShellsChangedEvent } from './shells.js';
 
 export const PROTOCOL_VERSION = 1 as const;
 
@@ -195,6 +196,7 @@ export interface AttentionChangedEvent {
 
 export type TransientProtocolEvent =
   | AttentionChangedEvent
+  | ShellsChangedEvent
   | TransientDeltaEvent
   | ReasoningDeltaEvent
   | ToolStartedEvent
@@ -245,6 +247,11 @@ export interface InitializeResult {
     changes?: boolean;
     /** `rewind/*` is served. */
     rewind?: boolean;
+    /**
+     * Shells stay open between turns, `shells/*` is served and `shells.changed`
+     * is emitted. Without it they end with the turn that opened them.
+     */
+    shells?: boolean;
   };
 }
 
@@ -529,7 +536,9 @@ export type ProtocolMethod =
   | 'changes/check-log'
   | 'rewind/plan'
   | 'rewind/apply'
-  | 'rewind/undo';
+  | 'rewind/undo'
+  | 'shells/list'
+  | 'shells/close';
 
 export interface ProtocolRequest {
   id: string | number;

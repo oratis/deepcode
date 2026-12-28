@@ -130,13 +130,17 @@ const result = await runAgent({
   enableSnapshots: true,
   onEvent: (e) => { ... },
 });
-// result.stopReason: 'end_turn' | 'max_turns' | 'aborted' | 'error'
+// result.stopReason: 'end_turn' | 'stop_sequence' | 'max_tokens' | 'max_turns'
+//                    | 'budget' | 'aborted' | 'blocked' | 'error'
 // result.history:    accumulated messages
 // result.turnsUsed:  provider round-trips
 // result.usage:      aggregate tokens
 ```
 
-`AgentEvent` discriminants: `text_delta` / `thinking_delta` / `tool_use` / `tool_result` / `turn_complete` / `usage` / `error`.
+`AgentEvent` discriminants: `text_delta` / `thinking_delta` / `tool_use` / `tool_result` / `model_step_complete` / `turn_complete` / `usage` / `waiting` / `error`.
+
+`limits: { tokenBudget, backgroundTasks }` caps one run, sub-agents included. Background tasks that
+the run starts have ended when `runAgent` returns. See [background work](background-work.md).
 
 ## Type re-exports
 
