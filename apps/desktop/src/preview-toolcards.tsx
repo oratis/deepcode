@@ -8,7 +8,7 @@
 import type { JSX } from 'react';
 import { createRoot } from 'react-dom/client';
 import { presentToolCall } from '@deepcode/core/dist/tools/presentation.js';
-import type { ToolLocation } from '@deepcode/core/dist/tools/presentation.js';
+import type { ResultCard, ToolLocation } from '@deepcode/core/dist/tools/presentation.js';
 import { ToolBody } from './components/ToolBody.js';
 import { ToolCard } from './components/ToolCard.js';
 import './index.css';
@@ -19,6 +19,7 @@ const CALLS: Array<{
   input: Record<string, unknown>;
   result?: string;
   locations?: ToolLocation[];
+  card?: ResultCard;
   status: 'ok' | 'err' | 'running';
 }> = [
   {
@@ -103,6 +104,22 @@ const CALLS: Array<{
     status: 'ok',
   },
   {
+    // From a plugin: see examples/plugins/coverage-card.
+    name: 'plugin__coverage-card__show_coverage',
+    input: {},
+    result: 'lines: 91.2% (912 of 1000)\nbranches: 63% (126 of 200)\nfunctions: 31% (31 of 100)',
+    card: {
+      title: 'Test coverage',
+      status: 'warn',
+      rows: [
+        { label: 'lines', value: '91.2% (912 of 1000)', status: 'ok' },
+        { label: 'branches', value: '63% (126 of 200)', status: 'warn' },
+        { label: 'functions', value: '31% (31 of 100)', status: 'bad' },
+      ],
+    },
+    status: 'ok',
+  },
+  {
     name: 'Bash',
     input: { command: 'pnpm build' },
     status: 'running',
@@ -125,7 +142,7 @@ function Preview(): JSX.Element {
             <ToolCard
               name={call.name}
               target={presentation.kind === 'terminal' ? undefined : presentation.target}
-              layout={presentation.kind}
+              layout={call.card ? 'card' : presentation.kind}
               status={{
                 kind: call.status === 'running' ? 'info' : call.status === 'ok' ? 'ok' : 'err',
                 label:
@@ -138,6 +155,7 @@ function Preview(): JSX.Element {
               body={
                 <ToolBody
                   presentation={presentation}
+                  card={call.card}
                   resultText={call.result}
                   locations={call.locations}
                   onOpenFile={(path) => console.log('open', path)}

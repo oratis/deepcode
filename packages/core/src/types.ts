@@ -2,6 +2,8 @@
 // These are DeepCode-internal types — provider-agnostic. Each provider converts
 // to/from these (DeepSeekProvider <-> OpenAI shape; future providers <-> their shape).
 
+import type { ResultCard } from './tools/presentation.js';
+
 /**
  * Logical "run mode" of an agent session.
  * Spec: docs/DEVELOPMENT_PLAN.md §3.8
@@ -73,6 +75,8 @@ export interface ToolResultBlock {
   tool_use_id: string;
   content: string;
   is_error?: boolean;
+  /** For people. Providers leave it out of the request. */
+  card?: ResultCard;
 }
 
 export interface ThinkingBlock {

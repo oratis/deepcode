@@ -1084,6 +1084,39 @@ select {
   color: var(--text-2);
 }
 
+/* What a tool shows people in place of its text: a title and a few rows. */
+.tool-card .tc-body.card {
+  font-family: system-ui, sans-serif;
+}
+.tc-card-title {
+  color: var(--text-0);
+  font-weight: 600;
+}
+.tc-card-rows {
+  margin-top: 6px;
+  border-collapse: collapse;
+}
+.tc-card-rows th {
+  padding: 2px 20px 2px 0;
+  color: var(--text-2);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+.tc-card-rows td {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+.tc-card-mark.ok {
+  color: var(--accent);
+}
+.tc-card-mark.warn {
+  color: var(--warn);
+}
+.tc-card-mark.bad {
+  color: var(--error);
+}
+
 /* Inline approval — sits right under a tool card */
 .approval-row {
   margin: 8px 0 4px;

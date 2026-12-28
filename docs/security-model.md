@@ -376,7 +376,8 @@ See [Plugins](plugins.md) and [ADR 0019](adr/0019-plugin-installation.md).
   permission rules, hooks, approval and sandbox like a tool call of the agent.
 - **Tools** of a plugin are called like any other, under the same policy, as `plugin__<plugin>__<tool>`.
   What a tool asks for while it runs is checked again as a call of its own, belongs to the turn that
-  called it, and ends with it. The question to the user names the tool. Plan mode has none of them. See
+  called it, and ends with it. The question to the user names the tool. Plan mode has none of them. The
+  card a tool can show is plain text, cleaned in the host and again in the client. See
   [ADR 0020](adr/0020-plugin-tools.md).
 - **Hooks** of a plugin run through Bash, with the same rules.
 

@@ -101,6 +101,30 @@ describe('a session from disk', () => {
   });
 });
 
+it('has the card of a result live and from disk, as plain text', () => {
+  const card = { title: 'Coverage', rows: [{ label: 'lines', value: '91%', status: 'ok' }] };
+  const sent = { ...card, html: '<b>', rows: [{ ...card.rows[0], link: 'x' }, 'nonsense'] };
+  const call = { id: 'a', name: 'plugin__cov__report', input: {} };
+  const result = { type: 'tool_result', tool_use_id: 'a', content: 'text' };
+  const expected = [{ kind: 'tool', ...call, result: { content: 'text', isError: false, card } }];
+  expect(
+    play(
+      { type: 'tool.started', ...at, itemId: 'a', name: call.name, input: {} },
+      {
+        ...{ type: 'tool.completed', ...at, itemId: 'a' },
+        result: { content: 'text', isError: false, data: { card: sent } },
+      },
+    ),
+  ).toEqual(expected);
+  const message = (block: object) => ({ message: { content: [block] } });
+  expect(
+    stored(
+      ['assistant_message', message({ type: 'tool_use', ...call })],
+      ['tool_result', message({ ...result, card: sent })],
+    ),
+  ).toEqual(expected);
+});
+
 it('names the argument that says most', () => {
   expect(target({ description: 'Tests', command: 'npm test\nnpm run lint' })).toBe('npm test');
   expect(target({ content: 'x' })).toBe('');

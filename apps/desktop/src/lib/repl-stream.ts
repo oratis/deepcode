@@ -12,7 +12,11 @@
 // the same answer rather than each keeping their own key list.
 import { t } from './i18n.js';
 import { pickTarget } from '@deepcode/core/dist/tools/presentation.js';
-import type { ToolLocation } from '@deepcode/core/dist/tools/presentation.js';
+import {
+  readResultCard,
+  type ResultCard,
+  type ToolLocation,
+} from '@deepcode/core/dist/tools/presentation.js';
 
 export { pickTarget };
 
@@ -29,6 +33,8 @@ export interface ToolInvocation {
    * text, and its cards degrade to the plain-text body.
    */
   locations?: ToolLocation[];
+  /** What the tool shows instead of its text. Kept in the session. */
+  card?: ResultCard;
 }
 
 export interface AssistantTurn {
@@ -149,8 +155,9 @@ export function attachToolResult(
   toolId: string,
   content: string,
   status: 'ok' | 'err',
-  locations?: ToolLocation[],
+  { locations = [], card }: { locations?: ToolLocation[]; card?: unknown } = {},
 ): Msg[] {
+  const shown = readResultCard(card);
   let messageIndex = -1;
   let toolIndex = -1;
 
@@ -184,7 +191,8 @@ export function attachToolResult(
       ...tools[toolIndex]!,
       status,
       resultText: content,
-      ...(locations && locations.length > 0 ? { locations } : {}),
+      ...(locations.length > 0 ? { locations } : {}),
+      ...(shown && { card: shown }),
     };
     return { ...message, turn: { ...message.turn, tools } };
   });
@@ -300,7 +308,8 @@ export function appendStoredLine(input: Msg[], m: StoredLine): Msg[] {
         } else if (b.type === 'tool_result') {
           const id = String(b.tool_use_id ?? '');
           const content = typeof b.content === 'string' ? b.content : '';
-          msgs = attachToolResult(msgs, id, content, b.is_error ? 'err' : 'ok');
+          const { card } = b;
+          msgs = attachToolResult(msgs, id, content, b.is_error ? 'err' : 'ok', { card });
         }
       }
       if (texts.length > 0) msgs.push({ role: 'user', text: texts.join('\n') });

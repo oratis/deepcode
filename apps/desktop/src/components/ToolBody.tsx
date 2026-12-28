@@ -8,7 +8,11 @@
 import { t } from '../lib/i18n.js';
 import { useState, type JSX } from 'react';
 import { computeLineDiff } from '../lib/diff.js';
-import type { ToolLocation, ToolPresentation } from '@deepcode/core/dist/tools/presentation.js';
+import type {
+  ResultCard,
+  ToolLocation,
+  ToolPresentation,
+} from '@deepcode/core/dist/tools/presentation.js';
 
 /** How much of a tool's text output a card shows before cutting it off. */
 const MAX_BODY_CHARS = 1500;
@@ -118,10 +122,54 @@ function TerminalBody({ command, output }: { command: string; output?: string })
   );
 }
 
+const CARD_MARKS = { ok: '✓', warn: '!', bad: '✕' };
+const CARD_WORDS = { ok: 'Good', warn: 'Not quite good', bad: 'Bad' } as const;
+
+/** What a tool shows people, and behind it what it told the model. */
+function CardBody({ card, text }: { card: ResultCard; text?: string }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const mark = (status?: ResultCard['status']): JSX.Element | null =>
+    status ? (
+      <span className={`tc-card-mark ${status}`} role="img" aria-label={t(CARD_WORDS[status])}>
+        {CARD_MARKS[status]}
+      </span>
+    ) : null;
+  return (
+    <>
+      <div className="tc-card-title">
+        {mark(card.status)} {card.title}
+      </div>
+      {card.rows.length > 0 && (
+        <table className="tc-card-rows">
+          <tbody>
+            {card.rows.map((row, index) => (
+              <tr key={index}>
+                <th scope="row">{row.label}</th>
+                <td>
+                  {row.value} {mark(row.status)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {text && (
+        <>
+          <button type="button" className="tc-output-toggle" onClick={() => setOpen(!open)}>
+            {t(open ? 'Hide what the model got' : 'Show what the model got')}
+          </button>
+          {open && <OutputText text={text} />}
+        </>
+      )}
+    </>
+  );
+}
+
 /**
  * Render a tool call's body according to the intent its tool declared.
  *
  * @param presentation What core derived from the call's arguments.
+ * @param card What the tool shows instead, if it has something for people.
  * @param resultText The tool's output, once it has any.
  * @param locations Openable entries from the result's structured data. A call
  *   whose intent is `locations` but that has none — still running, restored
@@ -131,15 +179,18 @@ function TerminalBody({ command, output }: { command: string; output?: string })
  */
 export function ToolBody({
   presentation,
+  card,
   resultText,
   locations,
   onOpenFile,
 }: {
   presentation: ToolPresentation;
+  card?: ResultCard;
   resultText?: string;
   locations?: ToolLocation[];
   onOpenFile?: (path: string) => void;
 }): JSX.Element | null {
+  if (card) return <CardBody card={card} text={resultText} />;
   if (presentation.kind === 'diff' && presentation.diff) {
     return (
       <>

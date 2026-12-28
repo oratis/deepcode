@@ -5,7 +5,9 @@ import {
   MAX_TOOL_LOCATIONS,
   pickTarget,
   presentToolCall,
+  readResultCard,
   readToolLocations,
+  toolResultBlock,
   type ToolRenderKind,
 } from './presentation.js';
 
@@ -124,6 +126,57 @@ describe('readToolLocations', () => {
       path: `/f${i}`,
     }));
     expect(readToolLocations({ locations })).toHaveLength(MAX_TOOL_LOCATIONS);
+  });
+});
+
+describe('readResultCard', () => {
+  it('keeps what a card can have', () => {
+    const card = {
+      title: 'Coverage',
+      status: 'ok',
+      rows: [
+        { label: 'lines', value: 91.2, status: 'bad' },
+        { label: 'note' },
+        { label: 'odd', value: { html: '<b>' }, status: 'great', href: 'https://x.example' },
+        { value: 'no label' },
+        'text',
+      ],
+      actions: ['Approve'],
+    };
+    expect(readResultCard(card)).toEqual({
+      title: 'Coverage',
+      status: 'ok',
+      rows: [
+        { label: 'lines', value: '91.2', status: 'bad' },
+        { label: 'note', value: '' },
+        { label: 'odd', value: '' },
+      ],
+    });
+  });
+
+  it.each([undefined, null, 'text', [], {}, { title: '' }, { title: ' \u202e ' }, { title: {} }])(
+    'is not made from %j',
+    (value) => {
+      expect(readResultCard(value)).toBeUndefined();
+    },
+  );
+
+  it('is short, one line each, and has no characters that nobody sees', () => {
+    const rows = Array.from({ length: 100 }, (_, i) => ({ label: `row ${i}` }));
+    const card = readResultCard({ title: `a\nb\u202ec\u200b\u0007d${'👍'.repeat(300)}`, rows })!;
+    expect(card.title.startsWith('a b c d👍')).toBe(true);
+    expect(Array.from(card.title)).toHaveLength(200);
+    expect(card.title.endsWith('👍…')).toBe(true);
+    expect(card.rows).toHaveLength(40);
+  });
+
+  it('is kept with the result, for people', () => {
+    const card = { title: 'Coverage', rows: [] };
+    expect(toolResultBlock('one', { content: 'text', data: { card, more: 1 } })).toEqual({
+      ...{ type: 'tool_result', tool_use_id: 'one', content: 'text', is_error: undefined },
+      card,
+    });
+    expect('card' in toolResultBlock('one', { content: 'text' })).toBe(false);
   });
 });
 

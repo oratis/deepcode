@@ -32,6 +32,7 @@ export {
 export { PluginProgram, pluginToolName } from './runtime/program.js';
 export type {
   Plugin,
+  PluginCard,
   PluginCommandResult,
   PluginToolContext,
   PluginToolFunction,

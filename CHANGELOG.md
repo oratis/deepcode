@@ -63,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Installing a plugin shows what it does first**: its program and what that can ask for, hooks, tool servers, skills, commands. An update shows what is new. `deepcode plugins inspect` shows it without installing, `update` gets the next version, and `rollback` goes back. See [Plugins](docs/plugins.md).
 - A plugin can say in `permissions` what its program asks for. Anything else is refused.
 - **Plugins can give the model tools.** A tool is a function in `index.js`; it runs in the sandbox of the plugin, and whatever it asks for goes by your rules. `deepcode plugins new` writes a first one, `deepcode plugins test` tries it without installing or a model. See [writing a plugin](docs/plugins.md#write-one).
+- A tool of a plugin can show a small table in the conversation, in the desktop app and in `deepcode web`. What the model got is one click away. See [cards](docs/plugins.md#a-card).
 - Hooks and servers of a plugin find their own files with `DEEPCODE_PLUGIN_ROOT`.
 - **Use any server with an OpenAI-compatible endpoint**: a gateway of your company, OpenRouter, or Ollama and LM Studio on your own computer. Add it under **Settings → Models** in the desktop app, or under `providers` in the settings. It gets its own key and never the one of DeepSeek. See [your own providers](docs/multi-model.md#自己的服务商).
 - `/model` without a name lists the models of each provider.

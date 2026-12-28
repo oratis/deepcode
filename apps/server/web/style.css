@@ -183,6 +183,7 @@ textarea {
   border-radius: 12px;
 }
 .entry.tool {
+  white-space: normal;
   padding: 6px 12px;
   font-size: 13px;
   background: var(--box);
@@ -191,6 +192,32 @@ textarea {
 }
 .entry.failed {
   border-color: var(--error);
+}
+table.card {
+  margin: 4px 0 8px;
+  border-collapse: collapse;
+}
+.card caption {
+  padding-bottom: 4px;
+  font-weight: 600;
+  text-align: left;
+}
+.card th {
+  padding: 2px 20px 2px 0;
+  color: var(--muted);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+.card td {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+.mark.warn {
+  color: var(--warning);
+}
+.mark.bad {
+  color: var(--error);
 }
 details.entry {
   white-space: normal;

@@ -1,7 +1,15 @@
 // What a session looks like on the page. Everything the page has no picture for
 // still shows, as what it is: a newer server must not lose text here.
 
+import { readResultCard, type ResultCard } from '@deepcode/core/dist/tools/presentation.js';
 import type { ProtocolEvent, ThreadSnapshot } from '@deepcode/protocol';
+
+interface Result {
+  content: string;
+  isError?: boolean;
+  /** What a tool has for people. */
+  card?: ResultCard;
+}
 
 export type Entry =
   | { kind: 'user' | 'assistant' | 'thinking' | 'error'; text: string }
@@ -11,7 +19,7 @@ export type Entry =
       id: string;
       name: string;
       input: Record<string, unknown>;
-      result?: { content: string; isError?: boolean };
+      result?: Result;
     }
   | { kind: 'other'; label: string; value: unknown };
 
@@ -68,6 +76,7 @@ function addBlock(entries: Entry[], block: Block): Entry[] {
       return finish(entries, String(block.tool_use_id), {
         content: text(block.content),
         isError: block.is_error === true,
+        ...cardOf(block.card),
       });
     default:
       return [...entries, { kind: 'other', label: String(block.type), value: block }];
@@ -91,7 +100,10 @@ export function apply(entries: Entry[], event: ProtocolEvent): Entry[] {
     case 'tool.started':
       return [...entries, { kind: 'tool', id: event.itemId, name: event.name, input: event.input }];
     case 'tool.completed':
-      return finish(entries, event.itemId, event.result);
+      return finish(entries, event.itemId, {
+        ...{ content: event.result.content, isError: event.result.isError },
+        ...cardOf(event.result.data?.card),
+      });
     // Their text has been streamed, or shows elsewhere on the page.
     case 'item.completed':
     case 'thread.started':
@@ -119,11 +131,12 @@ function write(entries: Entry[], kind: 'assistant' | 'thinking', delta: string):
   return [...entries.slice(0, -1), { kind, text: last.text + delta }];
 }
 
-function finish(
-  entries: Entry[],
-  id: string,
-  result: { content: string; isError?: boolean },
-): Entry[] {
+function cardOf(value: unknown): Pick<Result, 'card'> {
+  const card = readResultCard(value);
+  return card ? { card } : {};
+}
+
+function finish(entries: Entry[], id: string, result: Result): Entry[] {
   const at = entries.findLastIndex((entry) => entry.kind === 'tool' && entry.id === id);
   if (at < 0) return [...entries, { kind: 'other', label: 'tool_result', value: result }];
   return entries.with(at, { ...(entries[at] as Entry & { kind: 'tool' }), result });

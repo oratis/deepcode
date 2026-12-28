@@ -3,6 +3,7 @@
 // again. Decision: docs/adr/0020-plugin-tools.md
 
 import type { SandboxConfig } from '../../config/types.js';
+import { readResultCard } from '../../tools/presentation.js';
 import type { ToolHandler, ToolResult } from '../../types.js';
 import type { InstalledPlugin } from '../manifest.js';
 import type { PluginCapabilityBridge } from '../wireup.js';
@@ -72,8 +73,9 @@ export class PluginProgram {
 
 /** Text, or an object with text: nothing else reaches the model. */
 function resultOf(value: unknown): ToolResult {
-  const { content, isError } = (value ?? {}) as { content?: unknown; isError?: unknown };
+  const { content, isError, card } = (value ?? {}) as Record<string, unknown>;
   if (typeof content !== 'string')
     return { content: 'Error: the tool of the plugin returned no text', isError: true };
-  return { content, isError: isError === true };
+  const shown = readResultCard(card);
+  return { content, isError: isError === true, ...(shown && { data: { card: shown } }) };
 }

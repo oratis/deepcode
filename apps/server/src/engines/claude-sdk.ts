@@ -9,6 +9,7 @@ import {
   PROVIDERS,
   TokenBudget,
   resolveProviderConnection,
+  toolResultBlock,
   validateEndpoint,
   type DeepCodeSettings,
   type ProviderUsage,
@@ -195,17 +196,7 @@ export class ClaudeSdkEngine implements AgentEngine {
             content: [{ type: 'tool_use', id: event.id, name: event.name, input: event.input }],
           });
         if (event.type === 'tool_result')
-          history.push({
-            role: 'user',
-            content: [
-              {
-                type: 'tool_result',
-                tool_use_id: event.id,
-                content: event.result.content,
-                is_error: event.result.isError,
-              },
-            ],
-          });
+          history.push({ role: 'user', content: [toolResultBlock(event.id, event.result)] });
         options.onEvent?.(event);
       },
     });
