@@ -210,6 +210,15 @@ that reject the backend credential path; all workspace mutations use the version
 - The page writes everything it gets as text. Its content security policy allows no inline scripts and nothing from elsewhere.
 - API keys never reach the page. The protocol has no call that returns one.
 
+With `--remote <name>`, [paired phones](web.md#from-your-phone) come in through a tunnel of yours. DeepCode still listens on `127.0.0.1` only.
+
+- That one name is accepted as `Host`, and only its `https://` as `Origin`. The start token is refused for anything that comes under that name, or with a header that proxies add.
+- A device is let in by a code with 256 bits that works once and for 10 minutes. It then has a secret of its own. `~/.deepcode/web-devices.json` has the SHA-256 of each, and only you can read it.
+- The server has a list of what a device may ask for: what runs or waits, reading those sessions, allowing once, denying, answering, stopping. Everything else is refused, also what is added to the protocol later. A payment can only be denied.
+- A device that you remove is refused from its next request on, and stops hearing anything within 3 seconds. If the file can't be read, no device gets in.
+- Whoever holds a paired phone can allow what the agent asks for at that moment. That runs on your computer. The sandbox, `deny` rules and the file contract apply as always.
+- A tunnel or proxy that ends the encryption can read what passes through it, and act as the phone.
+
 What this does not protect against: whoever has the token acts as you, and a browser extension that may read all pages can read it. The page is not encrypted, which only matters if you forward the port over something other than an encrypted connection.
 
 ### Editors

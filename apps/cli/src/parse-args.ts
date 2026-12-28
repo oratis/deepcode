@@ -25,6 +25,8 @@ export interface ParsedArgs {
   profile?: RuntimeProfileId;
   /** For `deepcode web`. */
   port?: number;
+  /** `deepcode web`: the name under which paired devices reach this computer. */
+  remote?: string;
   model?: string;
   effort?: Effort;
   maxTurns?: number;
@@ -192,6 +194,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
         else out.unknownFlags.push(`--port ${value ?? ''}`);
         break;
       }
+      case a === '--remote': {
+        const name = hostName(next());
+        if (name) out.remote = name;
+        else out.unknownFlags.push('--remote (needs a name like my-mac.example.com)');
+        break;
+      }
       case a === '--profile': {
         const value = next();
         if (value && (RUNTIME_PROFILES as readonly string[]).includes(value))
@@ -328,6 +336,17 @@ export function parseArgs(argv: string[]): ParsedArgs {
   return out;
 }
 
+/** The host in it, as a browser sends it: lower case, and without port 443. */
+function hostName(value: string | undefined): string | undefined {
+  try {
+    const url = new URL(value!.includes('://') ? value! : `https://${value}`);
+    const plain = url.protocol === 'https:' && url.href === `https://${url.host}/`;
+    return plain ? url.host : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function helpText(version: string): string {
   return `DeepCode v${version} — DeepSeek-powered AI coding agent
 
@@ -349,6 +368,8 @@ USAGE
   deepcode scheduler run                Run due scheduled jobs (invoked by launchd)
   deepcode mcp serve                    Expose DeepCode tools as an MCP server (stdio)
   deepcode web [--port <n>]             Your sessions in a browser on this computer
+  deepcode web --port <n> --remote <name>  Also let paired phones answer, through your tunnel
+  deepcode web pair|devices|forget <id>    Pair a phone, list them, take one's access back
   deepcode acp                          For editors with the Agent Client Protocol (stdio)
   deepcode app-server                  Run the experimental lifecycle server (JSONL stdio)
   deepcode diagnostics export           Write a redacted app-server support bundle

@@ -2,11 +2,13 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { createAppServer, type AppServerParts } from './run.js';
-import { WebHost } from './web-host.js';
+import { WebHost, type WebHostOptions } from './web-host.js';
 
 export interface RunWebHostOptions extends AppServerParts {
   cwd: string;
   port?: number;
+  /** Lets paired devices in. */
+  remote?: WebHostOptions['remote'];
   /** Gets the address that opens the page. It has the token in it. */
   onReady: (address: string) => void;
   /** Ends the host, and the turns that still run. */
@@ -20,6 +22,7 @@ export async function runWebHost(options: RunWebHostOptions): Promise<void> {
   const host: WebHost = new WebHost({
     handle: (request) => server.handle(request),
     ...{ page, cwd: options.cwd, port: options.port },
+    remote: options.remote,
   });
   const address = await host.listen();
   try {

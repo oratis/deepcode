@@ -2,6 +2,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -11,7 +12,7 @@ import { ProtocolClient, WebConnection, type ProtocolEvent } from '@deepcode/app
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { startModel, type ModelServer } from './model-server.test-util.js';
-import { runWebCommand } from './web-cmd.js';
+import { runWebCommand, type WebCommandOptions } from './web-cmd.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -46,17 +47,20 @@ afterEach(async () => {
 
 const text = (stream: PassThrough): string => (stream.read() as Buffer | null)?.toString() ?? '';
 
-async function start(port?: number) {
+async function start(options: Partial<WebCommandOptions> = {}) {
   const [output, errOutput] = [new PassThrough(), new PassThrough()];
   const stop = new AbortController();
-  const ended = runWebCommand({ home, cwd, port, signal: stop.signal, output, errOutput });
+  const ended = runWebCommand({
+    ...{ home, cwd, signal: stop.signal, output, errOutput, ...options },
+  });
   let printed = '';
   await vi.waitFor(() => {
     printed += text(output);
     expect(printed).toContain('Ctrl+C');
   });
   const [, url, token] = /(http:\S+)#token=(\S+)/.exec(printed)!;
-  return { url: url!, token: token!, stop: () => stop.abort(), ended, errOutput };
+  const printedNow = (): string => (printed += text(output));
+  return { url: url!, token: token!, stop: () => stop.abort(), ended, errOutput, printedNow };
 }
 
 it('serves the page, and turns that ask before they write', async () => {
@@ -125,4 +129,84 @@ it('says when the port is taken', async () => {
   expect(text(errOutput)).toBe(`Port ${port} is in use. Choose another one.\n`);
   web.stop();
   await web.ended;
+});
+
+/** What a command that ends by itself writes. */
+async function run(...command: string[]) {
+  const [output, errOutput] = [new PassThrough(), new PassThrough()];
+  const { signal } = new AbortController();
+  const code = await runWebCommand({ home, cwd, signal, output, errOutput, command });
+  return { code, output: text(output), errOutput: text(errOutput) };
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+it('pairs a phone, which approves once, and is forgotten again', async () => {
+  expect(await run('pair')).toMatchObject({ code: 1, errOutput: expect.stringContaining('First') });
+  const remote = 'my-mac.example';
+  const web = await start({ port: await freePort(), remote });
+  expect(web.printedNow()).toContain(`https://${remote} to ${web.url.slice(0, -1)}`);
+  const code = (printed: string): string => /#pair=(\S+)/.exec(printed)![1]!;
+  const first = code(web.printedNow());
+  // Another terminal makes a new code; the one before it is no good any more.
+  const { output } = await run('pair');
+  expect(output).toContain(`https://${remote}/#pair=`);
+  const show = (shown: string) =>
+    fetch(new URL('api/devices', web.url), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${shown}`, 'content-type': 'application/json' },
+      body: '{"name":"Phone"}',
+    });
+  expect((await show(first)).status).toBe(401);
+  const { secret } = (await (await show(code(output))).json()) as { secret: string };
+
+  const desk = new ProtocolClient(new WebConnection({ url: web.url, token: web.token }));
+  const phone = new ProtocolClient(new WebConnection({ url: web.url, token: secret }));
+  await Promise.all([desk.connect(), phone.connect()]);
+  const { id: threadId } = await desk.request('thread/start', { cwd });
+  const turn = await desk.request('turn/start', { threadId, input: { text: 'write a file' } });
+  const asked = async () =>
+    (await phone.request('attention/list')).items.find((item) => item.kind === 'approval');
+  await expect.poll(asked, { timeout: 20_000 }).toBeDefined();
+  // It says which mode the agent works in.
+  expect(await asked()).toMatchObject({ toolName: 'Write', mode: 'default' });
+  const { requestId } = (await asked()) as { requestId: string };
+  await phone.request('approval/respond', {
+    ...{ threadId, turnId: turn.id, requestId, decision: 'allow' },
+  });
+  await expect
+    .poll(() => readFile(join(cwd, 'a.txt'), 'utf8').catch(() => ''), { timeout: 20_000 })
+    .toBe('hello');
+  expect(web.printedNow()).toMatch(/Paired: Phone \(\w+\)\n.*Phone allowed Write once/);
+
+  const [id] = (await run('devices')).output.split('  ');
+  expect(await run('forget')).toMatchObject({ code: 1 });
+  expect(await run('forget', 'nobody')).toMatchObject({ code: 1 });
+  expect(await run('forget', id!)).toMatchObject({
+    code: 0,
+    output: "Phone can't get in any more.\n",
+  });
+  expect((await run('devices')).output).toBe('No devices are paired.\n');
+  await expect(phone.request('attention/list')).rejects.toThrow('does not accept');
+  await Promise.all([desk.close(), phone.close()]);
+  web.stop();
+  expect(await web.ended).toBe(0);
+});
+
+it('needs a port for the tunnel, and knows its own commands', async () => {
+  const [output, errOutput] = [new PassThrough(), new PassThrough()];
+  const { signal } = new AbortController();
+  const options = { home, cwd, signal, output, errOutput };
+  expect(await runWebCommand({ ...options, remote: 'my-mac.example' })).toBe(1);
+  expect(text(errOutput)).toContain('--remote needs --port');
+  expect(await run('serve')).toMatchObject({
+    code: 1,
+    errOutput: expect.stringContaining('Usage'),
+  });
 });

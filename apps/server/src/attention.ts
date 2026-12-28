@@ -13,6 +13,11 @@ import {
 
 import { RequestValidationError, requiredId } from './request-params.js';
 
+/** What an approval is about. */
+export type AskedApproval = Pick<
+  Extract<AttentionItem, { kind: 'approval' }>,
+  'toolName' | 'reason' | 'rule' | 'mode'
+>;
 type TurnInfo = Pick<AttentionItem, 'threadId' | 'turnId' | 'cwd' | 'title' | 'since'>;
 
 /**
@@ -86,23 +91,14 @@ export class AttentionQueue {
     else this.bump();
   }
 
-  approval(
-    requestId: string,
-    turnId: string,
-    since: string,
-    toolName: string,
-    reason: string,
-    rule?: string,
-  ) {
+  approval(requestId: string, turnId: string, since: string, asked: AskedApproval) {
     this.wait(turnId, (turn) => ({
       ...turn,
+      ...asked,
       since,
       id: requestId,
       kind: 'approval',
       requestId,
-      toolName,
-      reason,
-      rule,
     }));
   }
 

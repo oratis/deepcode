@@ -32,7 +32,7 @@ import {
 } from '@deepcode/protocol';
 
 import type { Attempts, AttemptsPort } from './attempts.js';
-import type { AttentionQueue } from './attention.js';
+import type { AskedApproval, AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
 import type { Goals, GoalsPort } from './goals.js';
 import type { PluginRequests } from './plugin-requests.js';
@@ -79,6 +79,8 @@ export interface TurnExecutionArgs {
     rule?: string,
     /** Of the tool call it is about. */
     itemId?: string,
+    /** The permission mode at this moment. */
+    mode?: string,
   ) => Promise<'allow' | 'deny' | 'always'>;
   requestUserInput: (request: {
     question: string;
@@ -858,8 +860,10 @@ export class AppServer {
             usage,
           });
         },
-        requestApproval: (toolName, reason, rule, itemId) =>
-          this.requestApproval(traceId, thread.id, turn.id, toolName, reason, rule, itemId),
+        requestApproval: (toolName, reason, rule, itemId, mode) =>
+          this.requestApproval(traceId, thread.id, turn.id, {
+            ...{ toolName, reason, rule, itemId, mode },
+          }),
         requestUserInput: (request) => this.requestUserInput(traceId, thread.id, turn.id, request),
       });
       // However it ended, nobody reads what comes now.
@@ -933,10 +937,7 @@ export class AppServer {
     traceId: string,
     threadId: string,
     turnId: string,
-    toolName: string,
-    reason: string,
-    rule?: string,
-    itemId?: string,
+    { itemId, ...asked }: AskedApproval & { itemId?: string },
   ): Promise<'allow' | 'deny' | 'always'> {
     const requestId = this.nextInteractionId();
     const response = new Promise<'allow' | 'deny' | 'always'>((resolve) => {
@@ -944,7 +945,7 @@ export class AppServer {
         kind: 'approval',
         threadId,
         turnId,
-        rule,
+        rule: asked.rule,
         resolve,
       });
     });
@@ -954,12 +955,10 @@ export class AppServer {
       threadId,
       turnId,
       requestId,
-      toolName,
-      reason,
       ...(itemId !== undefined && { itemId }),
-      rule,
+      ...asked,
     });
-    this.attention?.approval(requestId, turnId, this.now(), toolName, reason, rule);
+    this.attention?.approval(requestId, turnId, this.now(), asked);
     return response;
   }
 

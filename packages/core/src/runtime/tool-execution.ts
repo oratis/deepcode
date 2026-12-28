@@ -362,7 +362,8 @@ export class ToolExecutionService {
       Promise.resolve()
         .then(() => {
           this.check(signal);
-          return this.options.approval!(name, input, verdict, id);
+          const { mode } = this.policy;
+          return this.options.approval!(name, input, { ...verdict, mode }, id);
         })
         .then(finish, (error: unknown) => {
           signal.removeEventListener('abort', abort);

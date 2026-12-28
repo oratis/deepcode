@@ -99,8 +99,9 @@ export class RuntimeHostExecutor implements TurnExecutor {
       reason: string,
       rule?: string,
       callId?: string,
+      mode?: Mode,
     ) => {
-      const decision = await args.requestApproval(toolName, reason, rule, callId);
+      const decision = await args.requestApproval(toolName, reason, rule, callId, mode);
       interactionItems.push({
         type: 'approval',
         payload: { toolName, decision, reason },
@@ -192,6 +193,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
             ),
             rule,
             callId,
+            verdict.mode,
           );
           if (decision === 'always' && rule) {
             granted.push(rule);

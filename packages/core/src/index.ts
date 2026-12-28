@@ -124,7 +124,7 @@ export {
 } from './sessions/index.js';
 
 export { replaceFile } from './sessions/lease.js';
-export { stillRuns, thisProcess, type ProcessId } from './process-lock.js';
+export { stillRuns, thisProcess, withLock, type ProcessId } from './process-lock.js';
 
 // Agent loop
 export { runAgent, AGENT_MODULE_VERSION } from './agent.js';

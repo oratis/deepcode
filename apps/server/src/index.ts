@@ -6,6 +6,8 @@ export * from './stdio.js';
 export * from './run.js';
 export { runWebHost, type RunWebHostOptions } from './run-web.js';
 export { WebHost, type WebHostOptions } from './web-host.js';
+export { PAIRING_MS, WebDevices, type Device } from './web-devices.js';
+export type { RemoteAnswer } from './web-approver.js';
 export { runAcpAgent, type RunAcpAgentOptions } from './acp/run.js';
 export * from './client.js';
 export * from './structured-logger.js';

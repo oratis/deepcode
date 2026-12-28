@@ -44,6 +44,23 @@ const ZH = {
   'Old tool output no longer goes to the model.': '旧的工具输出不再发给模型。',
   'The turn that ran had already ended.': '那个回合已经结束了。',
   'Open the address that `deepcode web` printed.': '请打开 `deepcode web` 打印出来的地址。',
+  'Decide automatically': '自动判断',
+  'Never ask': '从不询问',
+  'Skip approvals': '跳过审批',
+  'Nothing runs, and nothing waits for you.': '没有正在运行的会话，也没有事情等你处理。',
+  'Nothing waits for you in this session.': '这个会话里没有事情等你处理。',
+  'A payment can only be allowed on the computer itself.': '付款只能在电脑上批准。',
+  Name: '名称',
+  'Pair this device': '配对这台设备',
+  'This device can then answer what your sessions ask, and stop them. Nothing else.':
+    '配对后，这台设备可以回答会话的提问和审批，也可以停止会话，除此之外什么都做不了。',
+  'To take that back: deepcode web forget': '收回权限：deepcode web forget',
+  'This link is not good any more. Get a new one: deepcode web pair':
+    '这个链接已经失效。重新生成：deepcode web pair',
+  'DeepCode did not answer. Try again.': 'DeepCode 没有回应，请重试。',
+  'This device is not paired.': '这台设备还没有配对。',
+  'This device is not paired any more.': '这台设备已不再配对。',
+  'Open the link that `deepcode web pair` prints.': '请打开 `deepcode web pair` 打印出来的链接。',
 } as const;
 
 export type Word = keyof typeof ZH;

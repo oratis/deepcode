@@ -18,6 +18,11 @@ export interface ThreadClaimResult {
 
 /** Part of what `initialize` returns when `capabilities.owners` is set. */
 export interface HostInfo {
+  /**
+   * A paired device, which can answer what a session waits for and stop turns,
+   * and nothing else. `cwd` is empty for it. Absent for one that can do everything.
+   */
+  role?: 'approver';
   /** The client that asked. */
   client: string;
   /** Where new sessions start. */

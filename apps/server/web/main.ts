@@ -8,6 +8,7 @@ import type { ResultCard } from '@deepcode/core/dist/tools/presentation.js';
 import {
   isBlocking,
   ProtocolClient,
+  UnauthorizedError,
   WebConnection,
   type ApprovalDecision,
   type AttentionItem,
@@ -19,10 +20,14 @@ import {
 } from '@deepcode/protocol';
 
 import { apply, fromThread, target, type Entry } from './timeline.js';
-import { language, t } from './words.js';
+import { language, t, type Word } from './words.js';
 
 const TOKEN = 'deepcode.token';
 const SECRET = 'deepcode.secret';
+/** Of a paired device. It outlives the window, and the host. */
+const DEVICE = 'deepcode.device';
+/** As in the core: a payment is allowed on the computer itself. */
+const PAYMENT = 'payment.send';
 
 let host: InitializeResult;
 let sessions: ThreadListEntry[] = [];
@@ -31,6 +36,8 @@ let owners: Record<string, string | null> = {};
 let online = true;
 let lost = false;
 let problem = '';
+/** The host doesn't let this window in any more. */
+let over = false;
 /** The session on screen. `reading` counts reads, so that a late answer is dropped. */
 let open: { thread: ThreadSnapshot; entries: Entry[]; turnId?: string } | undefined;
 let reading = 0;
@@ -49,9 +56,16 @@ if (hash.has('token')) {
   history.replaceState(null, '', location.pathname);
 }
 
+if (hash.has('pair')) {
+  for (const key of [TOKEN, SECRET]) sessionStorage.removeItem(key);
+  history.replaceState(null, '', location.pathname);
+}
+
 const connection = new WebConnection({
   url: `${location.origin}/`,
-  token: sessionStorage.getItem(TOKEN) ?? undefined,
+  get token() {
+    return sessionStorage.getItem(TOKEN) ?? localStorage.getItem(DEVICE) ?? undefined;
+  },
   secret: sessionStorage.getItem(SECRET) ?? undefined,
   onSecret: (secret) => sessionStorage.setItem(SECRET, secret),
   onOnline: (now) => {
@@ -91,9 +105,13 @@ async function update(work: () => Promise<unknown>): Promise<void> {
   render();
 }
 
+/** This window answers and stops, and nothing else. */
+const isApprover = (): boolean => host.host?.role === 'approver';
+
 // ── State ────────────────────────────────────────────────────────────────
 
 async function readList(): Promise<void> {
+  if (isApprover()) return readWaiting();
   const [list] = await Promise.all([request('thread/list'), readWaiting()]);
   sessions = list.threads;
 }
@@ -109,13 +127,20 @@ async function readWaiting(): Promise<void> {
 
 async function read(threadId: string): Promise<void> {
   const mine = ++reading;
-  const thread = await request('thread/resume', { threadId });
+  const thread = isApprover()
+    ? await request('thread/read', { threadId })
+    : await request('thread/resume', { threadId });
   if (mine !== reading) return;
+  if (!thread) {
+    // What came as events stays on screen.
+    if (open?.thread.id !== threadId) problem = t('Nothing waits for you in this session.');
+    return;
+  }
   const running = thread.turns.find(({ status }) => status === 'in_progress');
   open = { thread, entries: fromThread(thread), turnId: running?.id };
   // The thread has all of a turn that is over.
   if (live.get(threadId)?.turnId !== running?.id) live.delete(threadId);
-  for (const item of waiting)
+  for (const item of isApprover() ? [] : waiting)
     if (item.threadId === threadId && (item.kind === 'finished' || item.kind === 'failed'))
       void request('attention/ack', { id: item.id }).catch(() => undefined);
 }
@@ -296,7 +321,7 @@ function schedule(): void {
 }
 
 function render(): void {
-  if (!host) return;
+  if (!host || over) return;
   const blocked = waiting.filter(isBlocking);
   document.title = `${blocked.length ? `(${blocked.length}) ` : ''}${open ? titleOf(open.thread) : 'DeepCode'}`;
   parts.head.replaceChildren(
@@ -329,7 +354,7 @@ function place(...wanted: HTMLElement[]): void {
 function renderSession({ thread, entries, turnId }: NonNullable<typeof open>): void {
   const running = live.get(thread.id);
   const owner = owners[thread.id];
-  const theirs = !!turnId && !!owner && owner !== connection.client;
+  const theirs = !isApprover() && !!turnId && !!owner && owner !== connection.client;
   const { scrollHeight, scrollTop, clientHeight } = document.scrollingElement!;
   const following = scrollHeight - scrollTop - clientHeight < 80;
   // The turn that runs is in the thread too, but with its question only.
@@ -367,7 +392,10 @@ function renderSession({ thread, entries, turnId }: NonNullable<typeof open>): v
   send.disabled = text.disabled || !online || sending;
   stop.hidden = !turnId;
   mode.hidden = !!turnId;
-  place(parts.head, parts.timeline, parts.notices, parts.waiting, parts.composer);
+  text.hidden = send.hidden = isApprover();
+  if (isApprover()) mode.hidden = true;
+  const writes = !isApprover() || turnId ? [parts.composer] : [];
+  place(parts.head, parts.timeline, parts.notices, parts.waiting, ...writes);
   if (following) document.scrollingElement!.scrollTop = document.scrollingElement!.scrollHeight;
 }
 
@@ -418,6 +446,24 @@ function renderList(blocked: AttentionItem[]): void {
     );
   const status = new Map(waiting.map((item) => [item.threadId, item.kind]));
   const badges = { running: 'Runs now', failed: 'Failed', finished: 'Finished' } as const;
+  const list = (rows: HTMLElement[], none: Word): HTMLElement =>
+    rows.length ? h('ul', {}, ...rows) : h('p', { className: 'muted' }, t(none));
+  const when = (time: string): string => new Date(time).toLocaleString(language);
+  const all = sessions.map(({ id, title, cwd, updatedAt }) => {
+    const kind = status.get(id);
+    const badge = kind && kind in badges ? t(badges[kind as keyof typeof badges]) : undefined;
+    return row(id, title ?? t('Untitled session'), `${cwd} · ${when(updatedAt)}`, badge);
+  });
+  const others = waiting.flatMap((item) =>
+    item.kind in badges
+      ? row(
+          item.threadId,
+          item.title ?? t('Untitled session'),
+          `${item.cwd} · ${when(item.since)}`,
+          t(badges[item.kind as keyof typeof badges]),
+        )
+      : [],
+  );
   parts.list.replaceChildren(
     ...(blocked.length
       ? [
@@ -431,27 +477,21 @@ function renderList(blocked: AttentionItem[]): void {
           ),
         ]
       : []),
-    h('h2', {}, t('New session')),
-    h(
-      'div',
-      { className: 'actions' },
-      folder,
-      button(t('Start'), () => void act(start), 'primary'),
-    ),
-    h('h2', {}, t('Sessions')),
-    sessions.length
-      ? h(
-          'ul',
-          {},
-          ...sessions.map(({ id, title, cwd, updatedAt }) => {
-            const kind = status.get(id);
-            const badge =
-              kind && kind in badges ? t(badges[kind as keyof typeof badges]) : undefined;
-            const when = new Date(updatedAt).toLocaleString(language);
-            return row(id, title ?? t('Untitled session'), `${cwd} · ${when}`, badge);
-          }),
-        )
-      : h('p', { className: 'muted' }, t('No sessions yet.')),
+    ...(isApprover()
+      ? blocked.length && !others.length
+        ? []
+        : [h('h2', {}, t('Sessions')), list(others, 'Nothing runs, and nothing waits for you.')]
+      : [
+          h('h2', {}, t('New session')),
+          h(
+            'div',
+            { className: 'actions' },
+            folder,
+            button(t('Start'), () => void act(start), 'primary'),
+          ),
+          h('h2', {}, t('Sessions')),
+          list(all, 'No sessions yet.'),
+        ]),
   );
 }
 
@@ -561,25 +601,40 @@ function drawCard({ title, status, rows }: ResultCard): HTMLElement {
   );
 }
 
+const MODES: Partial<Record<string, Word>> = {
+  default: 'Ask before changes',
+  acceptEdits: 'Accept edits',
+  plan: 'Plan only',
+  auto: 'Decide automatically',
+  dontAsk: 'Never ask',
+  bypassPermissions: 'Skip approvals',
+};
+
 function drawRequest(item: AttentionItem): HTMLElement {
   const { threadId, turnId } = item;
   const section = h('section');
   section.dataset.id = item.id;
   if (item.kind === 'approval') {
-    const { toolName, reason, rule, requestId } = item;
+    const { toolName, reason, rule, mode, requestId } = item;
+    const elsewhere = isApprover() && toolName === PAYMENT;
     const decide = (decision: ApprovalDecision) => () =>
       void act(() => request('approval/respond', { threadId, turnId, requestId, decision, rule }));
-    section.append(
+    const text = h(
+      'div',
+      {},
       h('h2', {}, t('DeepCode wants to use {tool}', { tool: toolName })),
       h('pre', {}, reason),
+      mode && h('p', { className: 'muted' }, t('Mode'), ': ', MODES[mode] ? t(MODES[mode]) : mode),
+      elsewhere && h('p', {}, t('A payment can only be allowed on the computer itself.')),
       h(
         'div',
         { className: 'actions' },
         button(t('Deny'), decide('deny')),
         rule && button(t('Always allow {rule}', { rule }), decide('always')),
-        button(t('Allow once'), decide('allow'), 'primary'),
+        !elsewhere && button(t('Allow once'), decide('allow'), 'primary'),
       ),
     );
+    section.append(text);
   } else if (item.kind === 'question') {
     const { requestId } = item;
     const own = h('input', { type: 'text', label: t('Your own answer') });
@@ -617,7 +672,81 @@ function drawRequest(item: AttentionItem): HTMLElement {
 
 // ── Start ────────────────────────────────────────────────────────────────
 
+/** Resolves once the code that brought this device here has let it in. */
+function pair(code: string): Promise<void> {
+  return new Promise((resolve) => {
+    const [, kind = ''] = /(iPhone|iPad|Android|Mac|Windows|Linux)/.exec(navigator.userAgent) ?? [];
+    const name = h('input', { type: 'text', value: kind, label: t('Name'), maxLength: 40 });
+    const wrong = h('p', { className: 'error', role: 'alert' });
+    const go = h('button', { type: 'submit', className: 'primary' }, t('Pair this device'));
+    const form = h(
+      'form',
+      {
+        className: 'pair',
+        onsubmit: async (event: SubmitEvent) => {
+          event.preventDefault();
+          go.disabled = true;
+          const response = await fetch('api/devices', {
+            method: 'POST',
+            headers: { authorization: `Bearer ${code}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ name: name.value }),
+          }).catch(() => undefined);
+          if (response?.ok) {
+            localStorage.setItem(DEVICE, ((await response.json()) as { secret: string }).secret);
+            return resolve();
+          }
+          go.disabled = response?.status === 401;
+          wrong.textContent = t(
+            go.disabled
+              ? 'This link is not good any more. Get a new one: deepcode web pair'
+              : 'DeepCode did not answer. Try again.',
+          );
+        },
+      },
+      h(
+        'p',
+        {},
+        t('This device can then answer what your sessions ask, and stop them. Nothing else.'),
+      ),
+      h('p', { className: 'muted' }, t('To take that back: deepcode web forget')),
+      h('label', {}, t('Name'), ' ', name),
+      wrong,
+      h('div', { className: 'actions' }, go),
+    );
+    document.body.replaceChildren(h('header', {}, h('h1', {}, 'DeepCode')), form);
+  });
+}
+
+/** Says why there is nothing to see. */
+function shutOut(error: unknown): void {
+  over = true;
+  const away = location.protocol === 'https:';
+  const paired = localStorage.getItem(DEVICE) !== null;
+  const message = error instanceof Error ? error.message : String(error);
+  document.body.replaceChildren(
+    h('header', {}, h('h1', {}, 'DeepCode')),
+    h(
+      'p',
+      { className: 'notices error', role: 'alert' },
+      away && error instanceof UnauthorizedError
+        ? t(paired ? 'This device is not paired any more.' : 'This device is not paired.')
+        : message,
+    ),
+    h(
+      'p',
+      { className: 'notices' },
+      t(
+        away
+          ? 'Open the link that `deepcode web pair` prints.'
+          : 'Open the address that `deepcode web` printed.',
+      ),
+    ),
+  );
+}
+
 client.subscribe(receive);
+client.subscribeDisconnect(shutOut);
+if (hash.has('pair')) await pair(hash.get('pair')!);
 try {
   host = await client.connect();
   owners = { ...host.host!.owners, ...owners };
@@ -625,10 +754,5 @@ try {
   await readList();
   await show(addressed());
 } catch (error) {
-  const message = error instanceof Error ? error.message : String(error);
-  document.body.replaceChildren(
-    h('header', {}, h('h1', {}, 'DeepCode')),
-    h('p', { className: 'notices error', role: 'alert' }, message),
-    h('p', { className: 'notices' }, t('Open the address that `deepcode web` printed.')),
-  );
+  shutOut(error);
 }

@@ -1112,12 +1112,12 @@ describe('runAgent', () => {
         model: 'deepseek-chat',
         cwd,
         mode: 'default',
-        approval: async (tool) => {
-          asked.push(tool);
+        approval: async (tool, _input, { mode }) => {
+          asked.push(`${tool} in ${mode}`);
           return false;
         },
       });
-      expect(asked).toEqual(['Write']);
+      expect(asked).toEqual(['Write in default']);
       expect(result.stopReason).toBe('end_turn');
     });
   });

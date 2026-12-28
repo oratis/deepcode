@@ -229,6 +229,9 @@ project. It is absent when the call cannot be allowed for good: see
 [the security model](../security-model.md). A client that offers "always" has to show the rule and
 send it back with the decision. `always` with another rule, or without one, allows this call only.
 
+`mode`, in both places, is the permission mode that the agent was in when it asked. It can change
+within a turn. Show it where the user can't see it otherwise.
+
 `itemId` is the tool call that the approval is about, as in `tool.started`. A sub-agent's calls have no
 `tool.started`, so a client can get an `itemId` that it doesn't know.
 

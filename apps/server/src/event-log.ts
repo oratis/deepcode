@@ -2,6 +2,7 @@ import { turnIdOf, type ProtocolEvent } from '@deepcode/protocol';
 
 interface Entry {
   seq: number;
+  type: ProtocolEvent['type'];
   line: string;
   turnId?: string;
 }
@@ -28,7 +29,7 @@ export class EventLog {
 
   append(event: ProtocolEvent): void {
     const line = JSON.stringify({ seq: ++this.last, event });
-    this.entries.push({ seq: this.last, line, turnId: turnIdOf(event) });
+    this.entries.push({ seq: this.last, type: event.type, line, turnId: turnIdOf(event) });
     this.size += line.length;
     let drop = 0;
     while (
