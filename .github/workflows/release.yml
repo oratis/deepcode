@@ -65,7 +65,7 @@ jobs:
       - run: pnpm --dir apps/cli package:check
       - name: Upgrade and downgrade rehearsal
         run: |
-          for tag in v0.6.1 v0.4.0; do
+          for tag in v0.7.0 v0.4.0; do
             git fetch --no-tags --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
             pnpm rehearse:upgrade "$tag"
           done

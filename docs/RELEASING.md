@@ -288,7 +288,7 @@ documented in [`design/release-gates-v1.md`](design/release-gates-v1.md).
 ### Upgrade and downgrade
 
 ```bash
-pnpm rehearse:upgrade v0.6.1   # the version most people have
+pnpm rehearse:upgrade v0.7.0   # the latest release
 pnpm rehearse:upgrade v0.4.0   # the last one with the old session files
 ```
 
@@ -297,7 +297,7 @@ turn on the same data, in a temporary folder and with a model on this machine. E
 be there at each point and be sent to the model, also after the journal was written anew and after
 a turn was killed halfway. For versions before 0.5 it checks that their files stay byte for byte as
 they were. It takes a few seconds, and CI runs both. **After a release, put its tag in the place of
-v0.6.1** in `ci.yml` and `release.yml`.
+v0.7.0** in `ci.yml` and `release.yml`.
 
 ### How fast it is
 
