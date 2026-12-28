@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import { clearTimeout, setTimeout } from 'node:timers';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, URL } from 'node:url';
 
 const cliRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const reportPath = join(cliRoot, 'dist/npm/package-report.json');
@@ -123,6 +123,8 @@ try {
     assert.equal(thread.title, 'Installed CLI smoke');
   });
 
+  await webJourney(bin);
+
   const settings = join(temporary, 'sdk-settings.json');
   await writeFile(settings, JSON.stringify({ engine: 'claude-sdk' }));
   const sdkArgs = [
@@ -183,6 +185,7 @@ export function query() {
       'schema asset/profile',
       'stdio session lifecycle',
       'restart durability',
+      'web host and page',
       'optional SDK absent/present',
     ],
   };
@@ -190,6 +193,43 @@ export function query() {
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
 } finally {
   await rm(temporary, { recursive: true, force: true });
+}
+
+async function webJourney(bin) {
+  const child = spawn(process.execPath, [bin, 'web'], {
+    cwd: workspace,
+    env: environment,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const exit = new Promise((resolve) => child.once('exit', resolve));
+  const late = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  try {
+    let address;
+    for await (const line of createInterface({ input: child.stdout })) {
+      address = /(http:\S+)#token=(\S+)/.exec(line);
+      if (address) break;
+    }
+    assert(address, 'deepcode web printed no address');
+    const [, url, token] = address;
+    for (const file of ['', 'main.js', 'style.css'])
+      assert.equal((await globalThis.fetch(new URL(file, url))).status, 200);
+    const joined = await globalThis.fetch(new URL('api/clients', url), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const { secret } = await joined.json();
+    const answer = await globalThis.fetch(new URL('api/request', url), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 1, method: 'thread/list', params: {} }),
+    });
+    assert.equal((await answer.json()).result.threads.length, 1);
+    child.kill('SIGINT');
+    assert.equal(await exit, 0);
+  } finally {
+    clearTimeout(late);
+    child.kill('SIGKILL');
+  }
 }
 
 async function journey(bin, body) {

@@ -198,6 +198,19 @@ filesystem plugin, shell permission, generic process-exit permission, file-revea
 route to the provider API. Read-only file preview and session history use explicit Rust commands
 that reject the backend credential path; all workspace mutations use the versioned protocol.
 
+### The web page
+
+`deepcode web` serves the app-server to browsers on this computer. Any website can send requests to a local port, so:
+
+- It listens on `127.0.0.1` only, and refuses a `Host` other than `127.0.0.1` or `localhost` with its own port. That stops a name of somebody else that was pointed at this computer (DNS rebinding).
+- Every call except the page's own files needs a secret in the `Authorization` header. There is no cookie that a browser would add for another site, there are no CORS headers, and a foreign `Origin` is refused.
+- The start token has 256 bits and is new at each start. It is printed in the terminal, not written to disk, and sits behind the `#` of the address, which browsers don't send. Each window trades it for a secret of its own.
+- While a turn runs, only the window that owns it can approve, answer or write. Taking it over is an explicit click. Losing the connection never approves anything.
+- The page writes everything it gets as text. Its content security policy allows no inline scripts and nothing from elsewhere.
+- API keys never reach the page. The protocol has no call that returns one.
+
+What this does not protect against: whoever has the token acts as you, and a browser extension that may read all pages can read it. The page is not encrypted, which only matters if you forward the port over something other than an encrypted connection.
+
 ### Layer 0 — Trust store
 
 First time DeepCode opens a folder, you're asked **"Do you trust this

@@ -4,6 +4,8 @@ export * from './runtime-executor.js';
 export * from './default-runtime.js';
 export * from './stdio.js';
 export * from './run.js';
+export { runWebHost, type RunWebHostOptions } from './run-web.js';
+export { WebHost, type WebHostOptions } from './web-host.js';
 export * from './client.js';
 export * from './structured-logger.js';
 export * from './diagnostic-export.js';

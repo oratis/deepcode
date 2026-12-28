@@ -25,9 +25,9 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/build-web.mjs",
     "build:sidecar": "node scripts/build-sidecar.mjs",
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -b && tsc -p web/tsconfig.json",
     "test": "vitest run",
     "lint": "echo 'lint: configured at workspace root' && exit 0",
     "clean": "rm -rf dist *.tsbuildinfo"

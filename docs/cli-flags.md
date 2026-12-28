@@ -12,6 +12,7 @@ deepcode --continue                     # most-recent session        [M3]
 deepcode doctor                         # diagnostic checks
 deepcode upgrade                        # CLI self-update
 deepcode workspace <cmd>                # parallel workspaces, see workspaces.md
+deepcode web [--port <n>]               # your sessions in a browser, see web.md
 ```
 
 ## Action triggers
@@ -25,6 +26,7 @@ deepcode workspace <cmd>                # parallel workspaces, see workspaces.md
 | `requests [<id>] [<n>]`  | What was sent to the model, `--json` ([guide](conversations.md))    | ✅        |
 | `payments status`        | x402 payment settings, limits and use ([guide](web3-payments.md))   | ✅        |
 | `payments history [n]`   | The latest payments; both take `--json`                             | ✅        |
+| `web [--port <n>]`       | Your sessions in a browser, until Ctrl+C ([guide](web.md))          | ✅        |
 | `-p`, `--print <prompt>` | Headless one-shot                                                   | M8        |
 
 ## Session shaping

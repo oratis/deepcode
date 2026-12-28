@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop: the checks of the branch on GitHub, and one click to hand a failed one to the agent with the end of its log. This and pull requests need the GitHub CLI, signed in.
 - Permission rules can name one exact input: `Bash(=npm test)` matches `npm test` and nothing else. `Bash(npm test)` is a prefix and also matches `npm test; rm -rf dist`.
 - App-server: `rule` in `approval.requested`, `compaction` items in a thread, `usage` in a finished turn, and the optional methods `usage/summary`, `changes/*`, `rewind/*`, `shells/*` and `mcp/*`. See [the protocol](docs/design/app-server-v1.md).
+- **`deepcode web`**: your sessions in a browser on this computer. Start turns, allow or deny what DeepCode asks for, answer its questions, and stop it, in one window or several. See [DeepCode in a browser](docs/web.md).
 - **Use any server with an OpenAI-compatible endpoint**: a gateway of your company, OpenRouter, or Ollama and LM Studio on your own computer. Add it under **Settings → Models** in the desktop app, or under `providers` in the settings. It gets its own key and never the one of DeepSeek. See [your own providers](docs/multi-model.md#自己的服务商).
 - `/model` without a name lists the models of each provider.
 - `deepseek-flash` in the model lists. See [models and thinking](docs/multi-model.md#deepseek).

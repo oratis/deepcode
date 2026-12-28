@@ -342,6 +342,9 @@ export class AppServer {
         ]);
         return result;
       }
+      case 'thread/claim':
+        // Hosts with several clients answer this before it gets here.
+        throw new RequestValidationError('This host has a single client');
       case 'turn/start':
         return this.startTurn(request.params, traceId);
       case 'turn/interrupt':

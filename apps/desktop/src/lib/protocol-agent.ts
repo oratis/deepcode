@@ -1,4 +1,5 @@
 import {
+  turnIdOf,
   type AttentionListResult,
   type ChangesCommitParams,
   type ChangesCommitResult,
@@ -483,7 +484,7 @@ export class DesktopProtocolAgent {
       return;
     }
     const turnId = turnIdOf(event);
-    if (this.finishedTurns.has(turnId)) return;
+    if (!turnId || !isTurnEvent(event) || this.finishedTurns.has(turnId)) return;
     this.activeTurns.set(turnId, event.threadId);
     this.project(event);
   }
@@ -649,14 +650,9 @@ export class DesktopProtocolAgent {
   }
 }
 
-type TurnEvent = Exclude<
-  ProtocolEvent,
-  { type: 'thread.started' | 'attention.changed' | 'shells.changed' | 'mcp.changed' }
->;
+type TurnEvent = Extract<ProtocolEvent, { turnId: string } | { turn: unknown }>;
 
-function turnIdOf(event: TurnEvent): string {
-  return 'turn' in event ? event.turn.id : event.turnId;
-}
+const isTurnEvent = (event: ProtocolEvent): event is TurnEvent => turnIdOf(event) !== undefined;
 
 let emitToRenderer: (event: DesktopAgentEvent) => void = () => undefined;
 const defaultAgent = new DesktopProtocolAgent(new DesktopProtocolClient(), (event) =>

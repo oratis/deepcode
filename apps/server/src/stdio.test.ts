@@ -161,4 +161,34 @@ describe('stdio transport', () => {
     const ids = messages.map((message) => message.id);
     expect(ids.indexOf(4)).toBeLessThan(ids.indexOf(5));
   });
+
+  it('stops the turns when nobody can read the answers any more', async () => {
+    const input = new PassThrough();
+    let stopped = false;
+    const output = new Writable({
+      write: (chunk, _encoding, callback) =>
+        callback(String(chunk).includes('"id":3') ? new Error('EPIPE') : null),
+    });
+    output.on('error', () => undefined);
+    const server = new AppServer({
+      newId: (prefix) => `${prefix}-1`,
+      executor: {
+        execute: async ({ signal }) => {
+          await new Promise((resolve) => signal.addEventListener('abort', resolve));
+          stopped = true;
+          return {};
+        },
+      },
+    });
+    const serving = serveStdio(server, input, output);
+    input.write(
+      '{"id":1,"method":"thread/start","params":{"cwd":"/a"}}\n' +
+        '{"id":2,"method":"turn/start","params":{"threadId":"thread-1","input":{"text":"x"}}}\n' +
+        '{"id":3,"method":"thread/list","params":{}}\n' +
+        '{"id":4,"method":"thread/list","params":{}}\n',
+    );
+    // The input stays open.
+    await expect(serving).rejects.toThrow();
+    expect(stopped).toBe(true);
+  });
 });

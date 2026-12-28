@@ -5,6 +5,7 @@ export const RUNTIME_PROFILES = [
   'desktop',
   'editor',
   'app-server',
+  'web',
 ] as const;
 export type RuntimeProfileId = (typeof RUNTIME_PROFILES)[number];
 export interface RuntimeProfile {

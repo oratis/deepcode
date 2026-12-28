@@ -54,6 +54,16 @@ afterEach(async () => {
 const session = (options: Partial<ReplOpts> = {}) => openSession({ cwd, home, ...options });
 
 describe('background tasks', () => {
+  /** Asks until it is: what the task was waiting for isn't its last step. */
+  const completed = (cli: ReturnType<typeof session>) =>
+    vi.waitFor(
+      async () => {
+        await cli.say('/tasks');
+        expect(cli.text()).toMatch(/task-0 +\[completed\]/);
+      },
+      { timeout: 30_000 },
+    );
+
   const startTask = { tool: 'TaskCreate', input: { prompt: 'dig', description: 'digging' } };
 
   it('of the agent end with its turn, which waits for them', async () => {
@@ -70,8 +80,7 @@ describe('background tasks', () => {
     await cli.say('go');
     await cli.seen('They found gold.');
     expect(cli.text()).toMatch(/It is on its way\.[^]*Waiting for 1 background task[^]*They found/);
-    await cli.say('/tasks');
-    await cli.seen(/task-0 +\[completed\]/);
+    await completed(cli);
     await cli.say('/exit');
     expect(await cli.ended).toBe(0);
     expect(cli.text()).not.toContain('Stopping');
@@ -136,8 +145,7 @@ describe('background tasks', () => {
     const cli = session();
     await cli.say('/background dig');
     await vi.waitFor(() => expect(refused).toMatch(/^Tool call blocked/), { timeout: 30_000 });
-    await cli.say('/tasks');
-    await cli.seen(/task-0 +\[completed\]/);
+    await completed(cli);
     await cli.say('/exit');
     expect(await cli.ended).toBe(0);
   });

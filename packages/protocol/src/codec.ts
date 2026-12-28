@@ -24,6 +24,7 @@ const protocolMethods = {
   'thread/fork': true,
   'thread/archive': true,
   'thread/delete': true,
+  'thread/claim': true,
   'turn/start': true,
   'turn/interrupt': true,
   'turn/steer': true,

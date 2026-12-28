@@ -23,6 +23,8 @@ export interface ParsedArgs {
   // Session shaping
   mode?: Mode;
   profile?: RuntimeProfileId;
+  /** For `deepcode web`. */
+  port?: number;
   model?: string;
   effort?: Effort;
   maxTurns?: number;
@@ -173,6 +175,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
         const v = next();
         if (v && (VALID_MODES as string[]).includes(v)) out.mode = v as Mode;
         else out.unknownFlags.push(`--permission-mode ${v ?? ''}`);
+        break;
+      }
+      case a === '--port': {
+        const value = next();
+        if (value && /^\d{1,5}$/.test(value) && Number(value) > 0 && Number(value) < 65_536)
+          out.port = Number(value);
+        else out.unknownFlags.push(`--port ${value ?? ''}`);
         break;
       }
       case a === '--profile': {
@@ -331,6 +340,7 @@ USAGE
   deepcode payments <status|history>    x402 payment limits and past payments
   deepcode scheduler run                Run due scheduled jobs (invoked by launchd)
   deepcode mcp serve                    Expose DeepCode tools as an MCP server (stdio)
+  deepcode web [--port <n>]             Your sessions in a browser on this computer
   deepcode app-server                  Run the experimental lifecycle server (JSONL stdio)
   deepcode diagnostics export           Write a redacted app-server support bundle
   deepcode trust [--plan-only]          Trust this directory's project config (hooks/MCP/...)
