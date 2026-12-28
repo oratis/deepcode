@@ -1,6 +1,7 @@
 import {
   type AgentEvent,
   type Compaction,
+  type Pruning,
   type Effort,
   type Mode,
   type ReviewFinding,
@@ -9,8 +10,9 @@ import {
   type ShellRegistry,
   type StoredMessage,
   type TranscriptEntry,
+  type TurnInbox,
 } from '@deepcode/core';
-import { applyCompaction, matchRule, modelParameters } from '@deepcode/core';
+import { applyCompaction, applyPruning, matchRule, modelParameters } from '@deepcode/core';
 import type { CompletedItem, ThreadSnapshot, TurnSnapshot } from '@deepcode/protocol';
 
 import { approvalReason, approvalRule } from './approval-reason.js';
@@ -70,6 +72,8 @@ export interface RuntimeHostLease {
 const DEFAULT_SYSTEM_PROMPT = 'You are DeepCode, an AI coding assistant. Be concise and accurate.';
 
 export class RuntimeHostExecutor implements TurnExecutor {
+  readonly steerable = true;
+
   constructor(private readonly options: RuntimeHostExecutorOptions) {}
 
   async execute(args: TurnExecutionArgs) {
@@ -97,17 +101,20 @@ export class RuntimeHostExecutor implements TurnExecutor {
     try {
       const history = historyFromThread(args.thread);
       const baselineLength = history.length;
-      let text = typeof args.input.text === 'string' ? args.input.text : JSON.stringify(args.input);
+      const input =
+        typeof args.input.text === 'string' ? args.input.text : JSON.stringify(args.input);
       for (const diagnostic of lease.diagnostics ?? []) {
         interactionItems.push({ type: 'error', payload: diagnostic });
       }
-      if (lease.prepareUserMessage) {
-        const prepared = await lease.prepareUserMessage(text);
-        text = prepared.text;
+      const prepare = async (message: string): Promise<string> => {
+        if (!lease.prepareUserMessage) return message;
+        const prepared = await lease.prepareUserMessage(message);
         for (const diagnostic of prepared.diagnostics) {
           interactionItems.push({ type: 'error', payload: diagnostic });
         }
-      }
+        return prepared.text;
+      };
+      const text = await prepare(input);
       // The runtime read its rules when the turn began, so rules added since are kept here.
       const granted: string[] = [];
       const streamingItemId = `${args.turn.id}-assistant`;
@@ -123,6 +130,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
         systemPrompt: lease.systemPrompt ?? this.options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT,
         userMessage: text,
         history,
+        inbox: args.inbox && preparedInbox(args.inbox, prepare),
         model,
         maxTokens: effortParams.maxTokens,
         temperature: effortParams.temperature,
@@ -187,6 +195,9 @@ export class RuntimeHostExecutor implements TurnExecutor {
               // useful output and every client dropped it.
               args.publishReasoning(`${streamingItemId}-reasoning`, event.text);
               break;
+            case 'user_message':
+              args.publishSteered?.(event.id, event.text);
+              break;
             case 'tool_use':
               args.publishToolStarted(event.id, event.name, event.input);
               break;
@@ -248,6 +259,23 @@ export class RuntimeHostExecutor implements TurnExecutor {
       await lease.close?.();
     }
   }
+}
+
+/** An inbox whose messages get what the first message of a turn gets. */
+function preparedInbox(inbox: TurnInbox, prepare: (text: string) => Promise<string>): TurnInbox {
+  return {
+    arrival: (signal) => inbox.arrival(signal),
+    close: () => inbox.close(),
+    take: async () => {
+      const messages = await inbox.take();
+      return Promise.all(
+        messages.map(async (message) => ({
+          ...message,
+          prompt: await prepare(message.text).catch(() => message.text),
+        })),
+      );
+    },
+  };
 }
 
 function readReviewAction(value: unknown): { kind: 'apply' | 'revert' } | null {
@@ -316,6 +344,8 @@ export function historyFromThread(thread: ThreadSnapshot): StoredMessage[] {
       if (message) history.push(message);
       else if (item.type === 'compaction' && isCompaction(item.payload))
         history = applyCompaction(history, item.payload);
+      else if (item.type === 'pruning' && isPruning(item.payload))
+        history = applyPruning(history, item.payload);
     }
   }
   return history;
@@ -326,18 +356,24 @@ export function messagesOfTurn(turn: TurnSnapshot): StoredMessage[] {
   return turn.items.flatMap((item) => messageFromItem(item) ?? []);
 }
 
+const count = (n: unknown): boolean => Number.isInteger(n) && (n as number) >= 0;
+
+function isPruning(value: Record<string, unknown>): value is Pruning & typeof value {
+  return count(value.keepLast) && count(value.maxChars);
+}
+
 function isCompaction(value: Record<string, unknown>): value is Compaction & typeof value {
-  const count = (n: unknown): boolean => Number.isInteger(n) && (n as number) >= 0;
   return isStoredMessage(value.summary) && count(value.keepFirst) && count(value.keepLast);
 }
 
 function messageFromItem(item: CompletedItem): StoredMessage | null {
+  const message = item.payload.message;
+  // One written during a turn comes with all that the model got.
+  if (isStoredMessage(message)) return message;
   if (item.type === 'user_message' && typeof item.payload.text === 'string') {
     return { role: 'user', content: [{ type: 'text', text: item.payload.text }] };
   }
-  const message = item.payload.message;
-  if (!isStoredMessage(message)) return null;
-  return message;
+  return null;
 }
 
 function completedItemsFrom(
@@ -350,7 +386,15 @@ function completedItemsFrom(
       items.push({ type: 'compaction', payload: { ...entry.compaction } });
       continue;
     }
-    const { message } = entry;
+    if ('pruning' in entry) {
+      items.push({ type: 'pruning', payload: { ...entry.pruning } });
+      continue;
+    }
+    const { message, input } = entry;
+    if (input !== undefined) {
+      items.push({ type: 'user_message', payload: { text: input, message } });
+      continue;
+    }
     if (index === 0 && isMatchingInputMessage(message, inputText)) continue;
     items.push({
       type: message.role === 'assistant' ? 'assistant_message' : 'tool_result',

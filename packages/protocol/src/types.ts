@@ -1,5 +1,6 @@
 import type { Rewound } from './rewind.js';
 import type { McpChangedEvent } from './mcp.js';
+import type { TurnSteeredEvent } from './steering.js';
 import type { ShellsChangedEvent } from './shells.js';
 
 export const PROTOCOL_VERSION = 1 as const;
@@ -19,6 +20,8 @@ export type CompletedItemType =
    * messages stay in the thread, so a client that ignores this loses nothing.
    */
   | 'compaction'
+  /** Old tool output was left out of what the model gets. The items keep it. */
+  | 'pruning'
   | 'error';
 
 export interface CompletedItem {
@@ -199,6 +202,7 @@ export type TransientProtocolEvent =
   | AttentionChangedEvent
   | ShellsChangedEvent
   | McpChangedEvent
+  | TurnSteeredEvent
   | TransientDeltaEvent
   | ReasoningDeltaEvent
   | ToolStartedEvent
@@ -256,6 +260,8 @@ export interface InitializeResult {
     shells?: boolean;
     /** `mcp/*` is served and `mcp.changed` is emitted. */
     mcp?: boolean;
+    /** `turn/steer` is served and `turn.steered` is emitted. */
+    steering?: boolean;
   };
 }
 
@@ -523,6 +529,7 @@ export type ProtocolMethod =
   | 'thread/delete'
   | 'turn/start'
   | 'turn/interrupt'
+  | 'turn/steer'
   | 'approval/respond'
   | 'user-input/respond'
   | 'workspaces/list'

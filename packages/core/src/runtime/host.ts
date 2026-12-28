@@ -308,6 +308,7 @@ export class RuntimeHost {
       limits: this.options.limits,
     };
     await bindSessionEngine(options, this.options.engine?.name ?? 'native');
+    if (this.options.engine) options.inbox?.close();
     const execution = new ToolExecutionService(options);
     const unbind = this.options.toolExecutionBinding?.bind(execution);
     try {

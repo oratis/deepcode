@@ -417,12 +417,20 @@ describe('optional capabilities', () => {
       rewind: false,
       shells: false,
       mcp: false,
+      steering: false,
     });
     transport.initialized = {
       ...FakeTransport.server(),
       capabilities: {
         ...FakeTransport.server().capabilities,
-        ...{ workspaces: true, changes: true, rewind: true, shells: true, mcp: true },
+        ...{
+          workspaces: true,
+          changes: true,
+          rewind: true,
+          shells: true,
+          mcp: true,
+          steering: true,
+        },
       },
     };
     await expect(agent.capabilities()).resolves.toEqual({
@@ -432,6 +440,7 @@ describe('optional capabilities', () => {
       rewind: true,
       shells: true,
       mcp: true,
+      steering: true,
     });
   });
 

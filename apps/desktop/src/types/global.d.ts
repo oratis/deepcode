@@ -129,6 +129,9 @@ export interface DeepCodeAPI {
       effort?: string;
     }) => Promise<{ turnId: string }>;
     abort: (args: { turnId: string }) => Promise<boolean>;
+    /** Add a message to a running turn; false if it is over. A `steered` event says when
+     *  it was read. Only when `capabilities().steering`. */
+    steer: (args: { turnId: string; messageId: string; text: string }) => Promise<boolean>;
     /** Resolve an in-flight permission_request event. `always` stores `rule` for
      *  this project; it must be the one the request offered, or the call is only
      *  allowed once. The thread and turn must be the ones that asked. */

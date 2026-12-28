@@ -9,6 +9,7 @@
 //   /preview-app.html?capabilities=rewind   messages to go back to before
 //   /preview-app.html?capabilities=shells   shells the agent left open
 //   /preview-app.html?capabilities=mcp      MCP servers in every state
+//   /preview-app.html?capabilities=steering a running turn takes messages
 //   …&capabilities=attention              only some of them (`none` for neither)
 //   …&update=0.7.0                        a newer version is there to install
 
@@ -21,6 +22,7 @@ import type {
   SessionShell,
   ThreadSnapshot,
   TurnSnapshot,
+  TurnSteerParams,
   WorkspaceCreateParams,
 } from '@deepcode/protocol';
 import { emit } from '@tauri-apps/api/event';
@@ -179,7 +181,7 @@ const query = new URLSearchParams(window.location.search);
 const parallel = query.get('scenario') === 'parallel';
 const offered =
   query.get('capabilities')?.split(',') ??
-  (parallel ? ['workspaces', 'attention', 'changes', 'rewind', 'shells', 'mcp'] : []);
+  (parallel ? ['workspaces', 'attention', 'changes', 'rewind', 'shells', 'mcp', 'steering'] : []);
 const capabilities = {
   workspaces: offered.includes('workspaces'),
   attention: offered.includes('attention'),
@@ -187,6 +189,7 @@ const capabilities = {
   rewind: offered.includes('rewind'),
   shells: offered.includes('shells'),
   mcp: offered.includes('mcp'),
+  steering: offered.includes('steering'),
 };
 const rewind = new PreviewRewind();
 /** By thread, as `openShell` below left them. */
@@ -376,6 +379,9 @@ async function mcpChanged(name: string, now: Partial<McpServer>): Promise<void> 
     params: { type: 'mcp.changed', threadId: latestThreadId },
   });
 }
+
+/** Messages given to a running turn that has not read them yet. */
+const inbox: Array<{ turnId: string; messageId: string; text: string }> = [];
 
 /** Keep the server's own record in step with what it announces. */
 function record(event: ProtocolEvent): boolean {
@@ -595,6 +601,13 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
           })
           .sort((x, y) => y.updatedAt.localeCompare(x.updatedAt)),
       });
+      break;
+    }
+    case 'turn/steer': {
+      const { turnId, messageId, text } = request.params as unknown as TurnSteerParams;
+      const accepted = runningTurn(threadId)?.id === turnId;
+      if (accepted) inbox.push({ turnId, messageId, text });
+      await respond({ accepted });
       break;
     }
     case 'thread/fork': {
@@ -1088,6 +1101,14 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
       await shellsChanged(latestThreadId);
     },
     mcpChanged,
+    /** The running turn is done with its step, and reads what it was given. */
+    async readInbox() {
+      const turn = runningTurn(latestThreadId);
+      if (!turn) throw new Error('No active fixture turn');
+      const { threadId, id: turnId } = turn;
+      for (const { messageId, text } of inbox.splice(0))
+        await sendEvent({ type: 'turn.steered', threadId, turnId, messageId, text });
+    },
     /** A queue notice that arrived late, for a list already replaced. */
     async staleAttention() {
       await sendProtocol({

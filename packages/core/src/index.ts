@@ -253,6 +253,8 @@ export {
   type CompactionOpts,
   type CompactionResult,
 } from './compaction/index.js';
+export { applyPruning, prune, type Pruning } from './compaction/prune.js';
+export { MessageInbox, type InboxMessage, type TurnInbox } from './inbox.js';
 
 // Tool-output spill — the central bound on model-visible tool output.
 export {

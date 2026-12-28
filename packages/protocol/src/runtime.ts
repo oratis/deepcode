@@ -97,6 +97,7 @@ export interface ProtocolRuntimeOptions {
   rewind?: boolean;
   shells?: boolean;
   mcp?: boolean;
+  steering?: boolean;
 }
 
 /** Title for a thread list row: its first user message, truncated. */
@@ -167,6 +168,7 @@ export class ProtocolRuntime {
         ...(this.options.rewind ? { rewind: true } : {}),
         ...(this.options.shells ? { shells: true } : {}),
         ...(this.options.mcp ? { mcp: true } : {}),
+        ...(this.options.steering ? { steering: true } : {}),
         threadManagement:
           typeof this.options.store.list === 'function' &&
           typeof this.options.store.archive === 'function',

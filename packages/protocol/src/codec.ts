@@ -26,6 +26,7 @@ const protocolMethods = {
   'thread/delete': true,
   'turn/start': true,
   'turn/interrupt': true,
+  'turn/steer': true,
   'approval/respond': true,
   'user-input/respond': true,
   'workspaces/list': true,

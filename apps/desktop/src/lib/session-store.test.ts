@@ -145,6 +145,7 @@ function connect(server: Server): SessionStore {
       createSession: async ({ cwd }) => ({ sessionId: await agent.createThread(cwd) }),
       start: ({ sessionId, ...args }) => agent.start({ threadId: sessionId, ...args }),
       abort: ({ turnId }) => agent.abort(turnId),
+      steer: ({ turnId, messageId, text }) => agent.steer(turnId, messageId, text),
       approve: ({ requestId, decision, rule, ...target }) =>
         agent.approve(requestId, decision, target, rule),
       answer: ({ requestId, answer, ...target }) => agent.answer(requestId, answer, target),
@@ -435,6 +436,76 @@ describe('messages written while a turn runs', () => {
     await store.submit(key, 'allow');
     expect(server.sent('approval/respond')).toEqual([]);
     expect(texts()).toEqual(['allow']);
+  });
+
+  it('go into it on request, and count as sent once it has read them', async () => {
+    const { key, turnId } = await run('A', 'one');
+    server.say('A', turnId, 'Looking.');
+    await store.submit(key, 'later');
+    await store.submit(key, 'now', { steer: true });
+    const [, now] = store.byThread('A')!.queue;
+    expect(server.sent('turn/steer')).toEqual([
+      { threadId: 'A', turnId, messageId: now!.id, text: 'now' },
+    ]);
+    expect(now).toMatchObject({ given: true });
+    // It is out of the user's hands, and given only once.
+    store.unqueue(key, now!.id, { edit: true });
+    await store.steer(key, now!.id);
+    expect(texts()).toEqual(['later', 'now']);
+    expect(server.sent('turn/steer')).toHaveLength(1);
+
+    server.emit({ type: 'turn.steered', threadId: 'A', turnId, messageId: now!.id, text: 'now' });
+    server.say('A', turnId, 'Will do.');
+    expect(texts()).toEqual(['later']);
+    expect(store.byThread('A')!.messages.map(({ role }) => role)).toEqual([
+      ...['user', 'assistant', 'user', 'assistant'],
+    ]);
+    server.end('A');
+    await settle();
+    expect(inputs()).toEqual(['one', 'later']);
+  });
+
+  it('get a turn of their own if the one they were given to did not read them', async () => {
+    const { key } = await run('A', 'one');
+    await store.submit(key, 'two', { steer: true });
+    server.end('A', 'interrupted');
+    expect(store.byThread('A')).toMatchObject({ queuePaused: true });
+    expect(store.byThread('A')!.queue[0]!.given).toBeFalsy();
+    store.resumeQueue(key);
+    await settle();
+    expect(inputs()).toEqual(['one', 'two']);
+  });
+
+  it.each([
+    ['takes none', () => ({ accepted: false }), 1],
+    [
+      'does not take them',
+      () => {
+        throw new Error('too many');
+      },
+      1,
+    ],
+  ])('stay in the queue if the turn %s', async (_, answer, notes) => {
+    const { key } = await run('A', 'one');
+    server.on['turn/steer'] = answer;
+    await store.submit(key, 'two', { steer: true });
+    expect(texts()).toEqual(['two']);
+    expect(store.byThread('A')!.queue[0]!.given).toBe(false);
+    const said = store.byThread('A')!.messages.filter(({ role }) => role === 'system');
+    expect(said).toHaveLength(notes);
+  });
+
+  it('are sent as usual if the turn was over by the time', async () => {
+    const { key } = await run('A', 'one');
+    server.on['turn/steer'] = () => {
+      server.end('A');
+      return { accepted: false };
+    };
+    await store.submit(key, 'two', { steer: true });
+    await settle();
+    expect(inputs()).toEqual(['one', 'two']);
+    expect(asked(store.byThread('A'))).toEqual(['one', 'two']);
+    expect(store.byThread('A')!.messages.some(({ role }) => role === 'system')).toBe(false);
   });
 
   it('stay in the queue when they cannot be sent', async () => {

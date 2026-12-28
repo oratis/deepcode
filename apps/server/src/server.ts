@@ -1,5 +1,8 @@
+import { MessageInbox, type TurnInbox } from '@deepcode/core';
 import {
   isReviewFindingPayload,
+  MAX_STEER_CHARS,
+  MAX_STEER_WAITING,
   MemoryThreadStore,
   ProtocolInvariantError,
   ProtocolRuntime,
@@ -18,6 +21,7 @@ import {
   type ThreadSnapshot,
   type ThreadStore,
   type TurnSnapshot,
+  type TurnSteerResult,
   type TurnUsage,
   type UsageSummaryResult,
   type UsageUpdatedEvent,
@@ -57,6 +61,10 @@ export interface TurnExecutionArgs {
   publishToolCompleted: (itemId: string, result: { content: string; isError?: boolean }) => void;
   /** After each request to the model. */
   publishUsage: (usage: ReportedUsage) => void;
+  /** What the user writes for this turn while it runs. */
+  inbox?: TurnInbox;
+  /** The model gets this message with its next request. */
+  publishSteered?: (messageId: string, text: string) => void;
   /** Resolves to `always` only when `rule` was offered and the client confirmed it. */
   requestApproval: (
     toolName: string,
@@ -71,6 +79,8 @@ export interface TurnExecutionArgs {
 }
 
 export interface TurnExecutor {
+  /** It reads the inbox. Without it `turn/steer` is neither served nor advertised. */
+  readonly steerable?: boolean;
   execute(args: TurnExecutionArgs): Promise<TurnExecutionResult>;
 }
 
@@ -127,6 +137,7 @@ interface ActiveTurn {
   threadId: string;
   cwd: string;
   controller: AbortController;
+  inbox: MessageInbox;
   task: Promise<void>;
 }
 
@@ -187,6 +198,7 @@ export class AppServer {
       rewind: options.rewind !== undefined,
       shells: options.shells !== undefined,
       mcp: options.mcp !== undefined,
+      steering: options.executor.steerable === true,
     });
   }
 
@@ -334,6 +346,8 @@ export class AppServer {
         return this.startTurn(request.params, traceId);
       case 'turn/interrupt':
         return this.interruptTurn(request.params);
+      case 'turn/steer':
+        return this.steerTurn(request.params);
       case 'approval/respond':
         return this.respondToApproval(request.params);
       case 'user-input/respond':
@@ -515,14 +529,16 @@ export class AppServer {
               ...reviewAction,
             });
           const controller = new AbortController();
+          const inbox = new MessageInbox();
           const task = Promise.resolve().then(() =>
-            this.executeTurn(thread, turn, input, controller),
+            this.executeTurn(thread, turn, input, controller, inbox),
           );
           ownedTurnId = turn.id;
           this.activeTurns.set(turn.id, {
             threadId,
             cwd: thread.cwd,
             controller,
+            inbox,
             task: done.promise,
           });
           this.attention?.started(thread, turn);
@@ -552,6 +568,24 @@ export class AppServer {
     });
   }
 
+  private steerTurn(params: Record<string, unknown>): TurnSteerResult {
+    if (!this.options.executor.steerable)
+      throw new RequestValidationError('Messages into a running turn are not available here');
+    const threadId = requiredId(params, 'threadId');
+    const turnId = requiredId(params, 'turnId');
+    const id = requiredId(params, 'messageId');
+    const { text } = params;
+    if (typeof text !== 'string' || !text.trim() || text.length > MAX_STEER_CHARS)
+      throw new RequestValidationError(`text must have 1 to ${MAX_STEER_CHARS} characters`);
+    const active = this.activeTurns.get(turnId);
+    if (!active || active.controller.signal.aborted) return { accepted: false };
+    if (active.threadId !== threadId)
+      throw new RequestValidationError(`Turn ${turnId} does not belong to ${threadId}`);
+    if (active.inbox.size >= MAX_STEER_WAITING)
+      throw new RequestValidationError('Too many messages wait to be read already');
+    return { accepted: active.inbox.put({ id, text }) };
+  }
+
   private async interruptTurn(params: Record<string, unknown>): Promise<{ interrupted: boolean }> {
     const threadId = requiredId(params, 'threadId');
     const turnId = requiredId(params, 'turnId');
@@ -573,6 +607,7 @@ export class AppServer {
     turn: TurnSnapshot,
     input: Record<string, unknown>,
     controller: AbortController,
+    inbox: MessageInbox,
   ): Promise<void> {
     const traceId = turn.traceId ?? this.newTraceId();
     const startedAt = Date.now();
@@ -597,6 +632,17 @@ export class AppServer {
         turn,
         input,
         signal: controller.signal,
+        inbox,
+        publishSteered: (messageId, text) => {
+          this.options.onEvent?.({
+            type: 'turn.steered',
+            traceId,
+            threadId: thread.id,
+            turnId: turn.id,
+            messageId,
+            text,
+          });
+        },
         publishDelta: (itemId, delta) => {
           this.lifecycle.publishDelta({
             traceId,

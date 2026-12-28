@@ -116,6 +116,8 @@ function session(options: Partial<ReplOpts> = {}) {
       });
       input.write(`${line}\r`);
     },
+    /** Type a line whether asked or not. */
+    type: (line: string, end = '\r') => input.write(`${line}${end}`),
     seen: (what: string | RegExp) =>
       vi.waitFor(() => expect(text).toMatch(what), { timeout: 30_000 }),
     text: () => text,
@@ -249,6 +251,61 @@ describe('the token budget', () => {
     requests = [];
     expect(await run(100)).toBe(4);
     expect(requests).toHaveLength(1);
+  });
+});
+
+describe('typing while a turn runs', () => {
+  it('gives a message to the turn, and keeps a command for after it', async () => {
+    const steps: Array<() => void> = [];
+    answer = async ({ results }) => {
+      if (results.length === 2) return 'Both done.';
+      if (results.length === 1) await new Promise<void>((next) => steps.push(next));
+      return { tool: 'Glob', input: { pattern: `*${results.length}` } };
+    };
+    const cli = session();
+    await cli.say('go');
+    await vi.waitFor(() => expect(steps).toHaveLength(1), { timeout: 30_000 });
+    cli.type('use pnpm');
+    await cli.seen('read after this step');
+    cli.type('/status');
+    await cli.seen('after this turn');
+    // Too early for a question that comes later. It is nothing to tell the model.
+    cli.type('y');
+    steps[0]!();
+    await cli.seen('Both done.');
+    expect(cli.text()).toMatch(/↳ read:.* use pnpm/);
+    expect(requests).toHaveLength(3);
+    expect(requests[2]!.prompt).toBe('use pnpm');
+    await cli.seen('› /status');
+    await cli.say('/exit');
+    expect(await cli.ended).toBe(0);
+    expect(requests).toHaveLength(3);
+  });
+
+  it('leaves what a stopped turn did not read in the prompt', async () => {
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => (started = resolve));
+    answer = async () => {
+      if (requests.length > 1) return 'Fine.';
+      started();
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      return { tool: 'Glob', input: { pattern: '*' } };
+    };
+    const cli = session();
+    await cli.say('go');
+    await running;
+    cli.type('one more thing');
+    await cli.seen('read after this step');
+    cli.type('\x03', '');
+    await vi.waitFor(() => expect(cli.text().replace(CURSOR, '')).toMatch(/› one more thing$/), {
+      timeout: 10_000,
+    });
+    expect(requests).toHaveLength(1);
+    cli.type('');
+    await cli.seen('Fine.');
+    expect(requests[1]!.prompt).toBe('one more thing');
+    await cli.say('/exit');
+    expect(await cli.ended).toBe(0);
   });
 });
 

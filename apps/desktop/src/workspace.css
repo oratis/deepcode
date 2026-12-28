@@ -464,6 +464,11 @@ textarea:focus-visible {
   font-size: 12px;
   cursor: pointer;
 }
+.message-queue li em {
+  flex-shrink: 0;
+  padding: 4px 9px;
+  font-style: normal;
+}
 .message-queue li button {
   border-color: transparent;
   background: transparent;

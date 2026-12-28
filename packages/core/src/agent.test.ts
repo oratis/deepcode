@@ -701,9 +701,99 @@ describe('runAgent', () => {
       'user',
       'assistant',
     ]);
-    expect(result.transcript!.map((e) => ('message' in e ? e.message.role : 'compaction'))).toEqual(
-      ['user', 'assistant', 'user', 'assistant', 'user', 'compaction', 'assistant'],
+    expect(
+      result.transcript!.map((e) => ('message' in e ? e.message.role : Object.keys(e)[0])),
+    ).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'compaction', 'assistant']);
+  });
+
+  it('cuts old tool output before it asks for a summary', async () => {
+    const lines = Array.from({ length: 200 }, (_, i) => `line ${i}`).join('\n');
+    await fs.writeFile(join(cwd, 'x.txt'), lines);
+    const requests: ProviderRunOpts[] = [];
+    const provider: Provider = {
+      name: 'counting',
+      async runTurn(opts: ProviderRunOpts): Promise<ProviderResult> {
+        requests.push(opts);
+        if (requests.length === 9) return endTurn('done');
+        return {
+          content: withToolCall('working', {
+            type: 'tool_use',
+            id: `c${requests.length}`,
+            name: 'Read',
+            input: { file_path: 'x.txt' },
+          }),
+          stopReason: 'tool_use',
+          usage: {
+            inputTokens: requests.length === 8 ? 8_100 : 100,
+            outputTokens: 0,
+            reasoningTokens: 0,
+            cacheReadTokens: 0,
+          },
+        };
+      },
+    };
+    const result = await runAgent({
+      provider,
+      tools: new ToolRegistry(),
+      systemPrompt: 'agent',
+      userMessage: 'go',
+      model: 'deepseek-chat',
+      cwd,
+      repeatGuard: false,
+      autoCompact: { contextWindow: 10_000, threshold: 0.8 },
+    });
+    // The ninth request is the last answer, not one for a summary.
+    expect(requests).toHaveLength(9);
+    const results = requests[8]!.messages.flatMap(({ content }) =>
+      content.flatMap((block) => (block.type === 'tool_result' ? [block.content] : [])),
     );
+    expect(results.map((text) => text.includes('removed to save context'))).toEqual([
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    // The transcript keeps what was cut, and says when.
+    const kept = result.transcript!.map((e) => ('message' in e ? '' : Object.keys(e)[0]));
+    expect(kept.filter(Boolean)).toEqual(['pruning']);
+    expect(JSON.stringify(result.transcript)).not.toContain('removed to save context');
+  });
+
+  it('makes room in a sub-agent as well', async () => {
+    await fs.writeFile(join(cwd, 'x.txt'), 'some line\n'.repeat(400));
+    let steps = 0;
+    let given = '';
+    const provider: Provider = {
+      name: 'counting',
+      async runTurn(opts: ProviderRunOpts): Promise<ProviderResult> {
+        const call = (id: string, name: string, input: Record<string, unknown>) => ({
+          content: withToolCall('working', { type: 'tool_use' as const, id, name, input }),
+          stopReason: 'tool_use' as const,
+          usage: { ...endTurn('').usage, inputTokens: steps === 8 ? 8_100 : 100 },
+        });
+        if (!opts.systemPrompt.includes('sub-agent'))
+          return steps === 0 ? call('task', 'Task', { prompt: 'dig' }) : endTurn('done');
+        if (++steps <= 8) return call(`c${steps}`, 'Read', { file_path: 'x.txt' });
+        given = JSON.stringify(opts.messages);
+        return endTurn('found');
+      },
+    };
+    const result = await runAgent({
+      provider,
+      tools: new ToolRegistry(),
+      systemPrompt: 'agent',
+      userMessage: 'go',
+      model: 'deepseek-chat',
+      cwd,
+      repeatGuard: false,
+      autoCompact: { contextWindow: 10_000, threshold: 0.8 },
+    });
+    expect(result.stopReason).toBe('end_turn');
+    expect(given).toContain('removed to save context');
   });
 
   it('honors systemReminders: false to skip injection entirely', async () => {

@@ -679,7 +679,7 @@ describe('long threads', () => {
   const size = (messages: ProviderRunOpts['messages']) => JSON.stringify(messages).length * 0.3;
 
   /** Refuses what is too long, as the real ones do. Reads `steps` files a turn. */
-  function limited(steps: number) {
+  function limited(steps: number, limit: number, chars: number) {
     const seen = { summaries: 0, first: [] as ProviderRunOpts['messages'][] };
     let step = 0;
     const provider: Provider = {
@@ -691,7 +691,7 @@ describe('long threads', () => {
           seen.summaries++;
           return { content: [{ type: 'text', text: 'SUMMARY' }], stopReason: 'end_turn', usage };
         }
-        if (inputTokens > LIMIT) throw new Error(`context length exceeded: ${inputTokens}`);
+        if (inputTokens > limit) throw new Error(`context length exceeded: ${inputTokens}`);
         if (step === 0) seen.first.push(options.messages);
         if (step++ < steps)
           return {
@@ -714,7 +714,7 @@ describe('long threads', () => {
     tools.register({
       name: 'Read',
       definition: { name: 'Read', description: 'test', inputSchema: { type: 'object' } },
-      execute: async () => ({ content: 'x'.repeat(900) }),
+      execute: async () => ({ content: 'x'.repeat(chars) }),
     });
     const host = new RuntimeHost({
       provider,
@@ -726,8 +726,13 @@ describe('long threads', () => {
   }
 
   /** Run turns one after another, storing their items as the server does. */
-  async function talk(turns: number, steps: number, contextWindow?: (model: string) => number) {
-    const { host, seen } = limited(steps);
+  async function talk(
+    turns: number,
+    steps: number,
+    contextWindow?: (model: string) => number,
+    { limit = LIMIT, chars = 900 } = {},
+  ) {
+    const { host, seen } = limited(steps, limit, chars);
     const executor = new RuntimeHostExecutor({ createHost: () => ({ host, contextWindow }) });
     const current: ThreadSnapshot = { ...thread, turns: [] };
     const statuses: string[] = [];
@@ -792,16 +797,41 @@ describe('long threads', () => {
     }
   });
 
+  it('leave old output out in later turns too, and keep it in the thread', async () => {
+    const limit = 20_000;
+    const {
+      statuses,
+      seen,
+      thread: result,
+    } = await talk(3, 6, () => limit, {
+      limit,
+      chars: 5_000,
+    });
+    expect(statuses).toEqual(Array(3).fill('completed'));
+    expect(seen.summaries).toBe(0);
+    const items = result.turns.flatMap((turn) => turn.items);
+    expect(items.filter((item) => item.type === 'pruning').length).toBeGreaterThan(0);
+    const whole = /x{5000}/;
+    const results = items.filter((item) => item.type === 'tool_result');
+    expect(results).toHaveLength(18);
+    for (const item of results) expect(JSON.stringify(item)).toMatch(whole);
+    // The next turn does not start with all of it again.
+    const next = historyFromThread(result).map((message) => JSON.stringify(message));
+    expect(next).toHaveLength(result.turns.flatMap(messagesOfTurn).length);
+    expect(next.filter((message) => whole.test(message)).length).toBeLessThan(18);
+    expect(next.find((message) => message.includes('tool_result'))).not.toMatch(whole);
+  });
+
   it('ignore a stored compaction that makes no sense', () => {
-    const broken = (payload: Record<string, unknown>): ThreadSnapshot => ({
+    const broken = (
+      payload: Record<string, unknown>,
+      type: 'compaction' | 'pruning' = 'compaction',
+    ): ThreadSnapshot => ({
       ...thread,
       turns: [
         {
           ...thread.turns[0]!,
-          items: [
-            ...thread.turns[0]!.items,
-            { id: 'c', type: 'compaction', payload, completedAt: '' },
-          ],
+          items: [...thread.turns[0]!.items, { id: 'c', type, payload, completedAt: '' }],
         },
       ],
     });
@@ -813,5 +843,7 @@ describe('long threads', () => {
       { summary: priorAssistant, keepFirst: 5, keepLast: 5 },
     ])
       expect(historyFromThread(broken(payload))).toHaveLength(2);
+    for (const payload of [{}, { keepLast: -1, maxChars: 0 }, { keepLast: 0 }])
+      expect(historyFromThread(broken(payload, 'pruning'))).toHaveLength(2);
   });
 });

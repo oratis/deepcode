@@ -13,6 +13,7 @@ import type { AttentionItem } from '@deepcode/protocol';
 import type { PendingInteraction } from './protocol-agent.js';
 import {
   compactedNote,
+  prunedNote,
   appendReasoningDelta,
   appendTextDelta,
   appendToolUse,
@@ -56,6 +57,8 @@ export interface AgentEvt {
   multiSelect?: boolean;
   // tool_use carries id; we use it on tool_result to attach output to the right card
   id?: string;
+  /** On `steered`: the queued message that the turn has read. */
+  messageId?: string;
   // review_finding / review_action
   payload?: Record<string, unknown>;
 }
@@ -91,6 +94,8 @@ export type Interaction = PendingApproval | PendingQuestion;
 export interface QueuedMessage {
   readonly id: string;
   readonly text: string;
+  /** The running turn has it, and reads it once its current step is done. */
+  readonly given?: boolean;
 }
 
 export interface Conversation {
@@ -225,6 +230,14 @@ export function reduceConversation(state: Conversation, event: AgentEvt): Conver
         rewound: null,
         unseen: null,
       };
+    case 'steered': {
+      const { messageId, text = '' } = event;
+      return {
+        ...state,
+        queue: state.queue.filter((queued) => queued.id !== messageId || queued.text !== text),
+        messages: [...finalizeStreaming(state.messages), { role: 'user', text }],
+      };
+    }
     case 'text_delta':
       return { ...state, messages: appendTextDelta(state.messages, event.text ?? '') };
     case 'thinking_delta':
@@ -268,6 +281,8 @@ export function reduceConversation(state: Conversation, event: AgentEvt): Conver
       });
     case 'compaction':
       return withNote(state, compactedNote());
+    case 'pruning':
+      return withNote(state, prunedNote());
     case 'review_finding':
       return { ...state, findings: withPayload(state.findings, event.payload, 'findingId') };
     case 'review_action':
@@ -290,6 +305,8 @@ function finishTurn(state: Conversation, event: AgentEvt): Conversation {
     activeTurnId: null,
     cancelling: false,
     interactions: [],
+    // It did not read them, so each waits for a turn of its own again.
+    queue: state.queue.map(({ id, text }) => ({ id, text })),
     // What was queued counted on this turn doing its work.
     queuePaused: state.queuePaused || (state.queue.length > 0 && event.stopReason !== 'end_turn'),
     outcome: interrupted ? 'Interrupted' : event.stopReason === 'error' ? 'Failed' : 'Completed',

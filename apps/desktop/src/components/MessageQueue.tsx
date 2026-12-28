@@ -1,4 +1,4 @@
-// Messages written while a turn runs. They are sent after it, not into it.
+// Messages written while a turn runs. They are sent after it, or into it on request.
 
 import { t } from '../lib/i18n.js';
 import type { JSX } from 'react';
@@ -11,6 +11,8 @@ interface MessageQueueProps {
   busy: boolean;
   /** Nothing can be sent here, such as in a workspace that is gone. */
   disabled: boolean;
+  /** Into the turn under way. Null when none can take it. */
+  onSteer: ((id: string) => void) | null;
   onResume: () => void;
   onEdit: (id: string) => void;
   onRemove: (id: string) => void;
@@ -21,6 +23,7 @@ export function MessageQueue({
   paused,
   busy,
   disabled,
+  onSteer,
   onResume,
   onEdit,
   onRemove,
@@ -43,23 +46,39 @@ export function MessageQueue({
         )}
       </header>
       <ol>
-        {queue.map(({ id, text }, index) => (
+        {queue.map(({ id, text, given }, index) => (
           <li key={id}>
             <span title={text}>{text}</span>
-            <button
-              type="button"
-              onClick={() => onEdit(id)}
-              aria-label={t('Edit queued message {number}', { number: index + 1 })}
-            >
-              {t('Edit')}
-            </button>
-            <button
-              type="button"
-              onClick={() => onRemove(id)}
-              aria-label={t('Remove queued message {number}', { number: index + 1 })}
-            >
-              {t('Remove')}
-            </button>
+            {given ? (
+              <em>{t('Read after this step')}</em>
+            ) : (
+              <>
+                {onSteer && (
+                  <button
+                    type="button"
+                    onClick={() => onSteer(id)}
+                    title={t('Goes into this turn, which reads it after its current step')}
+                    aria-label={t('Send queued message {number} now', { number: index + 1 })}
+                  >
+                    {t('Send now')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onEdit(id)}
+                  aria-label={t('Edit queued message {number}', { number: index + 1 })}
+                >
+                  {t('Edit')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRemove(id)}
+                  aria-label={t('Remove queued message {number}', { number: index + 1 })}
+                >
+                  {t('Remove')}
+                </button>
+              </>
+            )}
           </li>
         ))}
       </ol>

@@ -332,6 +332,16 @@ export const zh = {
   '{count} queued · sent one at a time, each after the turn before it':
     '{count} 条在排队 · 每轮结束后发送一条',
   'Send after this turn': '这一轮后发送',
+  'Send now': '现在就发',
+  'Send queued message {number} now': '现在就发排队的第 {number} 条消息',
+  'Goes into this turn, which reads it after its current step':
+    '发进这一轮，当前步骤结束后就会读到',
+  'Goes into this turn, which reads it after its current step (⌘Enter)':
+    '发进这一轮，当前步骤结束后就会读到（⌘Enter）',
+  'Read after this step': '当前步骤结束后读到',
+  'This turn takes no messages. Yours is sent after it.':
+    '这一轮不接收新消息。你的消息会在它结束后发送。',
+  'This turn did not take the message: {reason}': '这一轮没有收下这条消息：{reason}',
   'Send next': '发送下一条',
   'Edit queued message {number}': '编辑排队的第 {number} 条消息',
   'Remove queued message {number}': '移除排队的第 {number} 条消息',
@@ -528,6 +538,8 @@ export const zh = {
   Starting: '正在启动',
   'unknown error': '未知错误',
   'Approve {tool}?': '批准 {tool}？',
+  'Old output of tools no longer goes to the model, to make room. Nothing was removed here.':
+    '为了腾出空间，较早的工具输出不再交给模型。这里的内容没有删减。',
   'The conversation got long, so the model now gets a summary of its older part. Nothing was removed here.':
     '对话变长了，较早的部分现在以摘要形式交给模型。这里的内容没有删减。',
   '↩ Review changes undone · findings: {count}': '↩ 已撤销审查改动 · {count} 条',

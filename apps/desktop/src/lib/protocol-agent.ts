@@ -25,6 +25,7 @@ import {
   type ThreadListResult,
   type ThreadSnapshot,
   type TurnSnapshot,
+  type TurnSteerResult,
   type UsageSummaryResult,
   type WorkspaceArchiveResult,
   type WorkspaceCreateParams,
@@ -74,6 +75,7 @@ export interface OptionalCapabilities {
   rewind: boolean;
   shells: boolean;
   mcp: boolean;
+  steering: boolean;
 }
 
 /** `changes/*`: what each request says beside the thread, and what comes back. */
@@ -183,6 +185,7 @@ export class DesktopProtocolAgent {
       rewind: capabilities.rewind === true,
       shells: capabilities.shells === true,
       mcp: capabilities.mcp === true,
+      steering: capabilities.steering === true,
     };
   }
 
@@ -414,6 +417,14 @@ export class DesktopProtocolAgent {
     return result.interrupted;
   }
 
+  /** Add a message to a running turn. False if it is over. */
+  async steer(turnId: string, messageId: string, text: string): Promise<boolean> {
+    const threadId = this.activeTurns.get(turnId);
+    if (!threadId) return false;
+    const params = { threadId, turnId, messageId, text };
+    return (await this.transport.request<TurnSteerResult>('turn/steer', params)).accepted;
+  }
+
   async approve(
     requestId: string,
     decision: 'allow' | 'deny' | 'always',
@@ -482,6 +493,16 @@ export class DesktopProtocolAgent {
     switch (event.type) {
       case 'turn.started':
         this.emit({ kind: 'event', threadId, turnId: event.turn.id, type: 'turn_started' });
+        break;
+      case 'turn.steered':
+        this.emit({
+          kind: 'event',
+          threadId,
+          turnId: event.turnId,
+          type: 'steered',
+          messageId: event.messageId,
+          text: event.text,
+        });
         break;
       case 'item.delta':
         this.emit({
@@ -581,7 +602,8 @@ export class DesktopProtocolAgent {
         if (
           event.item.type === 'review_finding' ||
           event.item.type === 'review_action' ||
-          event.item.type === 'compaction'
+          event.item.type === 'compaction' ||
+          event.item.type === 'pruning'
         ) {
           this.emit({
             kind: 'event',
@@ -757,6 +779,10 @@ export function getUsageSummary() {
 
 export function abortProtocolTurn(turnId: string) {
   return defaultAgent.abort(turnId);
+}
+
+export function steerProtocolTurn(turnId: string, messageId: string, text: string) {
+  return defaultAgent.steer(turnId, messageId, text);
 }
 
 export function approveProtocolRequest(

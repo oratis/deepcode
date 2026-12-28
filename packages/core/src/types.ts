@@ -257,6 +257,8 @@ export type AgentEvent =
       /** A summary or a sub-agent: it costs, but says nothing about the size of the context. */
       aside?: true;
     }
+  /** The model gets this message of the user, written during the turn, with the next request. */
+  | { type: 'user_message'; id: string; text: string }
   /** The model is done, and the turn waits for background tasks it started. */
   | { type: 'waiting'; tasks: number }
   | { type: 'error'; error: string };
