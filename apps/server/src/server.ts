@@ -21,10 +21,12 @@ import {
   type TurnUsage,
   type UsageSummaryResult,
   type UsageUpdatedEvent,
+  type WorkspaceDiffParams,
   type WorkspaceDiffResult,
 } from '@deepcode/protocol';
 
 import type { AttentionQueue } from './attention.js';
+import type { ChangeRequests } from './change-requests.js';
 import type { WorkspaceRequests } from './workspace-requests.js';
 import { RequestValidationError, requiredId, requiredString } from './request-params.js';
 import { DEFAULT_PARALLEL_TURNS, TurnSlots } from './turn-slots.js';
@@ -80,7 +82,12 @@ export interface AppServerOptions {
   configDiagnostics?: (cwd: string) => Promise<ConfigDiagnosticsResult>;
   runtimeCapabilities?: (cwd: string) => Promise<RuntimeCapabilitiesResult>;
   diagnosticExport?: (cwd: string) => Promise<DiagnosticExportResult>;
-  workspaceDiff?: (cwd: string) => Promise<WorkspaceDiffResult>;
+  workspaceDiff?: (
+    cwd: string,
+    scope: Pick<WorkspaceDiffParams, 'base' | 'paths'>,
+  ) => Promise<WorkspaceDiffResult>;
+  /** Without it `changes/*` is neither served nor advertised. */
+  changes?: ChangeRequests;
   /** Without it `workspaces/*` is neither served nor advertised. */
   workspaces?: WorkspaceRequests;
   /** Without it `attention/*` is neither served nor advertised, and sends no events. */
@@ -109,6 +116,7 @@ export interface AppServerTraceRecord {
 
 interface ActiveTurn {
   threadId: string;
+  cwd: string;
   controller: AbortController;
   task: Promise<void>;
 }
@@ -166,6 +174,7 @@ export class AppServer {
       workspaces: options.workspaces !== undefined,
       attention: options.attention !== undefined,
       usage: options.usage !== undefined,
+      changes: options.changes !== undefined,
     });
   }
 
@@ -229,7 +238,7 @@ export class AppServer {
       }),
     );
     await Promise.allSettled(active.map(([, { task }]) => task));
-    await this.options.workspaces?.close();
+    await Promise.all([this.options.workspaces?.close(), this.options.changes?.close()]);
   }
 
   private async dispatch(request: ProtocolRequest, traceId: string): Promise<unknown> {
@@ -275,7 +284,7 @@ export class AppServer {
           throw new RequestValidationError('Workspace diff is not available');
         }
         const thread = await this.lifecycle.resumeThread(requiredId(request.params, 'threadId'));
-        return this.options.workspaceDiff(thread.cwd);
+        return this.options.workspaceDiff(thread.cwd, diffScope(request.params));
       }
       case 'review/apply':
         return this.applyReviewFindings(request.params, traceId);
@@ -318,6 +327,17 @@ export class AppServer {
         return handledBy(this.attention, 'The attention queue is').handle(request);
       case 'usage/summary':
         return handledBy(this.options.usage, 'A usage summary is')();
+      case 'changes/status':
+      case 'changes/commit':
+      case 'changes/push':
+      case 'changes/github':
+      case 'changes/pull-request':
+      case 'changes/check-log': {
+        const changes = handledBy(this.options.changes, 'Commits and pull requests are');
+        const { cwd } = await this.lifecycle.resumeThread(requiredId(request.params, 'threadId'));
+        const busy = [...this.activeTurns.values()].map((turn) => turn.cwd);
+        return changes.handle(request, cwd, busy);
+      }
     }
   }
 
@@ -444,7 +464,12 @@ export class AppServer {
             this.executeTurn(thread, turn, input, controller),
           );
           ownedTurnId = turn.id;
-          this.activeTurns.set(turn.id, { threadId, controller, task: done.promise });
+          this.activeTurns.set(turn.id, {
+            threadId,
+            cwd: thread.cwd,
+            controller,
+            task: done.promise,
+          });
           this.attention?.started(thread, turn);
           resolve(turn);
           await task;
@@ -798,6 +823,18 @@ function addUsage(sum: TurnUsage | undefined, usage: ReportedUsage): TurnUsage {
     models,
     contextTokens: usage.aside ? (sum?.contextTokens ?? 0) : usage.inputTokens + usage.outputTokens,
   };
+}
+
+function diffScope({
+  base,
+  paths,
+}: Record<string, unknown>): Pick<WorkspaceDiffParams, 'base' | 'paths'> {
+  if (base !== undefined && base !== 'HEAD' && base !== 'start')
+    throw new RequestValidationError('base must be HEAD or start');
+  if (paths === undefined) return { base };
+  if (!Array.isArray(paths) || paths.length > 100 || paths.some((path) => typeof path !== 'string'))
+    throw new RequestValidationError('paths must be up to 100 paths');
+  return { base, paths: paths as string[] };
 }
 
 function handledBy<T>(handler: T | undefined, what: string): T {

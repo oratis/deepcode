@@ -35,6 +35,12 @@ const protocolMethods = {
   'attention/list': true,
   'attention/ack': true,
   'usage/summary': true,
+  'changes/status': true,
+  'changes/commit': true,
+  'changes/push': true,
+  'changes/github': true,
+  'changes/pull-request': true,
+  'changes/check-log': true,
 } satisfies Record<ProtocolMethod, true>;
 
 export function encodeProtocolMessage(

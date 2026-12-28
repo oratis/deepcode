@@ -22,10 +22,19 @@ interface PendingRequest {
 }
 
 /**
- * These take as long as Git does. Giving up on one would report a failure while
- * the server goes on and succeeds; losing the server still ends the wait.
+ * These take as long as Git or GitHub does, and the server limits that itself.
+ * Giving up on one would report a failure while the server goes on and
+ * succeeds; losing the server still ends the wait.
  */
-const UNTIMED: ReadonlySet<ProtocolMethod> = new Set(['workspaces/create', 'workspaces/archive']);
+const UNTIMED: ReadonlySet<ProtocolMethod> = new Set([
+  'workspaces/create',
+  'workspaces/archive',
+  'changes/commit',
+  'changes/push',
+  'changes/github',
+  'changes/pull-request',
+  'changes/check-log',
+]);
 
 /**
  * Provider- and host-neutral app-server client. Desktop, editors, and tests

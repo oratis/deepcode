@@ -7,6 +7,7 @@ import { enterWorkspace, workspaceVariables } from '@deepcode/core';
 import { diagnoseSettings, DirectoryTrustStore, loadSettings } from '@deepcode/core/config';
 
 import type { AttentionQueue } from './attention.js';
+import type { ChangeRequests } from './change-requests.js';
 import type { usageSummary } from './usage-summary.js';
 import { capabilitiesFor } from './capabilities.js';
 import { createDefaultTurnExecutor, type PaymentsFactory } from './default-runtime.js';
@@ -30,6 +31,8 @@ export interface RunAppServerOptions {
    * for it, and its size budget is tight. Turns there still respect workspaces.
    */
   workspaces?: WorkspaceRequests;
+  /** Serve `changes/*`. Editors have their own way to commit and push. */
+  changes?: ChangeRequests;
   /** Pass `AttentionQueue` to serve `attention/*`. Editors have no screen for it either. */
   attention?: typeof AttentionQueue;
   /** Pass `usageSummary` to serve `usage/summary`. */
@@ -74,8 +77,9 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
         logPath: logger.path,
       });
     },
-    workspaceDiff: collectWorkspaceDiff,
+    workspaceDiff: (cwd, scope) => collectWorkspaceDiff(cwd, { ...scope, home: options.home }),
     workspaces: options.workspaces,
+    changes: options.changes,
     attention: options.attention,
     usage: summarize && (async () => summarize(await store.recorded())),
     enterWorkspace: (cwd) => enterWorkspace(options.home, cwd),

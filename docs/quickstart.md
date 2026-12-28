@@ -140,6 +140,13 @@ user file (form or raw JSON). Common knobs: `model`, `effortLevel`, `permissions
 - **Usage**: Settings → Usage adds up tokens and estimated cost by model, project and
   day, for the sessions of the desktop app and the editors on this computer. It is an
   estimate from list prices; your provider's bill is what counts.
+- **Changes** in the desktop app shows what this branch changed since it began, or only
+  what is not committed. Point at a line and press **+** to comment on it. Comments collect
+  until you send them to the agent as one message.
+- **Commit, push and pull request** are in the same panel, each with a form that says what
+  will happen. Pull requests and checks on GitHub need the [GitHub CLI](https://cli.github.com),
+  signed in with `gh auth login`. A failed check can be handed to the agent with its log.
+  The repository's Git hooks do not run, and DeepCode never forces a push.
 - **⌘K** in the desktop app finds sessions, commands and settings. Sessions that wait
   for you come first.
 

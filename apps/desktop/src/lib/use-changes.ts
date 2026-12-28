@@ -6,21 +6,26 @@
 // must outlive the turn that produced them, and the bus also carries the
 // findings of every thread running in the background.
 
-import { useCallback, useEffect, useLayoutEffect, useReducer, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { WorkspaceDiffResult } from '@deepcode/protocol';
+import { reasonOf } from './errors.js';
 import { applyReviewFindings, getWorkspaceDiff, revertReviewAction } from './protocol-agent.js';
 import {
   changesReducer,
   initialChangesState,
-  type ChangedFile,
   type ChangesState,
   type ChangesEvent,
+  type ChangesView,
   type ReviewFinding,
 } from './changes-reducer.js';
 
 export interface UseChanges {
   state: ChangesState;
   refresh: () => Promise<void>;
+  /** Shows the other comparison, once it is read. */
+  setView: (view: ChangesView) => void;
+  /** Read the diff of one file that was left out of the list. */
+  loadFile: (path: string) => Promise<void>;
   toggleFile: (path: string) => void;
   apply: (findings: ReviewFinding[]) => Promise<boolean>;
   revert: (actionId: string) => Promise<boolean>;
@@ -39,7 +44,8 @@ export class ChangesDiffRequests {
   private latestRequest = 0;
 
   constructor(
-    private readonly read: () => Promise<WorkspaceDiffResult>,
+    /** Nothing while there is no thread to ask about. */
+    private readonly read: (paths?: string[]) => Promise<WorkspaceDiffResult> | null,
     private readonly dispatch: (event: ChangesEvent) => void,
   ) {}
 
@@ -64,19 +70,30 @@ export class ChangesDiffRequests {
     const generation = this.generation;
     const request = ++this.latestRequest;
     const current = () => this.isCurrent(generation) && request === this.latestRequest;
+    const reading = this.read();
+    if (!reading) return this.dispatch({ type: 'not-started' });
     this.dispatch({ type: 'diff-requested' });
     try {
-      const result = await this.read();
-      if (!current()) return;
-      this.dispatch({
-        type: 'diff-loaded',
-        repository: result.repository,
-        files: result.files as unknown as ChangedFile[],
-        truncated: result.truncated,
-      });
+      const result = await reading;
+      if (current()) this.dispatch({ type: 'diff-loaded', result });
     } catch (err) {
+      if (current()) this.dispatch({ type: 'diff-failed', message: reasonOf(err) });
+    }
+  }
+
+  async loadFile(path: string): Promise<void> {
+    const generation = this.generation;
+    const request = this.latestRequest;
+    // A refresh in between may have found another version of the file.
+    const current = () => this.isCurrent(generation) && request === this.latestRequest;
+    try {
+      const file = (await this.read([path]))?.files.find((found) => found.path === path);
       if (!current()) return;
-      this.dispatch({ type: 'diff-failed', message: (err as Error).message ?? String(err) });
+      // No longer changed: the list is out of date.
+      if (file) this.dispatch({ type: 'file-loaded', file });
+      else await this.refresh();
+    } catch (err) {
+      if (current()) this.dispatch({ type: 'diff-failed', message: reasonOf(err) });
     }
   }
 }
@@ -87,11 +104,26 @@ export function useChanges(
   { key, findings, reviewActions }: ReviewedConversation,
 ): UseChanges {
   const [state, dispatch] = useReducer(changesReducer, initialChangesState);
+  const view = useRef(state.view);
   const [requests] = useState(
-    () => new ChangesDiffRequests(() => getWorkspaceDiff(activeThread()), dispatch),
+    () =>
+      new ChangesDiffRequests((paths) => {
+        const thread = activeThread();
+        return thread ? getWorkspaceDiff(thread, { base: view.current, paths }) : null;
+      }, dispatch),
   );
 
   const refresh = useCallback(() => requests.refresh(), [requests]);
+  const loadFile = useCallback((path: string) => requests.loadFile(path), [requests]);
+  const setView = useCallback(
+    (next: ChangesView) => {
+      if (next === view.current) return;
+      view.current = next;
+      dispatch({ type: 'view', view: next });
+      void requests.refresh();
+    },
+    [requests],
+  );
 
   useEffect(() => () => requests.invalidate(), [requests]);
 
@@ -107,7 +139,7 @@ export function useChanges(
         await applyReviewFindings(activeThread(), findings);
       } catch (err) {
         if (!requests.isCurrent(generation)) return false;
-        dispatch({ type: 'diff-failed', message: (err as Error).message ?? String(err) });
+        dispatch({ type: 'diff-failed', message: reasonOf(err) });
         dispatch({ type: 'apply-settled', findingIds });
         return false;
       }
@@ -126,7 +158,7 @@ export function useChanges(
         await revertReviewAction(activeThread(), actionId);
       } catch (err) {
         if (!requests.isCurrent(generation)) return false;
-        dispatch({ type: 'diff-failed', message: (err as Error).message ?? String(err) });
+        dispatch({ type: 'diff-failed', message: reasonOf(err) });
         return false;
       }
       if (requests.isCurrent(generation)) void refresh();
@@ -158,5 +190,5 @@ export function useChanges(
 
   const toggleFile = useCallback((path: string) => dispatch({ type: 'toggle-file', path }), []);
 
-  return { state, refresh, toggleFile, apply, revert };
+  return { state, refresh, setView, loadFile, toggleFile, apply, revert };
 }

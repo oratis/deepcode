@@ -61,7 +61,7 @@ export function variablesOf(row: WorkspaceRow): Record<string, string> {
   };
 }
 
-async function containing(
+export async function containing(
   registry: WorkspaceRegistry,
   cwd: string,
 ): Promise<WorkspaceRow | undefined> {

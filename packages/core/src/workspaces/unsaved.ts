@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { git, gitOr } from './git.js';
 import { WorkspaceError } from './types.js';
 
-const exists = (path: string): Promise<boolean> =>
+export const exists = (path: string): Promise<boolean> =>
   lstat(path).then(
     () => true,
     () => false,
@@ -62,7 +62,7 @@ export async function unsavedFiles(
   }
 }
 
-const UNFINISHED = [
+export const UNFINISHED = [
   ['rebase-merge', 'rebase'],
   ['rebase-apply', 'rebase'],
   ['MERGE_HEAD', 'merge'],

@@ -174,7 +174,7 @@ export function helpText(): string {
 /** `/diff` output — a summary line per changed file, capped. */
 export function formatWorkspaceDiff(result: {
   repository: boolean;
-  base: 'HEAD' | 'empty' | null;
+  base: 'HEAD' | 'start' | 'empty' | null;
   files: Array<{ path: string; status: string; additions: number; deletions: number }>;
   truncated: boolean;
 }): string {

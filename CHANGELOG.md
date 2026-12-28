@@ -29,12 +29,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop: **⌘K** finds sessions, commands and settings. Sessions that wait for you come first.
 - Desktop: **Settings → General** is a form for the model, effort, approval mode, answer style, command sandbox, number of parallel turns, and hooks. Each change is saved at once and leaves the rest of the file as it is. The JSON view is still there.
 - Desktop: **Settings → Usage** adds up tokens and estimated cost by model, project and day. The inspector shows the same for the conversation, with the share that came from the cache. Turns that ran before this version, and models without a known price, are named as missing rather than counted as free.
+- Desktop: **Changes** compares with where the branch began, so work the agent has committed stays visible. **Not committed** shows the rest. Files left out of a large diff can be loaded one by one.
+- Desktop: comment on lines and files under **Changes**. Comments collect, follow their line when the code moves, survive a restart, and go to the agent as one message.
+- Desktop: commit the files you tick, push the branch, and open a pull request, each after a form that says what will happen. Nothing is done if a file, the branch or the address has changed since you looked. DeepCode never forces a push, and it does not run the repository's Git hooks; the form names the ones it skipped.
+- Desktop: the checks of the branch on GitHub, and one click to hand a failed one to the agent with the end of its log. This and pull requests need the GitHub CLI, signed in.
 - Permission rules can name one exact input: `Bash(=npm test)` matches `npm test` and nothing else. `Bash(npm test)` is a prefix and also matches `npm test; rm -rf dist`.
-- App-server: `rule` in `approval.requested`, `compaction` items in a thread, `usage` in a finished turn, and the optional method `usage/summary`. See [the protocol](docs/design/app-server-v1.md).
+- App-server: `rule` in `approval.requested`, `compaction` items in a thread, `usage` in a finished turn, and the optional methods `usage/summary` and `changes/*`. See [the protocol](docs/design/app-server-v1.md).
 - `deepseek-flash` in the model lists. See [models and thinking](docs/multi-model.md#deepseek).
+
+### Security
+
+- **Opening the Changes panel, in the desktop app or VS Code, could run a program outside the sandbox.** In a folder that was not a Git repository, a sandboxed command could create one whose configuration names programs, and reading the diff ran them. They are off now, and so is fetching what a partial clone lacks. See [the security model](docs/security-model.md#commits-pushes-and-pull-requests).
+- Git's automatic maintenance no longer starts from DeepCode's own Git calls for workspaces. It can run a program too.
 
 ### Fixed
 
+- Desktop: the Changes panel showed empty headers above each part of a diff, could not open files, named wrong paths when the project is a subfolder of the repository, and did not refresh after a turn. Files with conflicts are named as such.
 - **DeepSeek took the model names `deepseek-chat` and `deepseek-reasoner` out of service on 2026-07-24, and the first is DeepCode's default.** They are now sent as `deepseek-flash`, without and with thinking, which is what they stood for. Settings and sessions need no change. Only requests to `api.deepseek.com` are affected; a gateway or a server of your own gets the name you configured.
 - **DeepSeek models that think failed after their first tool call**, because the API wants their earlier thinking back and DeepCode left it out. It is sent back now.
 - `--effort` sets how long these models think, and leaves enough room for the answer: thinking counts as output.

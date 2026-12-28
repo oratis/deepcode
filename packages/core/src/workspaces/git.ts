@@ -6,21 +6,26 @@ import { gitSpawnEnv } from '../util/git-env.js';
 import { readPlainFile } from '../util/plain-file.js';
 import { WorkspaceError } from './types.js';
 
+export interface GitOptions {
+  input?: string;
+  env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
+  /** Stop after this many bytes of output, and resolve to those. */
+  limit?: number;
+}
+
 /**
  * Run git in `cwd` without running anything the repository supplies.
  *
  * Repository hooks are off: `git worktree add` would otherwise run
  * `post-checkout`, a script nobody approved, before the user sees the
- * workspace. Untracked files are always counted: with
+ * workspace. So is the maintenance Git starts after a commit, which can run
+ * `gc.recentObjectsHook` and go on in the background. Untracked files are always counted: with
  * `status.showUntrackedFiles=no` in a user's config, `git worktree remove`
  * considers a worktree full of new files clean and deletes them.
  */
-export function git(
-  cwd: string,
-  args: string[],
-  options: { input?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {},
-): Promise<string> {
-  const { signal } = options;
+export function git(cwd: string, args: string[], options: GitOptions = {}): Promise<string> {
+  const { signal, limit = Infinity } = options;
   // Git checks files out in a child process, so cancelling has to reach both.
   const group = signal !== undefined && process.platform !== 'win32';
   return new Promise((resolve, reject) => {
@@ -32,6 +37,8 @@ export function git(
         'core.hooksPath=/dev/null',
         '-c',
         'core.fsmonitor=false',
+        '-c',
+        'maintenance.auto=false',
         '-c',
         'status.showUntrackedFiles=all',
         ...args,
@@ -59,17 +66,24 @@ export function git(
     signal?.addEventListener('abort', cancel, { once: true });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
-    child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
+    let size = 0;
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (size >= limit) return;
+      size += chunk.length;
+      out.push(chunk);
+      if (size >= limit) cancel();
+    });
     child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
     const finish = (failure?: string, cause?: Error) => {
       signal?.removeEventListener('abort', cancel);
-      if (failure === undefined) resolve(Buffer.concat(out).toString('utf8'));
+      if (failure === undefined)
+        resolve(Buffer.concat(out).subarray(0, Math.min(size, limit)).toString('utf8'));
       else reject(new WorkspaceError(failure.slice(0, 600), { cause }));
     };
     child.on('error', (error) => finish(error.message, error));
     // Not `exit`: this one also waits for the child process that holds the pipes.
     child.on('close', (code) => {
-      if (code === 0) finish();
+      if (code === 0 || size >= limit) finish();
       else if (signal?.aborted) finish('Cancelled');
       else finish(Buffer.concat(err).toString('utf8').trim() || `git exited with code ${code}`);
     });

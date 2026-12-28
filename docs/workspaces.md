@@ -143,6 +143,14 @@ Nothing is archived or deleted automatically. If you delete a folder yourself,
 the workspace shows as `missing`; archive it to clear the record. A workspace is
 an ordinary Git worktree, so `git worktree` works on it too.
 
+## Review and deliver
+
+In the desktop app, **Changes** compares a workspace with the commit it was created from, so
+what the agent already committed stays visible. Once you have merged or rebased onto newer
+commits of the original branch, those count as the start and are not shown as your changes. From there you can comment on lines, commit,
+push the branch and open a pull request. Each step asks you first. A workspace can't be
+archived while one of them runs. See [quickstart](quickstart.md#configure-it).
+
 ## Running in parallel
 
 In the app-server, and so in the desktop app, at most four turns run at once.

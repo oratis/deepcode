@@ -22,7 +22,7 @@ src/                 renderer（React + Vite，无 Tailwind，手写设计系统
                      i18n / zh：界面文字。写 `t('English text')`，再到 zh.ts 加中文；
                      缺翻译编译不过，绕开 t() 的界面文字测试不过
                      appearance：主题；颜色都是 index.css 里的变量，深浅各一套
-  preview-app.tsx    浏览器里的预览夹具（不进产物），数据见 preview-parallel.ts
+  preview-app.tsx    浏览器里的预览夹具（不进产物），数据见 preview-parallel.ts、preview-changes.ts
 src-tauri/           Rust 主进程
   src/app_server.rs  bundled runtime 启停、stdio 与 crash event
   src/commands.rs    #[tauri::command] —— renderer 通过 invoke() 调用
@@ -81,11 +81,12 @@ Tauri release build，所以平时只跑 `pnpm tauri:dev` 即可。
 
 不需要 Tauri 和后端，跑 `pnpm dev` 后用浏览器打开：
 
-| 地址                                                                         | 内容                                                             |
-| ---------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `http://localhost:5173/preview-app.html`                                     | 服务端没有声明可选能力                                           |
-| `http://localhost:5173/preview-app.html?scenario=parallel`                   | 三个工作区；等批准、等回答、失败、完成、运行中的会话各一个       |
-| `http://localhost:5173/preview-app.html?scenario=parallel&capabilities=none` | 同样的会话，没有可选能力；也可以只写 `workspaces` 或 `attention` |
+| 地址                                                                         | 内容                                                                     |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `http://localhost:5173/preview-app.html`                                     | 服务端没有声明可选能力                                                   |
+| `http://localhost:5173/preview-app.html?scenario=parallel`                   | 三个工作区；等批准、等回答、失败、完成、运行中的会话各一个               |
+| `http://localhost:5173/preview-app.html?scenario=parallel&capabilities=none` | 同样的会话，没有可选能力；也可以只写 `workspaces` 或 `attention`         |
+| `http://localhost:5173/preview-app.html?capabilities=changes&checks=failed`  | 批注、提交、推送、PR 和检查；`checks` 也可以是 `pending`，不写就全部通过 |
 
 输入 `fixture:hold` 得到一个一直运行的回合，`fixture:question` 得到提问，`fixture:fast` 得到在
 `turn/start` 返回前就结束的回合，其他文字得到一个等待批准的回合。`pnpm test:e2e` 用的就是这个夹具。

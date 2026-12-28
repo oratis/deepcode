@@ -32,7 +32,7 @@ function diff(path: string): WorkspaceDiffResult {
   };
 }
 
-function setup(read: () => Promise<WorkspaceDiffResult>) {
+function setup(read: (paths?: string[]) => Promise<WorkspaceDiffResult> | null) {
   let state: ChangesState = { ...initialChangesState };
   const requests = new ChangesDiffRequests(read, (event) => {
     state = changesReducer(state, event);
@@ -110,5 +110,40 @@ describe('Changes panel request scope', () => {
     pending.resolve(diff('unmounted.ts'));
     await request;
     expect(s.state().files).toBeNull();
+  });
+
+  it('asks nothing while there is no thread, and says so', async () => {
+    const s = setup(() => null);
+    await s.requests.refresh();
+    expect(s.state()).toMatchObject({ started: false, loading: false, error: null, files: null });
+  });
+
+  it('puts one file into the list, unless the list is a newer one by then', async () => {
+    const answers = [Promise.resolve(diff('big.ts'))];
+    const reads: Array<string[] | undefined> = [];
+    const s = setup((paths) => {
+      reads.push(paths);
+      return answers.shift()!;
+    });
+    await s.requests.refresh();
+    const loaded = diff('big.ts');
+    loaded.files[0]!.additions = 9;
+    answers.push(Promise.resolve(loaded));
+    await s.requests.loadFile('big.ts');
+    expect(reads).toEqual([undefined, ['big.ts']]);
+    expect(s.state().files![0]!.additions).toBe(9);
+
+    const late = deferred();
+    answers.push(late.promise, Promise.resolve(diff('big.ts')));
+    const loading = s.requests.loadFile('big.ts');
+    await s.requests.refresh();
+    late.resolve(loaded);
+    await loading;
+    expect(s.state().files![0]!.additions).toBe(1);
+
+    // A file that is no longer changed: the whole list is out of date.
+    answers.push(Promise.resolve({ ...loaded, files: [] }), Promise.resolve(diff('other.ts')));
+    await s.requests.loadFile('big.ts');
+    expect(s.state().files!.map(({ path }) => path)).toEqual(['other.ts']);
   });
 });

@@ -1,8 +1,9 @@
 import process from 'node:process';
 
-import { runtimePayments, WorkspaceManager } from '@deepcode/core';
+import { ChangeManager, runtimePayments, WorkspaceManager } from '@deepcode/core';
 
 import { AttentionQueue } from './attention.js';
+import { ChangeRequests } from './change-requests.js';
 import { runAppServer } from './run.js';
 import { usageSummary } from './usage-summary.js';
 import { WorkspaceRequests } from './workspace-requests.js';
@@ -16,6 +17,7 @@ runAppServer({
   profileId: 'desktop',
   forceFileCredentials: true,
   workspaces: new WorkspaceRequests(new WorkspaceManager(home)),
+  changes: new ChangeRequests(new ChangeManager(home)),
   attention: AttentionQueue,
   usage: usageSummary,
   payments: runtimePayments,

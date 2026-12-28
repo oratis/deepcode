@@ -6,6 +6,8 @@
 // turn and must survive the turn ending, so they accumulate here rather than
 // living in the chat transcript.
 
+import type { UncommittedFile, WorkspaceDiffFile, WorkspaceDiffResult } from '@deepcode/protocol';
+
 /** Mirrors the protocol's ReviewFindingPayload — apply() sends it straight back. */
 export interface ReviewFinding {
   findingId: string;
@@ -25,32 +27,23 @@ export interface ReviewAction {
   kind: 'apply' | 'revert';
 }
 
-export interface DiffLine {
-  kind: 'context' | 'addition' | 'deletion';
-  text: string;
-  oldLine?: number;
-  newLine?: number;
-}
+export type ChangedFile = WorkspaceDiffFile;
 
-export interface DiffHunk {
-  header: string;
-  lines: DiffLine[];
-}
-
-export interface ChangedFile {
-  path: string;
-  status: string;
-  additions: number;
-  deletions: number;
-  binary: boolean;
-  truncated: boolean;
-  hunks: DiffHunk[];
-}
+/** Everything since the work began, or only what has no commit yet. */
+export type ChangesView = 'start' | 'HEAD';
 
 export interface ChangesState {
   /** null until the first load; [] means a clean tree. */
   files: ChangedFile[] | null;
   repository: boolean;
+  /** There is no thread to ask about before the first message. */
+  started: boolean;
+  view: ChangesView;
+  /** What the files are really compared with; not every branch has a known start. */
+  base: WorkspaceDiffResult['base'];
+  /** The top folder of the checkout, where the paths start. */
+  root: string | null;
+  uncommitted: UncommittedFile[];
   diffTruncated: boolean;
   loading: boolean;
   error: string | null;
@@ -64,6 +57,11 @@ export interface ChangesState {
 export const initialChangesState: ChangesState = {
   files: null,
   repository: true,
+  started: true,
+  view: 'start',
+  base: null,
+  root: null,
+  uncommitted: [],
   diffTruncated: false,
   loading: false,
   error: null,
@@ -75,13 +73,12 @@ export const initialChangesState: ChangesState = {
 
 export type ChangesEvent =
   | { type: 'diff-requested' }
-  | {
-      type: 'diff-loaded';
-      repository: boolean;
-      files: ChangedFile[];
-      truncated: boolean;
-    }
+  | { type: 'diff-loaded'; result: WorkspaceDiffResult }
+  /** One file whose diff was too much for the whole list. */
+  | { type: 'file-loaded'; file: ChangedFile }
   | { type: 'diff-failed'; message: string }
+  | { type: 'not-started' }
+  | { type: 'view'; view: ChangesView }
   | { type: 'finding'; finding: ReviewFinding }
   | { type: 'action'; action: ReviewAction }
   | { type: 'apply-started'; findingIds: string[] }
@@ -94,18 +91,37 @@ export function changesReducer(state: ChangesState, event: ChangesEvent): Change
     case 'diff-requested':
       return { ...state, loading: true, error: null };
 
-    case 'diff-loaded':
+    case 'diff-loaded': {
+      const { repository, files, truncated, base, root = null, uncommitted = [] } = event.result;
       return {
         ...state,
         loading: false,
         error: null,
-        repository: event.repository,
-        files: event.files,
-        diffTruncated: event.truncated,
+        started: true,
+        repository,
+        files,
+        base,
+        root,
+        uncommitted,
+        diffTruncated: truncated,
         // Drop expansions for files that are no longer changed, so a stale
         // path can't keep a row open against a file that reverted.
-        expanded: state.expanded.filter((p) => event.files.some((f) => f.path === p)),
+        expanded: state.expanded.filter((p) => files.some((f) => f.path === p)),
       };
+    }
+
+    case 'file-loaded':
+      return {
+        ...state,
+        files:
+          state.files?.map((file) => (file.path === event.file.path ? event.file : file)) ?? null,
+      };
+
+    case 'not-started':
+      return { ...state, loading: false, error: null, started: false, files: null };
+
+    case 'view':
+      return event.view === state.view ? state : { ...state, view: event.view, files: null };
 
     case 'diff-failed':
       return { ...state, loading: false, error: event.message };
@@ -140,7 +156,7 @@ export function changesReducer(state: ChangesState, event: ChangesEvent): Change
       };
 
     case 'cleared':
-      return { ...initialChangesState };
+      return { ...initialChangesState, view: state.view };
   }
 }
 

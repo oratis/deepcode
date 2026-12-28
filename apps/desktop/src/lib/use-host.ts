@@ -14,7 +14,11 @@ import { reasonOf } from './errors.js';
 import type { DesktopAgentEvent, OptionalCapabilities } from './protocol-agent.js';
 import { isSettling, isUsable, untilUsable } from './workspaces.js';
 
-const NONE: OptionalCapabilities = { workspaces: false, attention: false };
+const NONE: OptionalCapabilities = {
+  workspaces: false,
+  attention: false,
+  changes: false,
+};
 
 export function useCapabilities(): OptionalCapabilities {
   const [capabilities, setCapabilities] = useState(NONE);

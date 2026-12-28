@@ -93,6 +93,7 @@ export interface ProtocolRuntimeOptions {
   workspaces?: boolean;
   attention?: boolean;
   usage?: boolean;
+  changes?: boolean;
 }
 
 /** Title for a thread list row: its first user message, truncated. */
@@ -159,6 +160,7 @@ export class ProtocolRuntime {
         ...(this.options.workspaces ? { workspaces: true } : {}),
         ...(this.options.attention ? { attention: true } : {}),
         ...(this.options.usage ? { usage: true } : {}),
+        ...(this.options.changes ? { changes: true } : {}),
         threadManagement:
           typeof this.options.store.list === 'function' &&
           typeof this.options.store.archive === 'function',
