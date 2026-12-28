@@ -155,7 +155,7 @@ It runs in the session's folder and gets the session as JSON on its standard inp
   "cwd": "/repo",
   "mode": "default",
   "effort": "medium",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "output_style": "concise"
 }
 ```

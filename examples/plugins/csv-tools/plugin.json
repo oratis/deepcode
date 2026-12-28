@@ -2,7 +2,7 @@
   "name": "csv-tools",
   "version": "1.0.0",
   "description": "Looks at CSV files without putting all of them in front of the model",
-  "engines": { "deepcode": ">=0.6.1" },
+  "engines": { "deepcode": ">=0.7.0" },
   "permissions": ["read"],
   "contributes": {
     "tools": [

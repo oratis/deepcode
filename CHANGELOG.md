@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-27
+
 ### Upgrade notes
 
 - `deepseek-v4-pro`, `deepseek-v4-flash` and `deepseek-reasoner` now think before every step, as DeepSeek intends, and may write more in one step. That takes longer and costs more than an answer without thinking. The default, `deepseek-chat`, does not think.
@@ -14,7 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The desktop app is now in Chinese on a Mac whose language is Chinese.** Choose English under **Settings → This app** (设置 → 本应用) if you prefer it. The theme stays dark until you choose another.
 - Costs in the desktop app can be higher than before: they now include sub-agents and the summaries of long conversations, which were left out.
 - A `Notification` hook in your settings now also runs after a turn in the desktop app, VS Code and other app-server clients, not only in the CLI. As in the CLI, the turn is not over until the hook has ended.
-
 - `/rewind <n> code` in the CLI now undoes that change **and every later one**. It used to restore one file, which is `/rewind <n> file` now.
 - When the agent ends its turn while background tasks it started still run, the turn now waits for them and goes on with their results. In the CLI they used to be left behind, and failed at their next tool call. `/background` tasks still run while you chat.
 - `deepcode scheduler run` makes up for a job it missed by up to an hour, once. See [a time that was missed](docs/triggers.md#a-time-that-was-missed).
@@ -23,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `deepcode plugins install` in a script now needs `--yes`. It shows what the plugin does and asks, and in a script there is nobody to ask.
 - `--disallowedTools` now also takes away tools of MCP servers.
 - **A command the agent runs in the background now ends with its session**, and with the turn if you stop it. Before, it went on after DeepCode had quit, and nothing listed it. In VS Code, in other editors, in the browser and with `deepcode -p` it ends with the turn. Start a server that is to stay in a terminal of your own. See [commands in the background](docs/background-work.md#commands-in-the-background).
+- Sessions need no change, and 0.5.0 to 0.6.1 can still open them if you go back.
+- The macOS app for 0.7.0 has to be signed and notarized separately. Until `DeepCode-0.7.0-arm64.dmg` is attached to this release, 0.5.3 stays the current macOS app, and what is said about the desktop app below is not in it.
 
 ### Added
 

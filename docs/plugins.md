@@ -156,7 +156,7 @@ The desktop app and the page of `deepcode web` show it in the conversation, also
   "name": "word-tools",
   "version": "1.2.0",
   "description": "Counts words",
-  "engines": { "deepcode": ">=0.6.0" },
+  "engines": { "deepcode": ">=0.7.0" },
   "permissions": ["read"],
   "contributes": {
     "hooks": {
@@ -178,7 +178,7 @@ The desktop app and the page of `deepcode web` show it in the conversation, also
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`                   | Letters, digits, `.`, `_` and `-`. Also in front of its skills: `word-tools:count`.                                                                   |
 | `version`                | Such as `1.2.0`.                                                                                                                                      |
-| `engines.deepcode`       | Which versions of DeepCode it works with: `>=0.6.0`, `^0.6.0`, `>=0.6.0 <1.0.0`. Others refuse to install it.                                         |
+| `engines.deepcode`       | Which versions of DeepCode it works with: `>=0.7.0`, `^0.7.0`, `>=0.7.0 <1.0.0`. Others refuse to install it.                                         |
 | `permissions`            | What its program asks for: `read`, `write`, `run`, `fetch`. List as few as possible, since the user sees them. Without this field it can ask for all. |
 | `contributes.tools`      | Tools for the model: `name`, `description` and `inputSchema`. See above.                                                                              |
 | `contributes.hooks`      | As `hooks` in the settings, for `command` hooks.                                                                                                      |
