@@ -144,11 +144,14 @@ describe('composeRuntime', () => {
         dirs: [join(directory, 'plugins', 'demo')],
         mcpServers: {},
       }),
-      connectAllMcpServers: async () => ({
-        handles: [handle('eager', [eager]), handle('deferred', [deferred])],
-        errors: [{ serverName: 'broken', error: 'offline' }],
+      mcpConnections: () => ({
+        use: async () => ({
+          handles: [handle('eager', [eager]), handle('deferred', [deferred])],
+          errors: [{ serverName: 'broken', error: 'offline' }],
+          release: () => undefined,
+        }),
+        close: closeMcp,
       }),
-      closeAllMcpServers: closeMcp,
       expandMcpResourceRefs: async () => ({
         text: 'expanded resource',
         resolved: [],

@@ -31,8 +31,9 @@ import {
   ToolRegistry,
   applyStyle,
   buildSkillsDescriptionBlock,
-  closeAllMcpServers,
-  connectAllMcpServers,
+  McpConnections,
+  McpTools,
+  selectMcpServers,
   expandMcpResourceRefs,
   gateUntrustedSettings,
   findStyle,
@@ -52,7 +53,6 @@ import {
   isPermissiveMode,
   tightenPermissions,
   type PermissionRules,
-  type McpClientHandle,
   type Mode,
   type UnattendedApprovalPolicy,
   type WireResult,
@@ -223,21 +223,21 @@ export async function runHeadless(opts: HeadlessOpts): Promise<number> {
   if (skills.length > 0) tools.register(makeSkillTool(skills));
 
   // ─── MCP ─────────────────────────────────────────────────────────────
-  let mcpServers: McpClientHandle[] = [];
-  const allMcpServers = { ...pluginContrib.mcpServers, ...(settings.mcpServers ?? {}) };
-  if (Object.keys(allMcpServers).length > 0) {
-    const r = await connectAllMcpServers(allMcpServers, {
-      enabledOnly: settings.enabledMcpjsonServers,
-      disabled: settings.disabledMcpjsonServers ?? [],
-    });
-    mcpServers = r.handles;
-    for (const handle of mcpServers) for (const t of handle.tools) tools.register(t);
-  }
+  // The user's settings win over a plugin with the same name.
+  const { use: mcpServers } = selectMcpServers(settings, pluginContrib.mcpServers);
+  const mcp = new McpConnections({ cwd, home: opts.home });
+  // There is one message, so it waits for the servers it was meant to have.
+  const { handles: mcpHandles, errors: mcpErrors } = await mcp.use(mcpServers);
+  const { taken } = new McpTools(tools).sync(mcpHandles);
+  for (const { serverName, error } of mcpErrors)
+    errOutput.write(`MCP server ${serverName}: ${error}\n`);
+  for (const name of taken)
+    errOutput.write(`Two MCP servers have a tool "${name}". The first one is used.\n`);
 
   // Expand `@server:scheme://path` MCP resource references in the prompt.
   let userMessage = prompt;
-  if (mcpServers.length > 0) {
-    const { text, errors } = await expandMcpResourceRefs(prompt, mcpServers);
+  if (mcpHandles.length > 0) {
+    const { text, errors } = await expandMcpResourceRefs(prompt, mcpHandles);
     userMessage = text;
     for (const e of errors) {
       errOutput.write(`MCP resource @${e.ref.server}:${e.ref.uri} — ${e.error}\n`);
@@ -455,7 +455,7 @@ export async function runHeadless(opts: HeadlessOpts): Promise<number> {
     process.off('SIGINT', sigintHandler);
     process.off('SIGTERM', sigintHandler);
     await runtime?.close();
-    if (mcpServers.length > 0) await closeAllMcpServers(mcpServers);
+    await mcp.close().catch((error: Error) => errOutput.write(`${error.message}\n`));
     if (pluginsWire) await pluginsWire.shutdown();
   }
 

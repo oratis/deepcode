@@ -24,18 +24,16 @@ import {
   type TurnLimits,
   applyStyle,
   buildSkillsDescriptionBlock,
-  closeAllMcpServers,
-  connectAllMcpServers,
   expandMcpResourceRefs,
   getMcpPrompt,
-  mcpPromptCommands,
+  McpConnections,
   resolveMcpPromptInvocation,
+  selectMcpServers,
   runtimePayments,
   type McpElicitHandler,
   expandCommandBody,
   findCustomCommand,
   findStyle,
-  installToolSearch,
   loadMemory,
   rememberFact,
   loadOutputStyles,
@@ -51,7 +49,6 @@ import {
   type SandboxMode,
   collectPluginContributions,
   type Effort,
-  type McpClientHandle,
   type Mode,
   type AgentEvent,
   type SessionMeta,
@@ -62,6 +59,7 @@ import { createInterface } from 'node:readline/promises';
 import type { Readable, Writable } from 'node:stream';
 import { approvalPrompt } from './approval.js';
 import { CommandRegistry, type SessionContext } from './commands.js';
+import { SessionMcp } from './session-mcp.js';
 import { captureVoice } from './voice-capture.js';
 import { resolveEffort } from './parse-args.js';
 import { TrustStore } from './trust.js';
@@ -251,7 +249,7 @@ export async function startRepl(opts: ReplOpts): Promise<number> {
   } finally {
     // Already done, unless the session threw. Its error is the one to report.
     await owned.tasks?.stopAll().catch(() => undefined);
-    await owned.shells.closeAll();
+    await Promise.all([owned.shells.closeAll(), owned.mcp?.close()]);
   }
 }
 
@@ -259,6 +257,7 @@ export async function startRepl(opts: ReplOpts): Promise<number> {
 interface SessionWork {
   shells: ShellRegistry;
   tasks?: TaskManager;
+  mcp?: SessionMcp;
 }
 
 async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<number> {
@@ -397,67 +396,20 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
     tools.register(makeSkillTool(skills));
   }
 
-  // M3c: connect MCP servers (best-effort; individual failures don't abort)
-  let mcpServers: McpClientHandle[] = [];
-  let mcpErrors: Array<{ serverName: string; error: string }> = [];
-  // Elicitation handler holder — filled once the readline interface exists
-  // (below). Until then (and there's nothing to elicit at connect time) it
-  // cancels. Servers see the `elicitation` capability via this passthrough.
+  // Asks the user for what an MCP server wants to know, once there is a readline
+  // interface (below). Until then nothing can be asked.
   const elicitHolder: { fn?: McpElicitHandler } = {};
-  const elicitForServers: McpElicitHandler = (req) =>
+  const elicit: McpElicitHandler = (req) =>
     elicitHolder.fn ? elicitHolder.fn(req) : Promise.resolve({ action: 'cancel' });
-  // Plugin-contributed MCP servers + the user's settings (user wins on a clash).
-  const allMcpServers = { ...pluginContrib.mcpServers, ...(settings.mcpServers ?? {}) };
-  if (Object.keys(allMcpServers).length > 0) {
-    const enabled = settings.enabledMcpjsonServers;
-    const disabled = settings.disabledMcpjsonServers ?? [];
-    const result = await connectAllMcpServers(allMcpServers, {
-      enabledOnly: enabled,
-      disabled,
-      elicit: elicitForServers,
-    });
-    mcpServers = result.handles;
-    mcpErrors = result.errors;
-    // Register MCP tools. Servers default to eager; a server with
-    // `alwaysLoad: false` (the opt-out) has its tools deferred behind ToolSearch
-    // so a large toolkit doesn't bloat the tool list — the agent loads them on
-    // demand. The servers are already connected, so expand() just returns the
-    // already-built handler.
-    const deferredMcpTools = [];
-    for (const handle of mcpServers) {
-      const defer = settings.mcpServers?.[handle.serverName]?.alwaysLoad === false;
-      for (const tool of handle.tools) {
-        if (defer) {
-          deferredMcpTools.push({
-            name: tool.name,
-            description: tool.definition.description,
-            expand: () => tool,
-          });
-        } else {
-          tools.register(tool);
-        }
-      }
-    }
-    const deferredNames = installToolSearch(tools, deferredMcpTools);
-    if (mcpServers.length > 0) {
-      const eager = mcpServers.reduce((n, h) => n + h.tools.length, 0) - deferredNames.length;
-      const resourceCount = mcpServers.reduce((n, h) => n + h.resources.length, 0);
-      const promptCmds = mcpPromptCommands(mcpServers);
-      output.write(
-        `  ⊞ MCP: ${mcpServers.length} server(s) connected (${eager} tools` +
-          (deferredNames.length > 0 ? `, ${deferredNames.length} deferred behind ToolSearch` : '') +
-          (resourceCount > 0 ? `, ${resourceCount} resources` : '') +
-          (promptCmds.length > 0 ? `, ${promptCmds.length} prompts` : '') +
-          `)\n`,
-      );
-      if (promptCmds.length > 0) {
-        output.write(`  ⊞ MCP prompts: ${promptCmds.map((c) => c.command).join(', ')}\n`);
-      }
-    }
-    if (mcpErrors.length > 0) {
-      output.write(`  ⊞ MCP: ${mcpErrors.length} server(s) failed (see /mcp)\n`);
-    }
-  }
+  const mcp = new SessionMcp(
+    tools,
+    // The user's settings win over a plugin with the same name.
+    selectMcpServers(settings, pluginContrib.mcpServers),
+    new McpConnections({ cwd, home: opts.home, elicit }),
+  );
+  owned.mcp = mcp;
+  for (const problem of await mcp.refresh()) output.write(`  ⚠ ${problem}\n`);
+  for (const line of mcp.summary()) output.write(`  ⊞ ${line}\n`);
 
   // Build the composite system prompt
   // M3c: honor --system-prompt (replaces default) + --append-system-prompt /
@@ -555,8 +507,7 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
     sessionId: session.id,
     sessions,
     usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cacheReadTokens: 0 },
-    mcpServers,
-    mcpErrors,
+    mcp,
     wiredPlugins: pluginsWire?.plugins.map((p) => ({
       name: p.plugin.manifest.name,
       version: p.plugin.manifest.version,
@@ -766,10 +717,23 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
       continue;
     }
 
+    // A server that was lost is connected again, and one that has other tools now
+    // offers those.
+    const connecting = new AbortController();
+    activeTurn = connecting;
+    try {
+      for (const problem of await mcp.refresh(connecting.signal)) output.write(`  ⚠ ${problem}\n`);
+    } catch (error) {
+      if (connecting.signal.aborted) continue;
+      output.write(`  ⚠ ${(error as Error).message}\n`);
+    } finally {
+      activeTurn = undefined;
+    }
+
     // MCP prompt command (`/mcp__<server>__<prompt> [args]`)? Fetch the rendered
     // prompt from the server and submit it as the user prompt.
-    if (userInput.trim().startsWith('/mcp__') && mcpServers.length > 0) {
-      const inv = resolveMcpPromptInvocation(userInput, mcpServers);
+    if (userInput.trim().startsWith('/mcp__') && mcp.handles.length > 0) {
+      const inv = resolveMcpPromptInvocation(userInput, mcp.handles);
       if (inv) {
         try {
           userInput = await getMcpPrompt(inv.handle, inv.prompt, inv.args);
@@ -794,8 +758,8 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
 
     // Expand `@server:scheme://path` MCP resource references — read each resource
     // and append its content as a tagged block the model can use.
-    if (mcpServers.length > 0) {
-      const { text, resolved, errors } = await expandMcpResourceRefs(userInput, mcpServers);
+    if (mcp.handles.length > 0) {
+      const { text, resolved, errors } = await expandMcpResourceRefs(userInput, mcp.handles);
       userInput = text;
       for (const r of resolved) output.write(`  ⊞ resource @${r.server}:${r.uri}\n`);
       for (const e of errors) {
@@ -937,10 +901,7 @@ async function runReplSession(opts: ReplOpts, owned: SessionWork): Promise<numbe
   await tasks.stopAll().catch((error: Error) => output.write(`  ⚠ ${error.message}\n`));
   await fireLifecycle('SessionEnd', { sessionId: session.id });
   rl.close();
-  // Clean up MCP server connections
-  if (mcpServers.length > 0) {
-    await closeAllMcpServers(mcpServers);
-  }
+  await mcp.close().catch((error: Error) => output.write(`  ⚠ ${error.message}\n`));
   // Shut down plugin subprocesses
   await runtime.close();
   if (pluginsWire) await pluginsWire.shutdown();

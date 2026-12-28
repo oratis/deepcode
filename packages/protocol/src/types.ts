@@ -1,4 +1,5 @@
 import type { Rewound } from './rewind.js';
+import type { McpChangedEvent } from './mcp.js';
 import type { ShellsChangedEvent } from './shells.js';
 
 export const PROTOCOL_VERSION = 1 as const;
@@ -197,6 +198,7 @@ export interface AttentionChangedEvent {
 export type TransientProtocolEvent =
   | AttentionChangedEvent
   | ShellsChangedEvent
+  | McpChangedEvent
   | TransientDeltaEvent
   | ReasoningDeltaEvent
   | ToolStartedEvent
@@ -252,6 +254,8 @@ export interface InitializeResult {
      * is emitted. Without it they end with the turn that opened them.
      */
     shells?: boolean;
+    /** `mcp/*` is served and `mcp.changed` is emitted. */
+    mcp?: boolean;
   };
 }
 
@@ -538,7 +542,9 @@ export type ProtocolMethod =
   | 'rewind/apply'
   | 'rewind/undo'
   | 'shells/list'
-  | 'shells/close';
+  | 'shells/close'
+  | 'mcp/list'
+  | 'mcp/reconnect';
 
 export interface ProtocolRequest {
   id: string | number;

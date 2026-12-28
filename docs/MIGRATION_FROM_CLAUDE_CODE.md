@@ -150,7 +150,7 @@ ed25519 signature verification; if you want that, sign your plugins.
 
 Identical. Copy your `mcpServers` block verbatim. DeepCode uses
 `@modelcontextprotocol/sdk` so all standard stdio/http/sse MCP servers
-work as-is.
+work as-is. See [MCP servers](mcp.md) for how long they stay connected.
 
 ## Sub-agents
 

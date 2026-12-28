@@ -64,9 +64,11 @@ describe('t', () => {
     expect(t('Open {path}', { path: '$& {name}' })).toBe('Open $& {name}');
     const file = createElement('code', null, 'a.json');
     applyLanguage('zh');
-    const text = rich('Add the snippet below to {file} and relaunch DeepCode.', { file });
+    const text = rich('Add the snippet below to {file}. It counts from your next message.', {
+      file,
+    });
     expect(renderToStaticMarkup(text)).toBe(
-      '把下面的片段加到 <code>a.json</code>，然后重新启动 DeepCode。',
+      '把下面的片段加到 <code>a.json</code>，从你的下一条消息起生效。',
     );
   });
 });

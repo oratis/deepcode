@@ -1,7 +1,8 @@
 // A whole CLI session, against a server on this machine that speaks the
 // protocol of the model. For what goes on between turns, and ends with it.
 
-import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -26,6 +27,9 @@ let cwd: string;
 let server: Server;
 let requests: Request[];
 let answer: (request: Request) => Answer | Promise<Answer>;
+
+// Whole sessions, with processes and a journal that is flushed to the disk.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 
 beforeEach(async () => {
   home = await realpath(await mkdtemp(join(tmpdir(), 'dc-repl-')));
@@ -108,12 +112,12 @@ function session(options: Partial<ReplOpts> = {}) {
     /** Type a line when asked for one: what comes before that is lost. */
     say: async (line: string, prompt = '› ') => {
       await vi.waitFor(() => expect(text.replace(CURSOR, '')).toMatch(new RegExp(`${prompt}$`)), {
-        timeout: 10_000,
+        timeout: 30_000,
       });
       input.write(`${line}\r`);
     },
     seen: (what: string | RegExp) =>
-      vi.waitFor(() => expect(text).toMatch(what), { timeout: 10_000 }),
+      vi.waitFor(() => expect(text).toMatch(what), { timeout: 30_000 }),
     text: () => text,
   };
 }
@@ -199,7 +203,7 @@ describe('background tasks', () => {
     };
     const cli = session();
     await cli.say('/background dig');
-    await vi.waitFor(() => expect(refused).toMatch(/^Tool call blocked/), { timeout: 10_000 });
+    await vi.waitFor(() => expect(refused).toMatch(/^Tool call blocked/), { timeout: 30_000 });
     await cli.say('/tasks');
     await cli.seen(/task-0 +\[completed\]/);
     await cli.say('/exit');
@@ -245,5 +249,96 @@ describe('the token budget', () => {
     requests = [];
     expect(await run(100)).toBe(4);
     expect(requests).toHaveLength(1);
+  });
+});
+
+/** Says which process it is, ends when asked to, or right away without its key. */
+const MCP_SERVER = `
+import { createInterface } from 'node:readline';
+if (process.argv[2] === 'broken') { console.error('API key is missing'); process.exit(3); }
+const inputSchema = { type: 'object' };
+const answers = { pid: () => String(process.pid), cwd: () => process.cwd(), crash: () => process.exit(7) };
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  const { protocolVersion } = params ?? {};
+  const result = {
+    'initialize': () => ({ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'x', version: '1' } }),
+    'tools/list': () => ({ tools: Object.keys(answers).map((name) => ({ name, inputSchema })) }),
+    'tools/call': () => ({ content: [{ type: 'text', text: answers[params.name]() }] }),
+  }[method]();
+  console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+});
+`;
+
+/** Not counting one that has ended but that the system hasn't collected yet. */
+const alive = (pid: string): boolean => {
+  const { stdout } = spawnSync('ps', ['-o', 'stat=', '-p', pid], { encoding: 'utf8' });
+  return /^[^ZE]+$/.test(stdout.trim());
+};
+
+describe('MCP servers', () => {
+  let working: object;
+  let broken: object;
+  const configure = async (settings: object): Promise<void> => {
+    const path = join(home, '.deepcode', 'settings.json');
+    const before = JSON.parse(await readFile(path, 'utf8')) as object;
+    const permissions = { allow: ['mcp__*'] };
+    await writeFile(path, JSON.stringify({ ...before, permissions, ...settings }));
+  };
+  beforeEach(async () => {
+    const script = join(home, 'server.mjs');
+    await writeFile(script, MCP_SERVER);
+    working = { command: process.execPath, args: [script] };
+    broken = { command: process.execPath, args: [script, 'broken'] };
+    let known = 0;
+    answer = ({ prompt, results }) => {
+      if (results.length === known) return { tool: prompt, input: {} };
+      known = results.length;
+      return `It said ${results.at(-1)}.`;
+    };
+  });
+
+  it('stay connected, are connected again after a loss, and end with the session', async () => {
+    const settings = {
+      mcpServers: { a: working, b: broken, c: working },
+      disabledMcpjsonServers: ['c'],
+    };
+    await configure(settings);
+    const cli = session({ bare: false, mode: 'bypassPermissions' });
+    await cli.seen('MCP server b: the server ended with exit code 3 (see /mcp)');
+    await cli.seen('MCP: 1 server(s) connected (3 tools)');
+    await cli.say('mcp__a__pid');
+    await cli.seen(/It said \d+\./);
+    const [, pid] = /It said (\d+)\./.exec(cli.text())!;
+    expect(alive(pid!)).toBe(true);
+    await cli.say('/mcp');
+    await cli.seen(/● a {2}· {2}3 tools\n[^]*✕ b[^]*exit code 3\n +API key is missing\n[^]*○ c/);
+
+    await cli.say('mcp__a__crash');
+    await cli.seen('The call may have taken effect');
+    await cli.say('/mcp reconnect a');
+    await cli.seen('Connected to a (3 tools).');
+    await cli.say('/mcp reconnect c');
+    await cli.seen('"c" is switched off');
+    await cli.say('/mcp reconnect d');
+    await cli.seen('There is no MCP server "d"');
+    await cli.say('mcp__a__pid');
+    await cli.seen(/It said \d+\.[^]*It said \d+\./);
+    const now = [...cli.text().matchAll(/It said (\d+)\./g)].at(-1)![1]!;
+    expect([alive(pid!), alive(now)]).toEqual([false, true]);
+    await cli.say('/exit');
+    expect(await cli.ended).toBe(0);
+    expect(alive(now)).toBe(false);
+  });
+
+  it('work for a single message too, and say what is missing', async () => {
+    await configure({ mcpServers: { a: working, b: broken } });
+    const [output, errOutput] = [new PassThrough(), new PassThrough()];
+    const run = { cwd, home, prompt: 'mcp__a__cwd', outputFormat: 'text' as const };
+    const mode = 'bypassPermissions' as const;
+    expect(await runHeadless({ ...run, mode, output, errOutput })).toBe(0);
+    expect(String(output.read())).toContain(`It said ${cwd}.`);
+    expect(String(errOutput.read())).toContain('MCP server b: the server ended with exit code 3');
   });
 });

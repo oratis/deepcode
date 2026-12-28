@@ -79,6 +79,11 @@ Set how many tokens a turn may use with `--token-budget <n>` or under **Settings
 General** in the desktop app. Shells that stay open, background tasks and what
 stops them are described in [work in the background](background-work.md).
 
+### MCP servers
+
+Servers listed under `mcpServers` in your settings give the agent more tools. `/mcp`
+and **Settings → MCP servers** show which are connected. See [MCP servers](mcp.md).
+
 ### Scheduled jobs
 
 `CronCreate` (or `deepcode cron`) schedules a prompt to run headlessly on a cron

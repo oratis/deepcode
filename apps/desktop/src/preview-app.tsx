@@ -8,12 +8,14 @@
 //   /preview-app.html?capabilities=changes  a branch to commit, push and open
 //   /preview-app.html?capabilities=rewind   messages to go back to before
 //   /preview-app.html?capabilities=shells   shells the agent left open
+//   /preview-app.html?capabilities=mcp      MCP servers in every state
 //   …&capabilities=attention              only some of them (`none` for neither)
 //   …&update=0.7.0                        a newer version is there to install
 
 import type {
   AttentionItem,
   CompletedItem,
+  McpServer,
   ProtocolEvent,
   ProtocolRequest,
   SessionShell,
@@ -177,17 +179,28 @@ const query = new URLSearchParams(window.location.search);
 const parallel = query.get('scenario') === 'parallel';
 const offered =
   query.get('capabilities')?.split(',') ??
-  (parallel ? ['workspaces', 'attention', 'changes', 'rewind', 'shells'] : []);
+  (parallel ? ['workspaces', 'attention', 'changes', 'rewind', 'shells', 'mcp'] : []);
 const capabilities = {
   workspaces: offered.includes('workspaces'),
   attention: offered.includes('attention'),
   changes: offered.includes('changes'),
   rewind: offered.includes('rewind'),
   shells: offered.includes('shells'),
+  mcp: offered.includes('mcp'),
 };
 const rewind = new PreviewRewind();
 /** By thread, as `openShell` below left them. */
 const shells = new Map<string, SessionShell[]>();
+/** What settings and plugins ask for. Connected by a turn, the same in every thread. */
+const mcpServers: McpServer[] = capabilities.mcp
+  ? [
+      { name: 'filesystem', source: 'settings', transport: 'stdio', state: 'idle' },
+      { name: 'github', source: 'settings', transport: 'stdio', state: 'idle' },
+      { name: 'browser', source: 'plugin', transport: 'stdio', state: 'idle' },
+      { name: 'staging-db', source: 'settings', transport: 'http', state: 'off' },
+      { name: 'project-tools', source: 'settings', transport: 'stdio', state: 'untrusted' },
+    ]
+  : [];
 const changes = new PreviewChanges(query.get('checks') ?? '');
 
 const PROJECT = '/Users/oratis/Projects/DeepCode/test';
@@ -351,6 +364,17 @@ async function attentionChanged(): Promise<void> {
 
 async function shellsChanged(threadId: string): Promise<void> {
   await sendProtocol({ method: 'event', params: { type: 'shells.changed', threadId } });
+}
+
+/** A server of the latest thread is connected or lost. */
+async function mcpChanged(name: string, now: Partial<McpServer>): Promise<void> {
+  const at = mcpServers.findIndex((server) => server.name === name);
+  const { source, transport } = mcpServers[at]!;
+  mcpServers[at] = { name, source, transport, state: 'idle', ...now };
+  await sendProtocol({
+    method: 'event',
+    params: { type: 'mcp.changed', threadId: latestThreadId },
+  });
 }
 
 /** Keep the server's own record in step with what it announces. */
@@ -622,6 +646,13 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       else await respond({ ...answer, thread: threadSnapshot(threadId) });
       break;
     }
+    case 'mcp/list':
+      await respond({ servers: mcpServers });
+      break;
+    case 'mcp/reconnect':
+      await mcpChanged(request.params.server as string, { state: 'connecting' });
+      await respond({ servers: mcpServers });
+      break;
     case 'shells/list':
       await respond({ shells: shells.get(threadId) ?? [] });
       break;
@@ -1056,6 +1087,7 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
       shells.set(latestThreadId, [...open, shell]);
       await shellsChanged(latestThreadId);
     },
+    mcpChanged,
     /** A queue notice that arrived late, for a list already replaced. */
     async staleAttention() {
       await sendProtocol({

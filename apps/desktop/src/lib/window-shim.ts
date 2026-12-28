@@ -21,11 +21,13 @@ import {
   getWorkspaceStatus,
   installProtocolAgentEmitter,
   listAttention,
+  listMcpServers,
   listShells,
   closeShell,
   listProtocolThreads,
   listWorkspaces,
   protocolThreadActivity,
+  reconnectMcpServer,
   requestRewind,
   resumeProtocolThread,
   startProtocolTurn,
@@ -188,19 +190,11 @@ export function installTauriShim(): void {
       },
     },
     mcp: {
-      async list() {
-        // Read the servers configured in settings.json#mcpServers. The desktop
-        // MVP doesn't spawn MCP servers itself (the CLI does), so they show as
-        // "configured" rather than live-connected.
-        try {
-          const s = (await loadSettingsFile()) as { mcpServers?: Record<string, unknown> };
-          return Object.keys(s.mcpServers ?? {}).map((name) => ({
-            name,
-            status: 'disabled' as const,
-          }));
-        } catch {
-          return [];
-        }
+      async list(params) {
+        return (await listMcpServers(params)).servers;
+      },
+      async reconnect(params) {
+        await reconnectMcpServer(params);
       },
     },
     skills: {

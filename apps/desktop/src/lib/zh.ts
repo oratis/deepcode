@@ -839,19 +839,34 @@ export const zh = {
 
   // Settings → MCP servers
   'none configured': '没有配置',
-  '{count} configured in settings.json': 'settings.json 里配置了 {count} 个',
-  'Configured ({count})': '已配置（{count}）',
+  '{connected} of {count} connected': '{count} 个里连上了 {connected} 个',
+  'In this session': '这个会话里',
   '● connected': '● 已连接',
+  '… connecting': '… 正在连接',
   '✕ failed': '✕ 失败',
-  '○ configured': '○ 已配置',
+  '○ not connected': '○ 未连接',
+  '○ switched off': '○ 已关闭',
+  '○ not trusted': '○ 未信任',
+  'Tried again with your next message.': '你发下一条消息时会再试一次。',
+  'Connected with your next message.': '你发下一条消息时会连接。',
+  'A setting in settings.json leaves it out.': 'settings.json 里的设置把它排除了。',
+  'Only this project asks for it. Run {command} in its folder if you trust it.':
+    '只有这个项目要求使用它。如果你信任这个项目，在它的文件夹里运行 {command}。',
+  'Could not read the MCP servers: {reason}': '无法读取 MCP 服务器：{reason}',
   'No MCP servers configured.': '没有配置 MCP 服务器。',
-  'Add the snippet below to {file} and relaunch DeepCode.':
-    '把下面的片段加到 {file}，然后重新启动 DeepCode。',
+  'Add the snippet below to {file}. It counts from your next message.':
+    '把下面的片段加到 {file}，从你的下一条消息起生效。',
   '{count} tools': '{count} 个工具',
+  'from a plugin': '来自插件',
+  Connect: '连接',
+  Reconnect: '重新连接',
+  'Connect {name}': '连接 {name}',
+  'Reconnect {name}': '重新连接 {name}',
+  'What the server said': '服务器的输出',
   'Example settings snippet': '设置片段示例',
   'About MCP': '关于 MCP',
-  'Model Context Protocol servers expose tools, resources, and prompts that DeepCode can route into via JSON-RPC. Failures show their stderr inline — most issues are a missing binary on $PATH or an arg typo.':
-    'Model Context Protocol 服务器提供工具、资源和提示词，DeepCode 通过 JSON-RPC 调用它们。失败时会直接显示 stderr，多数问题是 $PATH 里找不到程序，或参数写错了。',
+  'Model Context Protocol servers give the agent more tools, resources and prompts. They stay connected between the messages of a session, run with your rights and outside the sandbox, and end with the session.':
+    'Model Context Protocol 服务器为智能体提供更多工具、资源和提示词。它们在一个会话的各条消息之间保持连接，以你的权限在沙箱之外运行，并随会话一起结束。',
 
   // Settings → Plugins
   official: '官方',

@@ -32,6 +32,17 @@ export {
 } from './client.js';
 
 export {
+  McpConnections,
+  McpTools,
+  selectMcpServers,
+  type McpConnectionsOptions,
+  type McpInUse,
+  type McpSelection,
+  type McpServerState,
+  type McpServerStatus,
+} from './connections.js';
+
+export {
   buildMcpServer,
   buildMcpGate,
   serveMcpOverStdio,

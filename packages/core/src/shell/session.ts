@@ -28,6 +28,7 @@ import { stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
 import { wrapBashCommand } from '../sandbox/index.js';
+import { WATCH_PARENT } from '../util/watch-parent.js';
 
 /** Result of one command run in a persistent shell. */
 export interface ShellRunResult {
@@ -68,16 +69,6 @@ const START_TIMEOUT_MS = 30_000;
 const CLOSE_GRACE_MS = 1_000;
 /** The same after a cancelled call, which itself has to be over within two seconds. */
 const CANCEL_GRACE_MS = 400;
-
-/**
- * If DeepCode dies without closing the shell, nobody is left to stop what runs
- * in it, and a shell that waits for a command does not notice either. So a
- * process of its own waits for the end of a pipe that only DeepCode holds, and
- * then ends the group (`kill 0`). It is not a child of the shell, which would
- * show in `jobs`, `wait` and `$!`.
- */
-const WATCH_PARENT =
-  '( (read -r _ <&3; trap "" TERM; kill 0; sleep 1; kill -9 0) >/dev/null 2>&1 & ); exec 3<&-';
 
 /** Bytes of output one command may accumulate before older output is dropped. */
 const MAX_OUTPUT_CHARS = 2_000_000;
@@ -154,6 +145,7 @@ export class PersistentShell {
     child.stdin?.on('error', () => {});
     child.stdio[3]?.on('error', () => {});
 
+    // A shell that waits for a command would not notice that DeepCode has died.
     // Where a directory isn't visible, bwrap starts the shell somewhere else.
     const where = await session.run(`${WATCH_PARENT}\npwd -P`, START_TIMEOUT_MS, opts.signal);
     const actual = await stat(where.output).catch(() => undefined);

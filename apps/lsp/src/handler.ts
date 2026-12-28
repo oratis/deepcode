@@ -403,7 +403,8 @@ function turnIdFrom(event: ProtocolEvent): string | undefined {
   if (
     event.type === 'thread.started' ||
     event.type === 'attention.changed' ||
-    event.type === 'shells.changed'
+    event.type === 'shells.changed' ||
+    event.type === 'mcp.changed'
   )
     return undefined;
   if (

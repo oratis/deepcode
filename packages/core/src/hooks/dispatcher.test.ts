@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HookDispatcher, runCommand, tryParseJsonOutput } from './dispatcher.js';
 
 describe('HookDispatcher', () => {
@@ -443,6 +443,22 @@ describe('runCommand', () => {
     });
     expect(r.exitCode).toBe(124);
     expect(r.stderr).toMatch(/killed by timeout/);
+  });
+
+  it('writes nothing any more once it is cancelled, and neither does what it started', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'dc-hooks-cancel-'));
+    const stop = new AbortController();
+    const running = runCommand({
+      command: '(sleep 1; echo late > late) & echo > started; sleep 5',
+      ...{ cwd: folder, timeoutMs: 10_000, env: process.env, signal: stop.signal },
+    });
+    await vi.waitFor(() => fs.access(join(folder, 'started')), 5_000);
+    stop.abort();
+    const { exitCode, stderr } = await running;
+    expect([exitCode, stderr.trim()]).toEqual([130, '[cancelled]']);
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
+    expect(await fs.readdir(folder)).toEqual(['started']);
+    await rm(folder, { recursive: true, force: true });
   });
 });
 

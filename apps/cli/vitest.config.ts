@@ -10,6 +10,10 @@ import { resolve } from 'node:path';
 
 export default defineConfig({
   test: {
+    // Many tests start processes and flush journals to the disk, which takes
+    // seconds on a busy machine. One that hangs still fails.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     include: ['src/**/*.test.ts'],
     environment: 'node',
     globals: true,

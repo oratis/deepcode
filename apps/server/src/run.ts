@@ -15,6 +15,7 @@ import type { usageSummary } from './usage-summary.js';
 import { capabilitiesFor } from './capabilities.js';
 import { createDefaultTurnExecutor, type PaymentsFactory } from './default-runtime.js';
 import { AppServer, type TurnExecutor } from './server.js';
+import { SessionMcp } from './session-mcp.js';
 import { CanonicalThreadStore } from './store.js';
 import { ProtocolLineWriter, serveStdio } from './stdio.js';
 import { exportDiagnosticBundle } from './diagnostic-export.js';
@@ -72,6 +73,9 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
   const shells =
     options.shells &&
     new options.shells((threadId) => publish({ type: 'shells.changed', threadId }));
+  const mcp = new SessionMcp(options.home, (threadId) =>
+    publish({ type: 'mcp.changed', threadId }),
+  );
   const server = new AppServer({
     executor:
       options.executor ??
@@ -81,6 +85,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
         workspaceVariables: (cwd) => workspaceVariables(options.home, cwd),
         payments: options.payments,
         shells: shells && ((threadId) => shells.of(threadId)),
+        mcp: (threadId, cwd) => mcp.of(threadId, cwd),
       }),
     store,
     configDiagnostics: diagnosticsFor,
@@ -99,6 +104,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
     changes: options.changes,
     rewind: options.rewind && new options.rewind(store, new SessionManager({ root: sessions })),
     shells,
+    mcp,
     attention: options.attention,
     usage: summarize && (async () => summarize(await store.recorded())),
     enterWorkspace: (cwd) => enterWorkspace(options.home, cwd),

@@ -7,6 +7,7 @@ export * from './workspaces.js';
 export * from './attention.js';
 export * from './usage.js';
 export * from './rewind.js';
+export * from './mcp.js';
 export * from './shells.js';
 
 export type { SessionSnapshotEntry } from './types.js';

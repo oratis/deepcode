@@ -421,8 +421,9 @@ export function runCommand(
       cleanup();
       let exitCode = code ?? 0;
       if (killed) {
-        stderr += `\n[killed by timeout after ${opts.timeoutMs}ms]`;
-        exitCode = opts.signal?.aborted ? 130 : 124;
+        const cancelled = opts.signal?.aborted;
+        stderr += cancelled ? '\n[cancelled]' : `\n[killed by timeout after ${opts.timeoutMs}ms]`;
+        exitCode = cancelled ? 130 : 124;
       }
       resolveResult({ stdout, stderr, exitCode });
     });

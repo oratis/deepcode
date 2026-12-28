@@ -12,6 +12,7 @@ import { gitSpawnEnv } from '../util/git-env.js';
 import { WorkspaceError } from '../workspaces/types.js';
 import type { Checkout } from './checkout.js';
 import { withoutCredentials } from './remote.js';
+import { plainText } from '../util/terminal-text.js';
 
 export interface PullRequest {
   number: number;
@@ -187,18 +188,12 @@ async function jobLog(place: Place, host: string, path: string): Promise<string>
   }
 }
 
-/** Colors, and whatever else a terminal would act on. */
-const TERMINAL =
-  // eslint-disable-next-line no-control-regex
-  /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\0-\x08\x0b\x0c\x0e-\x1f\x7f\ufeff]/g;
-
 /**
  * The last error of a GitHub Actions log with what led to it. Everything after it
  * is cleaning up.
  */
 export function excerpt(log: string): { text: string; shortened: boolean } {
-  const lines = log
-    .replace(TERMINAL, '')
+  const lines = plainText(log)
     .split(/\r?\n/)
     .map((line) => line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /, '').trimEnd());
   const last = lines.map((line) => line.startsWith('##[error]')).lastIndexOf(true);

@@ -96,6 +96,7 @@ export interface ProtocolRuntimeOptions {
   changes?: boolean;
   rewind?: boolean;
   shells?: boolean;
+  mcp?: boolean;
 }
 
 /** Title for a thread list row: its first user message, truncated. */
@@ -165,6 +166,7 @@ export class ProtocolRuntime {
         ...(this.options.changes ? { changes: true } : {}),
         ...(this.options.rewind ? { rewind: true } : {}),
         ...(this.options.shells ? { shells: true } : {}),
+        ...(this.options.mcp ? { mcp: true } : {}),
         threadManagement:
           typeof this.options.store.list === 'function' &&
           typeof this.options.store.archive === 'function',

@@ -5,7 +5,6 @@ import type {
   ContentBlock,
   CredentialsStore,
   DeepCodeSettings,
-  McpClientHandle,
   Provider,
   SessionManager,
   SessionMeta,
@@ -34,6 +33,8 @@ import { execFile } from 'node:child_process';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
+
+import type { SessionMcp } from './session-mcp.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -164,10 +165,8 @@ export interface SessionContext {
   exitRequested?: boolean;
   /** Replace history entirely (used by /clear, /resume). */
   clearHistory?: boolean;
-  /** Connected MCP server handles (M3c). */
-  mcpServers?: McpClientHandle[];
-  /** MCP servers that failed to connect on startup (M3c). */
-  mcpErrors?: Array<{ serverName: string; error: string }>;
+  /** The MCP servers of the session (REPL-injected) — backs /mcp. */
+  mcp?: SessionMcp;
   /** Plugins that successfully wired up (M5.2). */
   wiredPlugins?: Array<{
     name: string;
@@ -561,32 +560,12 @@ export const InitCommand: SlashCommand = {
 
 export const McpCommand: SlashCommand = {
   name: '/mcp',
-  description: 'List connected MCP servers and their tools.',
-  async run(_args, ctx) {
-    const servers = ctx.mcpServers ?? [];
-    if (servers.length === 0) {
-      return [
-        'No MCP servers connected.',
-        '',
-        'Add servers in settings.json under "mcpServers". Example:',
-        '  { "mcpServers": { "filesystem": { "command": "npx",',
-        '      "args": ["@modelcontextprotocol/server-filesystem", "/tmp"] } } }',
-      ];
-    }
-    const lines = [`Connected MCP servers (${servers.length}):`];
-    for (const s of servers) {
-      lines.push(`  ● ${s.serverName}  ·  ${s.tools.length} tools`);
-      for (const t of s.tools.slice(0, 6)) {
-        lines.push(`     - ${t.name}`);
-      }
-      if (s.tools.length > 6) lines.push(`     … and ${s.tools.length - 6} more`);
-    }
-    if ((ctx.mcpErrors ?? []).length > 0) {
-      lines.push('');
-      lines.push('Servers that failed to connect:');
-      for (const e of ctx.mcpErrors!) lines.push(`  ✕ ${e.serverName}  ${e.error}`);
-    }
-    return lines;
+  description: 'List MCP servers and their tools, or `/mcp reconnect <name>`.',
+  async run([action, name], ctx) {
+    if (!ctx.mcp) return ['(MCP servers are unavailable here.)'];
+    if (action === undefined) return ctx.mcp.describe();
+    if (action === 'reconnect' && name) return ctx.mcp.reconnect(name, ctx.signal);
+    return ['Usage: /mcp [reconnect <name>]'];
   },
 };
 

@@ -128,6 +128,19 @@ describe('plugin manifest', () => {
     expect(r.hashMismatches).toEqual([]);
   });
 
+  it('takes the server of the last plugin, by name, if two bring the same one', async () => {
+    for (const name of ['b-second', 'a-first']) {
+      const mcpServers = { db: { command: name }, [name]: { command: name } };
+      await fakePlugin(src, { name, version: '1.0.0', contributes: { mcpServers } });
+      await installLocal({ sourcePath: src, home });
+    }
+    const both = await collectPluginContributions({ home });
+    expect(Object.keys(both.mcpServers).sort()).toEqual(['a-first', 'b-second', 'db']);
+    expect(both.mcpServers.db!.command).toBe('b-second');
+    const { mcpServers } = await collectPluginContributions({ home, disabled: ['b-second'] });
+    expect(mcpServers.db!.command).toBe('a-first');
+  });
+
   it('discovers trusted plugins from a direct DeepCode data directory', async () => {
     const directory = join(home, 'custom-data');
     const pluginDir = join(directory, 'plugins', 'direct');

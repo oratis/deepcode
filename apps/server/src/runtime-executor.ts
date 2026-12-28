@@ -30,6 +30,7 @@ export interface RuntimeHostExecutorOptions {
 }
 
 export interface RuntimeHostCreationContext {
+  threadId: string;
   modeExplicit: boolean;
   signal: AbortSignal;
   requestApproval: (toolName: string, reason: string) => Promise<'allow' | 'deny' | 'always'>;
@@ -86,6 +87,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
       return decision;
     };
     const created = await this.options.createHost(args.thread.cwd, mode, {
+      threadId: args.thread.id,
       modeExplicit,
       signal: args.signal,
       requestApproval,
