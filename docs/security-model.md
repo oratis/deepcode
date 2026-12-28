@@ -568,6 +568,10 @@ on unseen.
   `cleanup_incomplete` rather than that it stopped.
 - If DeepCode is killed, a small process next to each shell and each command in the
   background notices and ends it with all it runs. Programs that leave their process group escape this.
+- The address of a development server is what a program wrote. It is shown in full,
+  only if it is one of this computer, and opened in your browser when you click it.
+  DeepCode does not connect to it.
+- **Open in Terminal** takes folders only, because Terminal runs a file it is given.
 - What a background task reports is given to the model as a report, not as
   something you said. It can still contain instructions that somebody planted in a
   file; the same rules apply to what the model does with it as to any tool result.

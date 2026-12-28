@@ -62,6 +62,15 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+/* An address is as long as it is, so that nobody is sent somewhere else. */
+.job-address {
+  margin-top: 4px;
+}
+.job-address .ch-link {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
 .job-actions {
   display: flex;
   gap: 6px;

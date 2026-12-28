@@ -43,6 +43,11 @@ export interface CommandInfo {
   exitCode?: number | null;
   /** It was ended by somebody. */
   stopped?: boolean;
+  /**
+   * While it runs: the first address on this computer that it wrote. Mostly that
+   * is where it can be reached, but it is only what the program says.
+   */
+  url?: string;
 }
 
 /** What a shell's sandbox was built from. */
@@ -207,7 +212,7 @@ export class ShellRegistry {
    * @throws When it can't be started, or as many as allowed are running.
    */
   async start(
-    opts: BackgroundCommandOptions,
+    opts: Omit<BackgroundCommandOptions, 'onUrl'>,
     policy: ShellPolicy,
   ): Promise<{ id: string; pid: number }> {
     const running = [...this.#commands.values()].filter(({ run }) => run.endedAt === undefined);
@@ -217,7 +222,7 @@ export class ShellRegistry {
       );
     const id = `command-${++this.#commandSeq}`;
     const closed = new AbortController();
-    const starting = BackgroundCommand.start(opts);
+    const starting = BackgroundCommand.start({ ...opts, onUrl: () => this.#onChange() });
     this.#starting.set(closed, starting);
     try {
       const run = await starting;
@@ -249,6 +254,7 @@ export class ShellRegistry {
     return [...this.#commands].map(([id, { run, command, cwd, logPath }]) => ({
       ...{ id, command, cwd, logPath },
       startedAt: new Date(run.startedAt).toISOString(),
+      ...(run.endedAt === undefined && run.url !== undefined && { url: run.url }),
       ...(run.endedAt !== undefined && {
         endedAt: new Date(run.endedAt).toISOString(),
         exitCode: run.exitCode,

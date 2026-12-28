@@ -205,6 +205,9 @@ const capabilities = {
 };
 const plugins = new PreviewPlugins();
 const rewind = new PreviewRewind();
+/** Folders and addresses that were opened outside of the app. */
+const opened: string[] = [];
+let openFails = false;
 /** Of every thread, as `job` below left them, with what each has written. */
 const jobs: Array<Job & { output: string }> = [];
 /** What settings and plugins ask for. Connected by a turn, the same in every thread. */
@@ -1113,6 +1116,11 @@ mockIPC(
       case 'show_notice':
         notices.push(`${payload.notice} ${payload.language}`);
         return null;
+      case 'open_terminal':
+      case 'plugin:opener|open_url':
+        if (openFails) throw new Error('nothing opens here');
+        opened.push(String(payload.folder ?? payload.url));
+        return null;
       case 'set_waiting_count':
         waitingCount = Number(payload.count);
         return null;
@@ -1188,6 +1196,11 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
     editFile(path: string) {
       rewind.edited.add(path);
       changes.edit(path);
+    },
+    /** What was opened in the browser or in Terminal. With `fail`, nothing more is. */
+    opened(fail = false): string[] {
+      openFails = fail;
+      return opened;
     },
     /** Something begins in the background, or goes on. In the latest thread unless told. */
     async job({ id, ...change }: Pick<Job, 'id'> & Partial<Job & { output: string }>) {

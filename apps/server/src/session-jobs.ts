@@ -113,6 +113,7 @@ function jobsOf(threadId: string, { shells, tasks }: SessionWork): Job[] {
       ...{ threadId, id, kind: 'command', title: command, cwd, startedAt },
       state: !run.endedAt ? 'running' : run.stopped ? 'stopped' : run.exitCode ? 'failed' : 'done',
       ...(run.endedAt && { endedAt: run.endedAt }),
+      ...(run.url && { url: run.url }),
       ...(!run.stopped && typeof run.exitCode === 'number' && { exitCode: run.exitCode }),
     })),
     ...tasks.runs().map(({ id, description, status, background, ...run }): Job => ({

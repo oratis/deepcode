@@ -55,6 +55,25 @@ export function jobStatus(job: Job, now: number): string {
   }
 }
 
+export interface LocalAddress {
+  href: string;
+  /** Without the scheme, the query and a lone slash. */
+  label: string;
+}
+
+/**
+ * Where a running command can be reached. A program wrote that, so only an
+ * address on this computer is taken for one.
+ */
+export function addressOf({ state, url }: Job): LocalAddress | null {
+  if (state !== 'running' || !url || !URL.canParse(url)) return null;
+  const { protocol, hostname, host, pathname, href, username, password } = new URL(url);
+  const web = protocol === 'http:' || protocol === 'https:';
+  const here = /^(?:localhost|127\.0\.0\.1|\[::1\]|[a-z0-9-]+\.localhost)$/.test(hostname);
+  if (!web || !here || username || password) return null;
+  return { href, label: pathname === '/' ? host : host + pathname };
+}
+
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);
 /** Colors, cursor moves, window titles and what else a terminal would act on. */

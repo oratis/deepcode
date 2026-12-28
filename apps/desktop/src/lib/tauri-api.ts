@@ -232,6 +232,11 @@ export async function toolRead(filePath: string): Promise<string> {
   return r.content;
 }
 
+/** Open a window of macOS Terminal in a folder. It is the user's: nothing is run in it. */
+export async function openTerminal(folder: string): Promise<void> {
+  await invoke('open_terminal', { folder });
+}
+
 /** Open a URL in the user's default browser. */
 export async function openUrl(url: string): Promise<void> {
   const { openUrl: openerOpen } = await import('@tauri-apps/plugin-opener');

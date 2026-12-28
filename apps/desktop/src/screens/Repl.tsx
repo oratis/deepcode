@@ -6,6 +6,7 @@
 // remain reachable even when the user is reading older messages. A stop request
 // only enters Cancelling; the host's terminal event unlocks the conversation.
 
+import type { LocalAddress } from '../lib/jobs.js';
 import { reasonOf } from '../lib/errors.js';
 import { t } from '../lib/i18n.js';
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
@@ -18,6 +19,7 @@ import {
 import type { AttemptsStartParams, WorkspaceRecord } from '@deepcode/protocol';
 import { getWorkspaceDiff } from '../lib/protocol-agent.js';
 import { IconBranch } from '../components/icons.js';
+import { AddressLink } from '../components/AddressLink.js';
 import { AttemptsForm } from '../components/AttemptsForm.js';
 import { Dropdown } from '../components/Dropdown.js';
 import { Pill } from '../components/Pill.js';
@@ -76,7 +78,7 @@ interface ReplScreenProps {
   /** A running turn can be given messages. */
   canSteer?: boolean;
   /** What goes on in this session when the agent is not at work, and where to see it. */
-  jobs?: { count: number; onShow: () => void };
+  jobs?: { count: number; addresses: LocalAddress[]; onShow: () => void };
   /** Several attempts at one task. Absent if the server has none. */
   onAttempts?: (params: AttemptsStartParams) => Promise<void>;
   /** Work towards a goal, with what the composer says. Absent if the server has none. */
@@ -657,9 +659,14 @@ export function ReplScreen({
           />
         )}
         {jobs && jobs.count > 0 && (
-          <button type="button" className="jobs-strip" onClick={jobs.onShow}>
-            {t('In the background: {count}', { count: jobs.count })}
-          </button>
+          <div className="jobs-strip">
+            <button type="button" onClick={jobs.onShow}>
+              {t('In the background: {count}', { count: jobs.count })}
+            </button>
+            {jobs.addresses.map((address) => (
+              <AddressLink key={address.href} address={address} />
+            ))}
+          </div>
         )}
         <MessageQueue
           queue={conversation.queue}

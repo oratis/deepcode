@@ -8,10 +8,11 @@ import type { Job, JobKind } from '@deepcode/protocol';
 
 import { reasonOf } from '../lib/errors.js';
 import { t, type Phrase } from '../lib/i18n.js';
-import { groupJobs, isOn, jobStatus, plainOutput } from '../lib/jobs.js';
+import { addressOf, groupJobs, isOn, jobStatus, plainOutput } from '../lib/jobs.js';
 import { sessionTitle } from '../lib/session-navigation.js';
 import type { Jobs } from '../lib/use-host.js';
 import { useSessionList } from '../lib/use-session-list.js';
+import { AddressLink } from './AddressLink.js';
 import './jobs.css';
 
 const OUTPUT_POLL_MS = 1_500;
@@ -130,6 +131,7 @@ function JobRow({
   const output = useId();
   const on = isOn(job);
   const name = job.title || job.cwd || job.id;
+  const address = addressOf(job);
 
   async function stop(): Promise<void> {
     setStopping(true);
@@ -152,6 +154,11 @@ function JobRow({
         {t(KINDS[job.kind])} · {jobStatus(job, now)}
         {job.awaited && on && ` · ${t('the agent waits for it')}`}
       </div>
+      {address && (
+        <div className="job-address">
+          <AddressLink address={address} />
+        </div>
+      )}
       <div className="job-actions">
         <button
           type="button"

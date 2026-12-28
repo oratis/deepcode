@@ -1,7 +1,7 @@
 import type { Job } from '@deepcode/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { goesOn, groupJobs, jobStatus, plainOutput } from './jobs.js';
+import { addressOf, goesOn, groupJobs, jobStatus, plainOutput } from './jobs.js';
 
 const at = (seconds: number): string => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
 const job = (id: string, more: Partial<Job> = {}): Job => ({
@@ -47,6 +47,31 @@ describe('jobStatus', () => {
     [{ startedAt: at(80) }, 'Running for 0 s'],
   ] as Array<[Partial<Job>, string]>)('%o: %s', (more, expected) => {
     expect(jobStatus(job('a', more), now)).toBe(expected);
+  });
+});
+
+describe('addressOf', () => {
+  it.each([
+    ['http://localhost:5173/', 'localhost:5173'],
+    ['http://127.0.0.1:8888/lab?token=abc', '127.0.0.1:8888/lab'],
+    ['https://shop.localhost/', 'shop.localhost'],
+    ['http://[::1]:3000/', '[::1]:3000'],
+  ])('%s', (url, label) => expect(addressOf(job('a', { url }))).toEqual({ href: url, label }));
+
+  it.each([
+    'http://example.com/',
+    'http://localhost.example.com/',
+    'http://me@localhost:1/',
+    'ftp://localhost:21/',
+    'file:///etc/passwd',
+    'javascript:alert(1)//localhost',
+    'localhost:80',
+    '',
+  ])('is not %j', (url) => expect(addressOf(job('a', { url }))).toBeNull());
+
+  it('is gone with the command', () => {
+    const url = 'http://localhost:5173/';
+    expect(addressOf(job('a', { url, state: 'stopped' }))).toBeNull();
   });
 });
 

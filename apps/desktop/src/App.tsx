@@ -43,7 +43,8 @@ import { useReview } from './lib/use-review.js';
 import { useFilePanel } from './lib/use-file-panel.js';
 import { wantsUser } from './lib/goal.js';
 import { useAttention, useCapabilities, useGoal, useJobs, useWorkspaces } from './lib/use-host.js';
-import { goesOn } from './lib/jobs.js';
+import { addressOf, goesOn } from './lib/jobs.js';
+import { openTerminal } from './lib/tauri-api.js';
 import { useMedia } from './lib/use-media.js';
 import { reasonOf } from './lib/errors.js';
 import { useConversationSummary, useSessions, useSessionStatuses } from './lib/use-sessions.js';
@@ -147,6 +148,7 @@ export function App(): JSX.Element {
   const changes = useChanges(activeThread, conversation);
   const goal = useGoal(capabilities.goals, activeSessionId);
   const jobs = useJobs(capabilities.jobs);
+  const goingOn = jobs.list.filter((job) => job.threadId === activeSessionId && goesOn(job));
   /** What the goal panel starts with. A new `id` starts it anew. */
   const [wish, setWish] = useState({ id: 0, text: '' });
   /** The sessions that a goal gives turn after turn. */
@@ -528,9 +530,19 @@ export function App(): JSX.Element {
     ...(capabilities.goals
       ? [{ title: 'Show or hide the goal', run: () => toggle('goal') } as const]
       : []),
+    ...(capabilities.jobs
+      ? [{ title: 'Show or hide jobs', run: () => toggle('jobs') } as const]
+      : []),
     { title: 'Show or hide changes', run: () => toggle('changes') },
     { title: 'Show or hide files', run: toggleFiles },
     { title: 'Show or hide the inspector', run: () => toggle('inspector') },
+    {
+      title: 'Open the folder in Terminal',
+      run: () =>
+        void openTerminal(projectPath).catch((cause) =>
+          setNavigationError(t('Could not open it: {error}', { error: reasonOf(cause) })),
+        ),
+    },
     { title: 'All sessions', run: () => setScreen('sessions') },
     { title: 'Switch to another folder', run: switchProject },
   ];
@@ -621,8 +633,8 @@ export function App(): JSX.Element {
             canRewind={capabilities.rewind}
             canSteer={capabilities.steering}
             jobs={{
-              count: jobs.list.filter((job) => job.threadId === activeSessionId && goesOn(job))
-                .length,
+              count: goingOn.length,
+              addresses: goingOn.flatMap((job) => addressOf(job) ?? []),
               onShow: () => setPanel('jobs'),
             }}
             onAttempts={capabilities.attempts ? handleAttempts : undefined}

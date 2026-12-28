@@ -379,6 +379,9 @@ export const zh = {
   Close: '关闭',
   'Close {name}': '关闭“{name}”',
   'Ends everything that runs in this shell': '结束这个 shell 里运行的一切',
+  'Open {address} in the browser': '在浏览器中打开 {address}',
+  'Could not open it: {error}': '无法打开：{error}',
+  'Open in Terminal': '在终端中打开',
 
   // New workspace
   'New workspace': '新建工作区',
@@ -934,6 +937,8 @@ export const zh = {
   ' · running': ' · 进行中',
   ' · needs you': ' · 需要你处理',
   'Show or hide the goal': '显示或隐藏目标',
+  'Show or hide jobs': '显示或隐藏后台任务',
+  'Open the folder in Terminal': '在终端中打开这个文件夹',
   'Work turn after turn until it is reached': '一轮接一轮地做，直到达成',
   'Collapse the goal': '收起目标',
   'Could not read the goal: {error}': '无法读取目标：{error}',

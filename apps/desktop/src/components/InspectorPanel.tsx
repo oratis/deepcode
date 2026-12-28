@@ -12,11 +12,13 @@
 // empty state rather than a placeholder — per HANDOFF: no fake sections.
 
 import { t, type Phrase } from '../lib/i18n.js';
-import { useEffect, useRef, type JSX } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import { modeLabel } from '../lib/choices.js';
+import { reasonOf } from '../lib/errors.js';
 import { models } from '../lib/models.js';
 import { projectName } from '../lib/project.js';
 import { cachedShare, costText } from '../lib/spend.js';
+import { openTerminal } from '../lib/tauri-api.js';
 import type { InspectorData, InspectorSection } from '../types/inspector.js';
 
 const STEP: Record<InspectorData['todos'][number]['status'], Phrase> = {
@@ -204,6 +206,7 @@ export function InspectorPanel({
           {abbreviatePath(projectPath)}
         </span>
       </div>
+      <OpenInTerminal folder={projectPath} />
       <div className="insp-row">
         <span className="k">{t('Model')}</span>
         <span className="v">{model}</span>
@@ -213,6 +216,26 @@ export function InspectorPanel({
         <span className="v">{modeLabel(mode)}</span>
       </div>
     </aside>
+  );
+}
+
+/** For what the user wants to run in there. */
+function OpenInTerminal({ folder }: { folder: string }): JSX.Element {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="insp-row">
+      <button
+        type="button"
+        className="ch-link"
+        onClick={() => {
+          setError(null);
+          openTerminal(folder).catch((cause: unknown) => setError(reasonOf(cause)));
+        }}
+      >
+        {t('Open in Terminal')}
+      </button>
+      {error && <span role="alert">{t('Could not open it: {error}', { error })}</span>}
+    </div>
   );
 }
 
