@@ -1,16 +1,21 @@
 import { useState, type JSX } from 'react';
 import type { ConversationStatus } from '../lib/conversation.js';
+import { t, type Phrase } from '../lib/i18n.js';
 import { projectName } from '../lib/project.js';
 import { sameProject, sessionRelativeTime, sessionTitle } from '../lib/session-navigation.js';
 import type { SessionListEntry } from '../types/global.js';
 
-export const STATUS_LABEL: Record<ConversationStatus, string> = {
+const STATUS_LABEL: Record<ConversationStatus, Phrase> = {
   approval: 'Needs approval',
   question: 'Needs an answer',
   running: 'Working',
   failed: 'Failed',
   finished: 'Finished',
 };
+
+export function statusLabel(status: ConversationStatus): string {
+  return t(STATUS_LABEL[status]);
+}
 
 /** The turn is not over, so the thread's file is being written to. */
 export function isRunning(status: ConversationStatus | undefined): boolean {
@@ -30,6 +35,7 @@ interface SessionRowProps {
   onOpen: () => void;
   /** False when it did not happen; the form then stays open. */
   onRename: (title: string) => Promise<boolean>;
+  onFork: () => void;
   onRemove: (action: 'archive' | 'delete') => void;
 }
 
@@ -43,13 +49,14 @@ export function SessionRow({
   pending,
   onOpen,
   onRename,
+  onFork,
   onRemove,
 }: SessionRowProps): JSX.Element {
   const [title, setTitle] = useState<string | null>(null);
   const label = sessionTitle(session);
   const running = isRunning(status);
   const frozen = locked || running;
-  const why = running ? ' — available when its turn ends' : '';
+  const why = running ? t(' — available when its turn ends') : '';
 
   return (
     <div className={'item' + (active ? ' active' : '')}>
@@ -63,9 +70,9 @@ export function SessionRow({
         >
           <input
             autoFocus
-            aria-label="Session title"
+            aria-label={t('Session title')}
             value={title}
-            placeholder="Session name…"
+            placeholder={t('Session name…')}
             disabled={frozen}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => {
@@ -74,10 +81,10 @@ export function SessionRow({
           />
           <div>
             <button type="submit" disabled={frozen}>
-              Save
+              {t('Save')}
             </button>
             <button type="button" disabled={locked} onClick={() => setTitle(null)}>
-              Cancel
+              {t('Cancel')}
             </button>
           </div>
         </form>
@@ -94,7 +101,7 @@ export function SessionRow({
             <span className={'dot' + (status ? ` ${status}` : '')} aria-hidden="true" />
             <span className="sb-session-copy">
               <span className="label">{label}</span>
-              {status && <small className={`sb-status ${status}`}>{STATUS_LABEL[status]}</small>}
+              {status && <small className={`sb-status ${status}`}>{statusLabel(status)}</small>}
               {session.cwd && !sameProject(session.cwd, within) && (
                 <small>{projectName(session.cwd)}</small>
               )}
@@ -108,8 +115,8 @@ export function SessionRow({
               type="button"
               className="row-act"
               disabled={frozen}
-              aria-label={`Rename session ${label}`}
-              title={`Rename session${why}`}
+              aria-label={t('Rename session {label}', { label })}
+              title={t('Rename session') + why}
               onClick={() => setTitle(session.title?.trim() || '')}
             >
               ✎
@@ -118,8 +125,18 @@ export function SessionRow({
               type="button"
               className="row-act"
               disabled={frozen}
-              aria-label={`Archive session ${label}`}
-              title={`Archive session${why}`}
+              aria-label={t('Fork session {label}', { label })}
+              title={t('Fork: go on in a copy of this conversation, in the same folder') + why}
+              onClick={onFork}
+            >
+              ⑂
+            </button>
+            <button
+              type="button"
+              className="row-act"
+              disabled={frozen}
+              aria-label={t('Archive session {label}', { label })}
+              title={t('Archive session') + why}
               onClick={() => onRemove('archive')}
             >
               ↓
@@ -128,11 +145,13 @@ export function SessionRow({
               type="button"
               className="row-act danger"
               disabled={frozen}
-              aria-label={`Delete session ${label}`}
-              title={`Delete session${why}`}
+              aria-label={t('Delete session {label}', { label })}
+              title={t('Delete session') + why}
               onClick={() => {
                 if (
-                  window.confirm(`Delete session "${label}"? This permanently removes its history.`)
+                  window.confirm(
+                    t('Delete session "{label}"? This permanently removes its history.', { label }),
+                  )
                 )
                   onRemove('delete');
               }}

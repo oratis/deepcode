@@ -34,6 +34,7 @@ const protocolMethods = {
   'workspaces/archive': true,
   'attention/list': true,
   'attention/ack': true,
+  'usage/summary': true,
 } satisfies Record<ProtocolMethod, true>;
 
 export function encodeProtocolMessage(

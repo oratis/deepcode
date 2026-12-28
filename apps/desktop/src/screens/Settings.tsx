@@ -1,11 +1,13 @@
-// Settings screen — design-aligned. Per spec screen #14.
-// Top: JSON view (Monaco-lite). Bottom: flat key/value table. Both
-// reflect the live settings file. Save button writes back.
+// Settings → General: the user's settings file, as a form (each change is saved
+// at once), as a list of all keys, and as JSON with a Save button.
 
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Card, Row, Screen, SectionTitle } from '../components/Screen.js';
+import { Card, Row, Screen } from '../components/Screen.js';
+import { SettingsForm } from '../components/SettingsForm.js';
+import { t } from '../lib/i18n.js';
 import { loadProjectPath } from '../lib/project.js';
 import { parseSettingsJson } from '../lib/settings-editor.js';
+import { withSetting } from '../lib/settings-form.js';
 import { getSettingsPath, loadSettingsFile, saveSettingsFile } from '../lib/tauri-api.js';
 
 export function SettingsScreen(): JSX.Element {
@@ -13,6 +15,8 @@ export function SettingsScreen(): JSX.Element {
   const [settingsPath, setSettingsPath] = useState<string | null>(null);
   const [projectPath, setProjectPath] = useState<string | undefined>();
   const [rawJson, setRawJson] = useState<string>('');
+  const [savedJson, setSavedJson] = useState<string>('{}');
+  const dirty = rawJson !== savedJson;
   const [parseError, setParseError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [view, setView] = useState<'gui' | 'json'>('gui');
@@ -38,6 +42,7 @@ export function SettingsScreen(): JSX.Element {
         setSettingsPath(path);
         setProjectPath(project);
         setRawJson(json);
+        setSavedJson(json);
       } catch (err) {
         if (!disposed) setLoadError(err instanceof Error ? err.message : String(err));
       }
@@ -64,9 +69,30 @@ export function SettingsScreen(): JSX.Element {
     setFeedback(null);
     try {
       await saveSettingsFile(settings);
-      setFeedback('✓ Saved to ' + (settingsPath ?? '~/.deepcode/settings.json'));
+      setSavedJson(rawJson);
+      setFeedback(t('✓ Saved to {path}', { path: settingsPath ?? '~/.deepcode/settings.json' }));
     } catch (err) {
-      setFeedback(`✕ Save failed: ${(err as Error).message}`);
+      setFeedback(t('✕ Save failed: {reason}', { reason: (err as Error).message }));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /** One setting of the form. The file is read again: something else may have changed it. */
+  async function handleChange(changes: Record<string, unknown>): Promise<void> {
+    setSaving(true);
+    setFeedback(null);
+    try {
+      let next = parseSettingsJson(JSON.stringify(await loadSettingsFile()));
+      for (const [path, value] of Object.entries(changes)) next = withSetting(next, path, value);
+      await saveSettingsFile(next);
+      const json = JSON.stringify(next, null, 2);
+      setSettings(next);
+      setRawJson(json);
+      setSavedJson(json);
+      setFeedback(t('✓ Saved'));
+    } catch (err) {
+      setFeedback(t('✕ Save failed: {reason}', { reason: (err as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -97,19 +123,19 @@ export function SettingsScreen(): JSX.Element {
 
   if (settings === null) {
     return (
-      <Screen title="Settings">
+      <Screen title={t('Settings')}>
         {loadError ? (
           <div style={{ padding: 20 }}>
             <p role="alert" style={{ color: 'var(--error)' }}>
-              Could not load settings: {loadError}
+              {t('Could not load settings: {error}', { error: loadError })}
             </p>
             <button type="button" className="btn" onClick={() => setLoadAttempt((n) => n + 1)}>
-              Retry
+              {t('Retry')}
             </button>
           </div>
         ) : (
           <div role="status" style={{ padding: 20, color: 'var(--text-2)' }}>
-            Loading settings…
+            {t('Loading settings…')}
           </div>
         )}
       </Screen>
@@ -118,13 +144,13 @@ export function SettingsScreen(): JSX.Element {
 
   return (
     <Screen
-      title="Settings"
-      subtitle={`User settings · ${settingsPath ?? '~/.deepcode/settings.json'}`}
+      title={t('Settings')}
+      subtitle={t('User settings · {path}', { path: settingsPath ?? '~/.deepcode/settings.json' })}
       actions={
         <>
           <div
             role="group"
-            aria-label="Settings view"
+            aria-label={t('Settings view')}
             style={{
               display: 'flex',
               gap: 2,
@@ -153,28 +179,26 @@ export function SettingsScreen(): JSX.Element {
                   letterSpacing: 1,
                 }}
               >
-                {v === 'gui' ? 'Overview' : 'JSON'}
+                {v === 'gui' ? t('Overview') : 'JSON'}
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={handleSave}
-            disabled={saving || parseError !== null}
-            title={parseError ?? 'Save to disk'}
-          >
-            {saving && <span className="spinner" />}
-            {saving ? 'Saving…' : 'Save'}
-          </button>
+          {view === 'json' && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleSave}
+              disabled={saving || parseError !== null}
+              title={parseError ?? t('Save to disk')}
+            >
+              {saving && <span className="spinner" />}
+              {saving ? t('Saving…') : t('Save')}
+            </button>
+          )}
         </>
       }
     >
       <div style={{ maxWidth: 900, margin: '0 auto' }}>
-        <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-          The current conversation keeps the model, effort and mode shown in its composer. Open a
-          new session to load saved defaults.
-        </p>
         {feedback && (
           <div
             role={feedback.startsWith('✓') ? 'status' : 'alert'}
@@ -182,11 +206,13 @@ export function SettingsScreen(): JSX.Element {
               marginBottom: 14,
               padding: '8px 12px',
               background: feedback.startsWith('✓')
-                ? 'rgba(20, 228, 162, 0.12)'
-                : 'rgba(255, 84, 112, 0.12)',
+                ? 'rgb(var(--accent-rgb) / 12%)'
+                : 'rgb(var(--error-rgb) / 12%)',
               border:
                 '1px solid ' +
-                (feedback.startsWith('✓') ? 'rgba(20, 228, 162, 0.3)' : 'rgba(255, 84, 112, 0.3)'),
+                (feedback.startsWith('✓')
+                  ? 'rgb(var(--accent-rgb) / 30%)'
+                  : 'rgb(var(--error-rgb) / 30%)'),
               color: feedback.startsWith('✓') ? 'var(--accent)' : 'var(--error)',
               borderRadius: 'var(--radius-sm)',
               fontSize: 12,
@@ -198,44 +224,40 @@ export function SettingsScreen(): JSX.Element {
 
         {view === 'gui' && (
           <>
-            <Card title="Quick reference">
-              <Row label="Project folder" hint="Threaded as cwd to every agent turn">
+            {dirty && (
+              <p role="status" className="setting-warning">
+                {t('The JSON view has changes that are not saved. Save or undo them first.')}
+              </p>
+            )}
+            <SettingsForm
+              settings={dirty ? parseSettingsJson(savedJson) : settings}
+              disabled={saving || dirty}
+              onChange={(changes) => void handleChange(changes)}
+            />
+
+            <Card title={t('Files')}>
+              <Row label={t('Project folder')} hint={t('Where every turn runs')}>
                 {projectPath ? (
                   <code style={{ background: 'transparent' }}>{projectPath}</code>
                 ) : (
-                  <span style={{ color: 'var(--warn)' }}>not picked</span>
+                  <span style={{ color: 'var(--warn)' }}>{t('not picked')}</span>
                 )}
               </Row>
-              <Row label="Settings file">
+              <Row label={t('Settings file')}>
                 <code style={{ background: 'transparent' }}>
                   {settingsPath ?? '~/.deepcode/settings.json'}
-                </code>
-              </Row>
-              <Row label="Default model">
-                <code style={{ background: 'transparent' }}>
-                  {String(settings.model ?? 'deepseek-chat')}
-                </code>
-              </Row>
-              <Row label="Default effort">
-                <code style={{ background: 'transparent' }}>
-                  {String(settings.effortLevel ?? 'medium')}
-                </code>
-              </Row>
-              <Row label="Default base URL">
-                <code style={{ background: 'transparent' }}>
-                  {String(settings.baseURL ?? 'https://api.deepseek.com/v1')}
                 </code>
               </Row>
             </Card>
 
             <Card
-              title="All settings"
+              title={t('All settings')}
               actions={
                 <input
                   type="search"
-                  aria-label="Filter settings keys"
+                  aria-label={t('Filter settings keys')}
                   className="input"
-                  placeholder="Filter keys…"
+                  placeholder={t('Filter keys…')}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   style={{
@@ -258,7 +280,7 @@ export function SettingsScreen(): JSX.Element {
                     fontSize: 12,
                   }}
                 >
-                  {flat.length === 0 ? 'Settings file is empty.' : 'No matching keys.'}
+                  {flat.length === 0 ? t('Settings file is empty.') : t('No matching keys.')}
                 </div>
               ) : (
                 <table
@@ -281,7 +303,7 @@ export function SettingsScreen(): JSX.Element {
                           letterSpacing: 1,
                         }}
                       >
-                        Key
+                        {t('Key')}
                       </th>
                       <th
                         style={{
@@ -294,7 +316,7 @@ export function SettingsScreen(): JSX.Element {
                           letterSpacing: 1,
                         }}
                       >
-                        Value
+                        {t('Value')}
                       </th>
                     </tr>
                   </thead>
@@ -326,20 +348,14 @@ export function SettingsScreen(): JSX.Element {
                 </table>
               )}
             </Card>
-
-            <SectionTitle>Tip</SectionTitle>
-            <div style={{ fontSize: 11, color: 'var(--text-3)', lineHeight: 1.6 }}>
-              Use the JSON view (toggle in the header) to edit nested keys and arrays directly. Save
-              validates JSON before writing.
-            </div>
           </>
         )}
 
         {view === 'json' && (
-          <Card title="Raw JSON" padding={0}>
+          <Card title={t('Raw JSON')} padding={0}>
             <textarea
               ref={textareaRef}
-              aria-label="Settings JSON"
+              aria-label={t('Settings JSON')}
               aria-invalid={parseError !== null}
               aria-describedby={parseError ? 'settings-json-error' : undefined}
               value={rawJson}
@@ -365,8 +381,8 @@ export function SettingsScreen(): JSX.Element {
                 role="alert"
                 style={{
                   padding: '8px 16px',
-                  background: 'rgba(255, 84, 112, 0.12)',
-                  borderTop: '1px solid rgba(255, 84, 112, 0.3)',
+                  background: 'rgb(var(--error-rgb) / 12%)',
+                  borderTop: '1px solid rgb(var(--error-rgb) / 30%)',
                   color: 'var(--error)',
                   fontSize: 11,
                   fontFamily: 'JetBrains Mono, monospace',

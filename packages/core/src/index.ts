@@ -116,7 +116,7 @@ export {
 
 // Agent loop
 export { runAgent, AGENT_MODULE_VERSION } from './agent.js';
-export type { RunAgentOptions, RunAgentResult } from './agent.js';
+export type { RunAgentOptions, RunAgentResult, TranscriptEntry } from './agent.js';
 
 // Config + Permissions (M2)
 export {
@@ -129,6 +129,7 @@ export {
   HookTrustStore,
   hookDefinitionHash,
   TRUST_GATED_FIELDS,
+  allowRuleFor,
   evaluatePermission,
   matchRule,
   parseRule,
@@ -245,8 +246,11 @@ export {
 
 // Compaction (M3c)
 export {
+  applyCompaction,
   compact,
+  estimateTokens,
   shouldCompact,
+  type Compaction,
   type CompactionOpts,
   type CompactionResult,
 } from './compaction/index.js';
@@ -295,6 +299,7 @@ export type { ApprovalCallback, ApprovalDecision } from './agent.js';
 export {
   SAFE_DEFAULT_PERMISSIONS,
   SAFE_READONLY_TOOLS,
+  effectivePermissions,
   RuntimeHost,
   createRuntimeHost,
   resolveRuntimePolicy,

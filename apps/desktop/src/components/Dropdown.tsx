@@ -124,7 +124,7 @@ export function Dropdown<T extends string>({
                   padding: '8px 10px',
                   borderRadius: 'var(--radius-sm)',
                   background: active ? 'var(--brand-tint)' : 'transparent',
-                  color: active ? '#B4C2FF' : 'var(--text-0)',
+                  color: active ? 'var(--brand-ink)' : 'var(--text-0)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 2,

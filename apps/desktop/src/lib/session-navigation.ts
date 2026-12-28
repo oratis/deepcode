@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import type { SessionListEntry } from '../types/global.js';
 
 export type SessionBucket = 'Today' | 'Yesterday' | 'Earlier' | 'Unknown date';
@@ -25,12 +26,12 @@ export function sessionBucket(updatedAt: string, now = new Date()): SessionBucke
 
 export function sessionRelativeTime(updatedAt: string, now = new Date()): string {
   const updated = new Date(updatedAt).getTime();
-  if (!Number.isFinite(updated)) return 'Unknown date';
+  if (!Number.isFinite(updated)) return t('Unknown date');
   const seconds = Math.max(0, Math.floor((now.getTime() - updated) / 1000));
-  if (seconds < 60) return 'now';
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86400)}d ago`;
+  if (seconds < 60) return t('now');
+  if (seconds < 3600) return t('{count}m ago', { count: Math.floor(seconds / 60) });
+  if (seconds < 86400) return t('{count}h ago', { count: Math.floor(seconds / 3600) });
+  return t('{count}d ago', { count: Math.floor(seconds / 86400) });
 }
 
 export function sameProject(cwd: string, projectPath: string): boolean {

@@ -85,7 +85,13 @@ class Server implements ProtocolTransport {
   say(threadId: string, turnId: string, delta: string): void {
     this.emit({ type: 'item.delta', threadId, turnId, itemId: 'assistant', delta });
   }
-  askApproval(threadId: string, turnId: string, requestId: string, toolName = 'Bash'): void {
+  askApproval(
+    threadId: string,
+    turnId: string,
+    requestId: string,
+    toolName = 'Bash',
+    rule?: string,
+  ): void {
     this.emit({
       type: 'approval.requested',
       threadId,
@@ -93,6 +99,7 @@ class Server implements ProtocolTransport {
       requestId,
       toolName,
       reason: 'requires approval: pnpm test',
+      rule,
     });
   }
   /** Ends a turn as the server does: stored first, announced after. */
@@ -138,7 +145,8 @@ function connect(server: Server): SessionStore {
       createSession: async ({ cwd }) => ({ sessionId: await agent.createThread(cwd) }),
       start: ({ sessionId, ...args }) => agent.start({ threadId: sessionId, ...args }),
       abort: ({ turnId }) => agent.abort(turnId),
-      approve: ({ requestId, decision, ...target }) => agent.approve(requestId, decision, target),
+      approve: ({ requestId, decision, rule, ...target }) =>
+        agent.approve(requestId, decision, target, rule),
       answer: ({ requestId, answer, ...target }) => agent.answer(requestId, answer, target),
     },
     sessions: {
@@ -232,18 +240,27 @@ describe('conversations side by side', () => {
       type: 'usage.updated',
       threadId: 'A',
       turnId: a.turnId,
-      usage: { inputTokens: 900, outputTokens: 30 },
+      usage: {
+        model: 'deepseek-chat',
+        inputTokens: 900,
+        outputTokens: 30,
+        cacheReadTokens: 600,
+      },
     });
     server.end('A');
     server.say('B', b.turnId, 'b-last');
 
     expect(spoken(store.byThread('A'))).toBe('a-alpha a-beta a-gamma ');
     expect(spoken(store.byThread('B'))).toBe('b-alpha b-beta b-gamma b-last');
-    expect(store.byThread('A')).toMatchObject({ busy: false, usage: { inputTokens: 900 } });
+    expect(store.byThread('A')).toMatchObject({
+      busy: false,
+      contextTokens: 930,
+      spent: { inputTokens: 900, cacheReadTokens: 600, outputTokens: 30 },
+    });
     expect(store.byThread('B')).toMatchObject({
       busy: true,
-      usage: { inputTokens: 0 },
-      costYuan: 0,
+      contextTokens: 0,
+      spent: { inputTokens: 0, costYuan: 0 },
     });
   });
 
@@ -360,6 +377,112 @@ describe('starting a turn', () => {
     expect(store.active()).toMatchObject({ busy: true, draft: '' });
     server.askApproval(store.active()!.threadId!, store.active()!.activeTurnId!, 'request-1');
     expect(conversationActivity(store.active()!)).toBe('Awaiting approval');
+  });
+});
+
+describe('messages written while a turn runs', () => {
+  const texts = () => store.byThread('A')!.queue.map(({ text }) => text);
+  const inputs = () =>
+    server.sent('turn/start').map(({ input }) => (input as { text: string }).text);
+
+  it('are sent in order, each after the turn before it, without touching the draft', async () => {
+    const { key } = await run('A', 'one');
+    await store.submit(key, 'two');
+    await store.submit(key, 'three');
+    store.edit(key, { draft: 'half a thought' });
+    expect(inputs()).toEqual(['one']);
+    expect(texts()).toEqual(['two', 'three']);
+
+    server.end('A');
+    // At once, so nothing else can start in between and no notice is due.
+    expect(store.byThread('A')).toMatchObject({ busy: true, draft: 'half a thought' });
+    await settle();
+    expect(inputs()).toEqual(['one', 'two']);
+    server.end('A');
+    await settle();
+    expect(inputs()).toEqual(['one', 'two', 'three']);
+    server.end('A');
+    await settle();
+    expect(store.byThread('A')).toMatchObject({ busy: false, queue: [], draft: 'half a thought' });
+    expect(asked(store.byThread('A'))).toEqual(['one', 'two', 'three']);
+  });
+
+  it.each(['failed', 'interrupted'] as const)(
+    'wait for the user after a turn that %s',
+    async (status) => {
+      const { key } = await run('A', 'one');
+      await store.submit(key, 'two');
+      server.end('A', status);
+      await settle();
+      expect(inputs()).toEqual(['one']);
+      expect(store.byThread('A')).toMatchObject({ busy: false, queuePaused: true });
+
+      // Something else can go first; the queue still waits for a word.
+      await store.submit(key, 'fix that');
+      server.end('A');
+      await settle();
+      expect(inputs()).toEqual(['one', 'fix that']);
+      store.resumeQueue(key);
+      await settle();
+      expect(inputs()).toEqual(['one', 'fix that', 'two']);
+    },
+  );
+
+  it('wait for an approval as well, and are not taken for its answer', async () => {
+    const { key, turnId } = await run('A', 'one');
+    server.askApproval('A', turnId, 'request-1');
+    await store.submit(key, 'allow');
+    expect(server.sent('approval/respond')).toEqual([]);
+    expect(texts()).toEqual(['allow']);
+  });
+
+  it('stay in the queue when they cannot be sent', async () => {
+    const { key } = await run('A', 'one');
+    await store.submit(key, 'two');
+    await store.submit(key, 'three');
+    await store.open('B');
+    server.on['turn/start'] = () => {
+      throw new Error('writer is locked');
+    };
+    server.end('A');
+    await settle();
+    expect(texts()).toEqual(['two', 'three']);
+    expect(store.byThread('A')).toMatchObject({
+      busy: false,
+      queuePaused: true,
+      unseen: 'failed',
+      draft: '',
+    });
+    delete server.on['turn/start'];
+    store.resumeQueue(key);
+    await settle();
+    expect(inputs().at(-1)).toBe('two');
+    expect(texts()).toEqual(['three']);
+  });
+
+  it('can be taken back or dropped', async () => {
+    const { key } = await run('A', 'one');
+    for (const text of ['two', 'three']) await store.submit(key, text);
+    store.edit(key, { draft: 'and' });
+    const [two, three] = store.byThread('A')!.queue;
+    store.unqueue(key, two!.id, { edit: true });
+    expect(store.byThread('A')!.draft).toBe('two\nand');
+    server.end('A', 'interrupted');
+    store.unqueue(key, three!.id);
+    expect(store.byThread('A')).toMatchObject({ queue: [], queuePaused: false });
+    store.unqueue(key, three!.id, { edit: true });
+    expect(store.byThread('A')!.draft).toBe('two\nand');
+  });
+
+  it('are not forgotten with an idle conversation', async () => {
+    const { key } = await run('A', 'one');
+    await store.submit(key, 'two');
+    server.end('A', 'interrupted');
+    for (let i = 0; i < 25; i++) {
+      server.addThread(`other-${i}`);
+      await store.open(`other-${i}`);
+    }
+    expect(texts()).toEqual(['two']);
   });
 });
 
@@ -562,6 +685,35 @@ describe('a payment', () => {
     }
     const notes = store.active()!.messages.flatMap((m) => (m.role === 'system' ? [m.text] : []));
     expect(notes).toEqual(['payment.send · Allowed', 'Bash · Allowed once']);
+  });
+});
+
+describe('"always allow"', () => {
+  const rule = 'Bash(=pnpm test)';
+
+  it('sends back the rule that was shown, from the conversation and from the queue', async () => {
+    const a = await run('A', 'one');
+    server.askApproval('A', a.turnId, 'here', 'Bash', rule);
+    expect(store.active()!.interactions).toMatchObject([{ rule }]);
+    await store.approve(a.key, 'here', 'always');
+    expect(store.active()!.messages.at(-1)).toMatchObject({
+      text: `Always allowed in this project · ${rule}`,
+    });
+
+    await store.open('B');
+    const item = { ...approvalItem('C', 'turn-x', 'there'), rule };
+    await expect(store.resolve(item, { decision: 'always' })).resolves.toBeNull();
+    expect(server.sent('approval/respond')).toMatchObject([
+      { requestId: 'here', decision: 'always', rule },
+      { requestId: 'there', decision: 'always', rule },
+    ]);
+  });
+
+  it('does not send a rule with a single approval', async () => {
+    const a = await run('A', 'one');
+    server.askApproval('A', a.turnId, 'here', 'Bash', rule);
+    await store.approve(a.key, 'here', 'allow');
+    expect(server.sent('approval/respond')[0]).not.toHaveProperty('rule');
   });
 });
 

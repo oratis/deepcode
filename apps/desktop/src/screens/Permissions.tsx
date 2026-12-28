@@ -2,6 +2,8 @@
 // View + edit settings.permissions rules. Save now actually persists
 // to ~/.deepcode/settings.json via saveSettingsFile.
 
+import { modeLabel } from '../lib/choices.js';
+import { type Phrase, rich, t } from '../lib/i18n.js';
 import { useEffect, useState, type JSX } from 'react';
 import { Badge, type BadgeKind } from '../components/Badge.js';
 import { Card, Row, Screen, SectionTitle } from '../components/Screen.js';
@@ -17,7 +19,7 @@ interface PermissionsView {
   additionalDirectories: string[];
 }
 
-const RULE_BADGE: Record<RuleType, { kind: BadgeKind; label: string }> = {
+const RULE_BADGE: Record<RuleType, { kind: BadgeKind; label: Phrase }> = {
   allow: { kind: 'ok', label: 'allow' },
   ask: { kind: 'warn', label: 'ask' },
   deny: { kind: 'err', label: 'deny' },
@@ -83,17 +85,18 @@ export function PermissionsScreen(): JSX.Element {
       const current = (await loadSettingsFile()) as Record<string, unknown>;
       await saveSettingsFile({
         ...current,
+        // The mode is set under General, and `alwaysAllow` by the answers to approvals.
         permissions: {
-          defaultMode: perm.defaultMode,
+          ...(current.permissions as object | undefined),
           allow: perm.allow,
           ask: perm.ask,
           deny: perm.deny,
           additionalDirectories: perm.additionalDirectories,
         },
       });
-      setSaveMsg('✓ Saved to ~/.deepcode/settings.json');
+      setSaveMsg(t('✓ Saved to ~/.deepcode/settings.json'));
     } catch (err) {
-      setSaveMsg(`✕ Failed to save: ${(err as Error).message}`);
+      setSaveMsg(t('✕ Failed to save: {reason}', { reason: (err as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -101,20 +104,20 @@ export function PermissionsScreen(): JSX.Element {
 
   if (perm === null) {
     return (
-      <Screen title="Permissions">
-        <div style={{ padding: 20, color: 'var(--text-2)' }}>Loading…</div>
+      <Screen title={t('Permissions')}>
+        <div style={{ padding: 20, color: 'var(--text-2)' }}>{t('Loading…')}</div>
       </Screen>
     );
   }
 
   return (
     <Screen
-      title="Permissions"
-      subtitle="deny > ask > allow"
+      title={t('Permissions')}
+      subtitle={t('deny > ask > allow')}
       actions={
         <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving}>
           {saving && <span className="spinner" />}
-          {saving ? 'Saving…' : 'Save'}
+          {saving ? t('Saving…') : t('Save')}
         </button>
       }
     >
@@ -125,11 +128,13 @@ export function PermissionsScreen(): JSX.Element {
               marginBottom: 14,
               padding: '8px 12px',
               background: saveMsg.startsWith('✓')
-                ? 'rgba(20, 228, 162, 0.12)'
-                : 'rgba(255, 84, 112, 0.12)',
+                ? 'rgb(var(--accent-rgb) / 12%)'
+                : 'rgb(var(--error-rgb) / 12%)',
               border:
                 '1px solid ' +
-                (saveMsg.startsWith('✓') ? 'rgba(20, 228, 162, 0.3)' : 'rgba(255, 84, 112, 0.3)'),
+                (saveMsg.startsWith('✓')
+                  ? 'rgb(var(--accent-rgb) / 30%)'
+                  : 'rgb(var(--error-rgb) / 30%)'),
               color: saveMsg.startsWith('✓') ? 'var(--accent)' : 'var(--error)',
               borderRadius: 'var(--radius-sm)',
               fontSize: 12,
@@ -139,13 +144,11 @@ export function PermissionsScreen(): JSX.Element {
           </div>
         )}
 
-        <Card title="Default mode">
-          <Row label="Mode">
-            <code style={{ background: 'transparent' }}>{perm.defaultMode}</code>
-          </Row>
+        <Card title={t('Default mode')}>
+          <Row label={t('Mode')}>{modeLabel(perm.defaultMode)}</Row>
         </Card>
 
-        <Card title="Add rule">
+        <Card title={t('Add rule')}>
           <div style={{ display: 'flex', gap: 8 }}>
             <select
               value={newRule.type}
@@ -153,14 +156,14 @@ export function PermissionsScreen(): JSX.Element {
               className="input"
               style={{ width: 110, fontFamily: 'inherit' }}
             >
-              <option value="allow">allow</option>
-              <option value="ask">ask</option>
-              <option value="deny">deny</option>
+              <option value="allow">{t('allow')}</option>
+              <option value="ask">{t('ask')}</option>
+              <option value="deny">{t('deny')}</option>
             </select>
             <input
               value={newRule.pattern}
               onChange={(e) => setNewRule({ ...newRule, pattern: e.target.value })}
-              placeholder="e.g. Bash(npm test:*) or Read(./src/**)"
+              placeholder={t('e.g. Bash(npm test:*) or Read(./src/**)')}
               className="input"
               style={{ flex: 1 }}
               onKeyDown={(e) => {
@@ -173,7 +176,7 @@ export function PermissionsScreen(): JSX.Element {
               disabled={!newRule.pattern.trim()}
               className="btn btn-secondary"
             >
-              Add
+              {t('Add')}
             </button>
           </div>
           <div
@@ -184,9 +187,16 @@ export function PermissionsScreen(): JSX.Element {
               lineHeight: 1.5,
             }}
           >
-            Pattern syntax: bare tool name (<code>Bash</code>) · subcommand (
-            <code>Bash(git:*)</code>) · prefix (<code>Read(/etc/*)</code>) · domain (
-            <code>WebFetch(domain:github.com)</code>).
+            {rich(
+              'Pattern syntax: bare tool name ({tool}) · subcommand ({subcommand}) · prefix ({prefix}) · domain ({domain}) · exactly this ({exact}).',
+              {
+                tool: <code>Bash</code>,
+                subcommand: <code>Bash(git:*)</code>,
+                prefix: <code>Read(/etc/*)</code>,
+                domain: <code>WebFetch(domain:github.com)</code>,
+                exact: <code>Bash(=npm test)</code>,
+              },
+            )}
           </div>
         </Card>
 
@@ -196,8 +206,8 @@ export function PermissionsScreen(): JSX.Element {
           return (
             <Card
               key={kind}
-              title={`${badge.label} (${rules.length})`}
-              actions={<Badge kind={badge.kind}>{badge.label}</Badge>}
+              title={`${t(badge.label)} (${rules.length})`}
+              actions={<Badge kind={badge.kind}>{t(badge.label)}</Badge>}
               flush
               padding={0}
             >
@@ -210,7 +220,7 @@ export function PermissionsScreen(): JSX.Element {
                     textAlign: 'center',
                   }}
                 >
-                  no rules
+                  {t('no rules')}
                 </div>
               ) : (
                 <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
@@ -242,7 +252,7 @@ export function PermissionsScreen(): JSX.Element {
                           padding: '2px 6px',
                           borderRadius: 4,
                         }}
-                        title="Remove"
+                        title={t('Remove')}
                       >
                         ✕
                       </button>
@@ -256,7 +266,9 @@ export function PermissionsScreen(): JSX.Element {
 
         {perm.additionalDirectories.length > 0 && (
           <Card
-            title={`Additional directories (${perm.additionalDirectories.length})`}
+            title={t('Additional directories ({count})', {
+              count: perm.additionalDirectories.length,
+            })}
             flush
             padding={0}
           >
@@ -282,10 +294,11 @@ export function PermissionsScreen(): JSX.Element {
           </Card>
         )}
 
-        <SectionTitle>Notes</SectionTitle>
+        <SectionTitle>{t('Notes')}</SectionTitle>
         <div style={{ fontSize: 11, color: 'var(--text-3)', lineHeight: 1.6 }}>
-          Inline "Always allow" buttons in the chat (over a pending tool card) also write to this
-          list. Removing a rule here disables it immediately for the next tool call.
+          {t(
+            '“Always allow” in a conversation adds a rule for that project only, in its .deepcode/settings.local.json. This list holds your rules for all projects.',
+          )}
         </div>
       </div>
     </Screen>

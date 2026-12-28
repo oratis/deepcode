@@ -41,7 +41,7 @@ by expecting partial deltas to replay.
 | `thread/resume`        | `threadId`                      | resumable snapshot                                                  |
 | `turn/start`           | `threadId`, object `input`      | in-progress turn snapshot                                           |
 | `turn/interrupt`       | `threadId`, `turnId`            | whether interruption won the state race                             |
-| `approval/respond`     | thread, turn, request, decision | whether the pending request accepted the response                   |
+| `approval/respond`     | thread, turn, request, decision | whether the pending request accepted the response; optional `rule`  |
 | `user-input/respond`   | thread, turn, request, answer   | whether the pending request accepted the response                   |
 | `runtime/capabilities` | workspace cwd                   | write scope, always-confirmed actions, sandbox and contract posture |
 | `config/diagnostics`   | workspace cwd                   | value-free layers, provenance, trust gates, issues                  |
@@ -55,6 +55,7 @@ by expecting partial deltas to replay.
 | `workspaces/archive`   | `workspaceId`                   | confirmation and the name of the branch that was kept               |
 | `attention/list`       | none                            | the current queue and its revision                                  |
 | `attention/ack`        | `id`                            | `{ acknowledged: true }`, also when the item is already gone        |
+| `usage/summary`        | none                            | what the recorded turns used, by day, folder and model              |
 
 `turn/start` returns before model work finishes. The server emits transient deltas while the turn
 runs, then persists new provider-history messages as completed items before emitting exactly one
@@ -89,6 +90,16 @@ path or URL, or for any other tool its whole input as JSON. The text is one line
 and text-direction characters appear as `\u{…}`, line breaks as `⏎`, and anything left out is marked
 `[CUT: n more characters]`. For `payment.send` it is the payment's own description, unchanged.
 
+`rule` in that event, and in the queue item, is the permission rule that `always` would store for the
+project. It is absent when the call cannot be allowed for good: see
+[the security model](../security-model.md). A client that offers "always" has to show the rule and
+send it back with the decision. `always` with another rule, or without one, allows this call only.
+
+When a thread comes close to what the model can take, the older part is replaced by a summary for the
+model and a `compaction` item records it: `summary`, `keepFirst` and `keepLast`, the number of
+messages kept before and after it as the thread was at that point. The other items stay, so a client
+can go on showing everything and may ignore this one.
+
 `workspaces/create` returns once the checkout is usable. An approved setup script may still be
 running then (`setup: "running"`); there is no event for its end, so read `workspaces/list` again.
 Approving a script is not a protocol method: it is done with `deepcode workspace setup`.
@@ -114,6 +125,19 @@ loop even if a provider attempts them. Snapshot pairs carry the source turn id, 
 an all-files compare-and-swap against the Apply post-images before any pre-image is written.
 
 ## Storage and security
+
+### Usage
+
+A turn that ended carries `usage` in its snapshot: one entry per model asked, sub-agents and
+summaries included, and `contextTokens`, the size of the conversation's own last request with its
+answer. It is optional. It is absent when nothing was requested or reported, when the process stopped
+before the turn ended, and in turns of earlier versions. In a fork the repeated turns keep the
+`threadId` they ran in, so what the fork itself spent can be told apart. A `usage.updated` event with
+`aside: true` is a summary or a sub-agent; do not take it for the size of the context.
+
+`usage/summary` adds these records up by day, folder and model, archived sessions included, each turn
+once. `costYuan` is an estimate from list prices and null for a model without a known price. It is
+declared as `usage` by `initialize` and, like the queue, missing in the editor bundle.
 
 The Node-specific `CanonicalThreadStore` writes one mode-0600 lifecycle snapshot per thread under
 `~/.deepcode/threads-v1` through a same-directory temporary file and atomic rename. It also

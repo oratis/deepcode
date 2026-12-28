@@ -6,6 +6,7 @@
 //   /preview-app.html                     a server without the optional features
 //   /preview-app.html?scenario=parallel   three workspaces and a needs-me queue
 //   …&capabilities=attention              only some of them (`none` for neither)
+//   …&update=0.7.0                        a newer version is there to install
 
 import type {
   AttentionItem,
@@ -28,6 +29,10 @@ import {
   RUNNING_WORDS,
   previewWorkspace,
 } from './preview-parallel.js';
+import { applyTheme } from './lib/appearance.js';
+import { applyLanguage } from './lib/i18n.js';
+import { loadPreferences } from './lib/preferences.js';
+import { PREVIEW_USAGE } from './preview-usage.js';
 import './index.css';
 import './workspace.css';
 
@@ -202,6 +207,17 @@ type PendingRequest = Extract<
 const threads = new Map<string, FixtureThread>();
 const pending = new Map<string, PendingRequest & { since: string }>();
 const acknowledged = new Set<string>();
+/** What the backend was asked to show. */
+const notices: string[] = [];
+let waitingCount = 0;
+let windowTheme = '';
+let settingsFile: Record<string, unknown> = {
+  projectPath: '/Users/oratis/Projects/DeepCode/test',
+  statusLine: { type: 'command' },
+};
+let updateInstalled = false;
+/** Providers other than DeepSeek that have a key. */
+const storedKeys = new Set(['kimi']);
 /** What a running turn has said. Stored with the turn when it ends, not before. */
 const unsaved = new Map<string, { prompt: string; said: string }>();
 const workspaces = capabilities.workspaces ? structuredClone(PREVIEW_WORKSPACES) : [];
@@ -518,6 +534,7 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
           threadManagement: true,
           workspaceDiff: true,
           configDiagnostics: true,
+          usage: true,
           ...capabilities,
         },
       });
@@ -534,6 +551,18 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
           })
           .sort((x, y) => y.updatedAt.localeCompare(x.updatedAt)),
       });
+      break;
+    }
+    case 'thread/fork': {
+      const source = threadRecord(threadId);
+      const id = `${threadId}-fork`;
+      const fork = {
+        ...structuredClone(source),
+        title: `${source.title} (fork)`,
+        updatedAt: iso(),
+      };
+      threads.set(id, fork);
+      await respond({ ...fork, id, createdAt: fork.updatedAt });
       break;
     }
     case 'thread/archive':
@@ -694,6 +723,9 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       if (turn && !deferInterrupt) await finishInterrupt(threadId);
       break;
     }
+    case 'usage/summary':
+      await respond(PREVIEW_USAGE);
+      break;
     case 'attention/list':
       await respond({ revision: attentionRevision, items: attentionItems() });
       break;
@@ -801,7 +833,12 @@ async function playTurn(turn: TurnSnapshot, prompt: string): Promise<void> {
     });
     await say(
       turn,
-      '## Check result\n\nThe test **failed**. Inspect `src/boss.ts`.\n\n```ts\nconst phase = 1;\n```',
+      [
+        '## Check result\n\nThe test **failed**. Inspect `src/boss.ts`.\n\n```ts\nconst phase = 1;\n```',
+        '| Suite | Passed | Failed |\n| :-- | --: | --: |\n| `boss` | 11 | 1 |\n| `player` | 24 | 0 |',
+        '1. Read the failure\n   - the phase never *changes*\n   - see [the docs](https://vitest.dev/guide/)\n2. Fix `nextPhase`',
+        '> The other suites are unaffected.',
+      ].join('\n\n'),
     );
     await endTurn(turn);
     return;
@@ -883,9 +920,15 @@ mockIPC(
         await handleProtocolRequest(JSON.parse(String(payload.message)) as ProtocolRequest);
         return null;
       case 'load_settings_file':
-        return { projectPath: '/Users/oratis/Projects/DeepCode/test' };
+        return structuredClone(settingsFile);
+      case 'save_provider_key': {
+        const { provider, apiKey } = args as { provider: string; apiKey: string | null };
+        if (apiKey) storedKeys.add(provider);
+        else storedKeys.delete(provider);
+        return null;
+      }
       case 'credential_status':
-        return { hasKey: true, baseUrl: 'https://api.deepseek.com/v1' };
+        return { hasKey: true, baseUrl: 'https://api.deepseek.com/v1', providers: [...storedKeys] };
       case 'get_app_info':
         return { version: '0.1.6', platform: 'macos', home_dir: '/Users/oratis' };
       case 'get_settings_path':
@@ -922,13 +965,31 @@ mockIPC(
         return null;
       case 'voice_stop':
         return 'add a dark mode toggle to the settings screen';
+      case 'show_notice':
+        notices.push(`${payload.notice} ${payload.language}`);
+        return null;
+      case 'set_waiting_count':
+        waitingCount = Number(payload.count);
+        return null;
+      case 'set_window_theme':
+        windowTheme = `${payload.theme}:${payload.shown}`;
+        return null;
       case 'save_settings_file':
+        settingsFile = structuredClone(payload.value as Record<string, unknown>);
+        return null;
       case 'save_credentials':
-      case 'append_allow_matcher':
       case 'session_set_title':
       case 'session_archive':
       case 'session_delete':
+        return null;
       case 'plugin:updater|check':
+        return query.has('update')
+          ? { rid: 1, currentVersion: '0.6.1', version: query.get('update'), rawJson: {} }
+          : null;
+      case 'plugin:updater|download':
+        return 2;
+      case 'plugin:updater|install':
+        updateInstalled = true;
         return null;
       default:
         console.warn('[preview] unmocked invoke:', cmd);
@@ -975,6 +1036,21 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
         params: { type: 'attention.changed', revision: attentionRevision - 1 },
       });
     },
+    get notices() {
+      return [...notices];
+    },
+    get updateInstalled() {
+      return updateInstalled;
+    },
+    get waitingCount() {
+      return waitingCount;
+    },
+    get settingsFile() {
+      return structuredClone(settingsFile);
+    },
+    get windowTheme() {
+      return windowTheme;
+    },
     get protocolRequests() {
       return [...protocolRequests];
     },
@@ -982,6 +1058,9 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
 });
 
 installTauriShim();
+const { theme, language } = loadPreferences();
+applyTheme(theme);
+applyLanguage(language);
 // Pretend a session is active so the file panel fetches the mock snapshots above.
 setActiveSessionId('preview-session');
 const rootEl = document.getElementById('root');

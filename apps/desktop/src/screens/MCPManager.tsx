@@ -1,6 +1,7 @@
 // MCP server manager — design-aligned per spec screen #15.
 // List / show status of MCP servers wired in settings.json#mcpServers.
 
+import { type Phrase, rich, t } from '../lib/i18n.js';
 import { useEffect, useState, type JSX } from 'react';
 import { Badge, type BadgeKind } from '../components/Badge.js';
 import { Card, Screen, SectionTitle } from '../components/Screen.js';
@@ -12,7 +13,7 @@ interface McpServerStatus {
   error?: string;
 }
 
-const STATUS_BADGE: Record<McpServerStatus['status'], { kind: BadgeKind; label: string }> = {
+const STATUS_BADGE: Record<McpServerStatus['status'], { kind: BadgeKind; label: Phrase }> = {
   connected: { kind: 'ok', label: '● connected' },
   failed: { kind: 'err', label: '✕ failed' },
   disabled: { kind: 'warn', label: '○ configured' },
@@ -43,21 +44,23 @@ export function MCPManagerScreen(): JSX.Element {
 
   if (servers === null) {
     return (
-      <Screen title="MCP servers">
-        <div style={{ padding: 20, color: 'var(--text-2)' }}>Loading…</div>
+      <Screen title={t('MCP servers')}>
+        <div style={{ padding: 20, color: 'var(--text-2)' }}>{t('Loading…')}</div>
       </Screen>
     );
   }
 
   return (
     <Screen
-      title="MCP servers"
+      title={t('MCP servers')}
       subtitle={
-        servers.length === 0 ? 'none configured' : `${servers.length} configured in settings.json`
+        servers.length === 0
+          ? t('none configured')
+          : t('{count} configured in settings.json', { count: servers.length })
       }
     >
       <div style={{ maxWidth: 820, margin: '0 auto' }}>
-        <Card title={`Configured (${servers.length})`} flush padding={0}>
+        <Card title={t('Configured ({count})', { count: servers.length })} flush padding={0}>
           {servers.length === 0 ? (
             <div
               style={{
@@ -67,10 +70,11 @@ export function MCPManagerScreen(): JSX.Element {
                 fontSize: 13,
               }}
             >
-              No MCP servers configured.
+              {t('No MCP servers configured.')}{' '}
               <div style={{ marginTop: 10, fontSize: 11 }}>
-                Add the snippet below to <code>~/.deepcode/settings.json</code> and relaunch
-                DeepCode.
+                {rich('Add the snippet below to {file} and relaunch DeepCode.', {
+                  file: <code>~/.deepcode/settings.json</code>,
+                })}
               </div>
             </div>
           ) : (
@@ -102,7 +106,7 @@ export function MCPManagerScreen(): JSX.Element {
                       >
                         {s.name}
                       </span>
-                      <Badge kind={badge.kind}>{badge.label}</Badge>
+                      <Badge kind={badge.kind}>{t(badge.label)}</Badge>
                       {s.toolCount !== undefined && s.status === 'connected' && (
                         <span
                           style={{
@@ -111,7 +115,7 @@ export function MCPManagerScreen(): JSX.Element {
                             marginLeft: 'auto',
                           }}
                         >
-                          {s.toolCount} tools
+                          {t('{count} tools', { count: s.toolCount })}
                         </span>
                       )}
                     </div>
@@ -134,7 +138,7 @@ export function MCPManagerScreen(): JSX.Element {
           )}
         </Card>
 
-        <Card title="Example settings snippet">
+        <Card title={t('Example settings snippet')}>
           <pre
             style={{
               background: 'var(--bg-0)',
@@ -152,11 +156,11 @@ export function MCPManagerScreen(): JSX.Element {
           </pre>
         </Card>
 
-        <SectionTitle>About MCP</SectionTitle>
+        <SectionTitle>{t('About MCP')}</SectionTitle>
         <div style={{ fontSize: 11, color: 'var(--text-3)', lineHeight: 1.6 }}>
-          Model Context Protocol servers expose tools, resources, and prompts that DeepCode can
-          route into via JSON-RPC. Failures show their stderr inline — most issues are a missing
-          binary on $PATH or an arg typo.
+          {t(
+            'Model Context Protocol servers expose tools, resources, and prompts that DeepCode can route into via JSON-RPC. Failures show their stderr inline — most issues are a missing binary on $PATH or an arg typo.',
+          )}
         </div>
       </div>
     </Screen>

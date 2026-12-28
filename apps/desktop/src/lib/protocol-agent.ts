@@ -8,6 +8,7 @@ import {
   type ThreadListResult,
   type ThreadSnapshot,
   type TurnSnapshot,
+  type UsageSummaryResult,
   type WorkspaceArchiveResult,
   type WorkspaceCreateParams,
   type WorkspaceDiffResult,
@@ -57,6 +58,7 @@ export type PendingInteraction =
       turnId: string;
       toolName: string;
       reason: string;
+      rule?: string;
     }
   | {
       kind: 'user-input';
@@ -190,6 +192,14 @@ export class DesktopProtocolAgent {
     return true;
   }
 
+  /** A new thread with this one's turns so far. */
+  async forkThread(threadId: string): Promise<string> {
+    const initialized = await this.connect();
+    if (!initialized.capabilities.threadManagement)
+      throw new Error('This version of the app-server cannot fork a session.');
+    return (await this.transport.request<ThreadSnapshot>('thread/fork', { threadId })).id;
+  }
+
   async deleteThread(threadId: string): Promise<boolean> {
     const initialized = await this.connect();
     if (!initialized.capabilities.threadManagement) return false;
@@ -294,6 +304,13 @@ export class DesktopProtocolAgent {
     await this.transport.request('attention/ack', { id });
   }
 
+  async usage(): Promise<UsageSummaryResult> {
+    const initialized = await this.connect();
+    if (!initialized.capabilities.usage)
+      throw new Error('This version of the app-server does not add up usage.');
+    return this.transport.request('usage/summary', {});
+  }
+
   async abort(turnId: string): Promise<boolean> {
     const threadId = this.activeTurns.get(turnId);
     if (!threadId) return false;
@@ -308,9 +325,15 @@ export class DesktopProtocolAgent {
     requestId: string,
     decision: 'allow' | 'deny' | 'always',
     context?: InteractionContext,
+    rule?: string,
   ): Promise<void> {
     const target = this.interactionTarget(requestId, 'approval', context);
-    await this.transport.request('approval/respond', { ...target, requestId, decision });
+    await this.transport.request('approval/respond', {
+      ...target,
+      requestId,
+      decision,
+      ...(rule === undefined ? {} : { rule }),
+    });
     this.pendingInteractions.delete(requestId);
   }
 
@@ -415,6 +438,7 @@ export class DesktopProtocolAgent {
           turnId: event.turnId,
           toolName: event.toolName,
           reason: event.reason,
+          rule: event.rule,
         });
         this.emit({
           kind: 'event',
@@ -424,6 +448,7 @@ export class DesktopProtocolAgent {
           requestId: event.requestId,
           toolName: event.toolName,
           reason: event.reason,
+          rule: event.rule,
         });
         break;
       case 'user-input.requested':
@@ -452,7 +477,11 @@ export class DesktopProtocolAgent {
         // its own `kind` ('apply' | 'revert'), and spreading it over the
         // envelope overwrote `kind: 'event'` — so every consumer filtering on
         // the envelope discriminator silently dropped these events.
-        if (event.item.type === 'review_finding' || event.item.type === 'review_action') {
+        if (
+          event.item.type === 'review_finding' ||
+          event.item.type === 'review_action' ||
+          event.item.type === 'compaction'
+        ) {
           this.emit({
             kind: 'event',
             threadId,
@@ -532,6 +561,10 @@ export function archiveProtocolThread(threadId: string) {
   return defaultAgent.archiveThread(threadId);
 }
 
+export function forkProtocolThread(threadId: string) {
+  return defaultAgent.forkThread(threadId);
+}
+
 export function deleteProtocolThread(threadId: string) {
   return defaultAgent.deleteThread(threadId);
 }
@@ -587,6 +620,10 @@ export function acknowledgeAttention(id: string) {
   return defaultAgent.acknowledge(id);
 }
 
+export function getUsageSummary() {
+  return defaultAgent.usage();
+}
+
 export function abortProtocolTurn(turnId: string) {
   return defaultAgent.abort(turnId);
 }
@@ -595,8 +632,9 @@ export function approveProtocolRequest(
   requestId: string,
   decision: 'allow' | 'deny' | 'always',
   context?: InteractionContext,
+  rule?: string,
 ) {
-  return defaultAgent.approve(requestId, decision, context);
+  return defaultAgent.approve(requestId, decision, context, rule);
 }
 
 export function answerProtocolRequest(

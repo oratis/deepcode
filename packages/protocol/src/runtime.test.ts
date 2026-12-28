@@ -242,6 +242,10 @@ describe('thread management', () => {
     expect(fork.cwd).toBe(source.cwd);
     expect(fork.turns).toHaveLength(1);
     expect((await runtime.readThread(source.id)).turns).toHaveLength(1);
+    // Told apart in a list, however often it is done.
+    expect(fork.title).toBe('hello (fork)');
+    expect((await runtime.forkThread(fork.id)).title).toBe('hello (fork)');
+    expect((await runtime.readThread(source.id)).title).toBeUndefined();
   });
 
   it('does not carry an in-progress turn into the fork', async () => {

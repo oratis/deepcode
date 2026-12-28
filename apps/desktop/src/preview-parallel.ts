@@ -63,7 +63,7 @@ export interface PreviewSession {
   /** What the agent had said when the preview starts. */
   said: string;
   waiting?:
-    | { kind: 'approval'; toolName: string; reason: string }
+    | { kind: 'approval'; toolName: string; reason: string; rule?: string }
     | {
         kind: 'question';
         question: string;
@@ -86,6 +86,7 @@ export const PREVIEW_SESSIONS: PreviewSession[] = [
       kind: 'approval',
       toolName: 'Bash',
       reason: 'requires approval: pnpm test --filter game',
+      rule: 'Bash(=pnpm test --filter game)',
     },
   },
   {

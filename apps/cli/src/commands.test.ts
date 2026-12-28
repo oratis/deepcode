@@ -259,6 +259,14 @@ describe('built-in command behavior', () => {
     expect(out.join('\n')).toMatch(/Context:/);
   });
 
+  it('/context shows the latest step, not the sum of all turns', async () => {
+    const ctx = makeContext();
+    ctx.usage.inputTokens = 900_000;
+    ctx.contextTokens = 32_000;
+    const out = await new CommandRegistry().match('/context')!.cmd.run([], ctx);
+    expect(out[0]).toBe('Context: 32,000 / 128,000 (25.0%)');
+  });
+
   it('/bug prints a prefilled GitHub issue link', async () => {
     const reg = new CommandRegistry();
     const out = (

@@ -1,5 +1,6 @@
 // Installed plugin manifests and saved load preferences. Activation remains host-owned.
 
+import { type Phrase, t } from '../lib/i18n.js';
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { Badge, type BadgeKind } from '../components/Badge.js';
 import { Card, Screen } from '../components/Screen.js';
@@ -15,7 +16,7 @@ interface PluginRow {
   configuredEnabled: boolean;
 }
 
-const TRUST_BADGE: Record<PluginRow['trustedBy'], { kind: BadgeKind; label: string }> = {
+const TRUST_BADGE: Record<PluginRow['trustedBy'], { kind: BadgeKind; label: Phrase }> = {
   official: { kind: 'ok', label: 'official' },
   marketplace: { kind: 'info', label: 'marketplace' },
   user: { kind: 'warn', label: 'user-installed' },
@@ -36,7 +37,7 @@ export function PluginsScreen(): JSX.Element {
     void (async () => {
       try {
         const list = window.deepcode?.plugins?.list;
-        if (!list) throw new Error('Plugin listing is unavailable in this client.');
+        if (!list) throw new Error(t('Plugin listing is unavailable in this client.'));
         const [rows, settings] = await Promise.all([list(), loadSettingsFile()]);
         if (disposed) return;
         const disabled = new Set(
@@ -74,12 +75,19 @@ export function PluginsScreen(): JSX.Element {
         ps ? ps.map((p) => (p.name === name ? { ...p, configuredEnabled: nextEnabled } : p)) : ps,
       );
       setFeedback({
-        text: `Saved: "${name}" is configured ${nextEnabled ? 'on' : 'off'} for future turns. Trust and runtime checks still apply.`,
+        text: t(
+          nextEnabled
+            ? 'Saved: "{name}" is configured on for future turns. Trust and runtime checks still apply.'
+            : 'Saved: "{name}" is configured off for future turns. Trust and runtime checks still apply.',
+          { name },
+        ),
         error: false,
       });
     } catch (err) {
       setFeedback({
-        text: `Could not save preference: ${err instanceof Error ? err.message : String(err)}`,
+        text: t('Could not save preference: {reason}', {
+          reason: err instanceof Error ? err.message : String(err),
+        }),
         error: true,
       });
     } finally {
@@ -90,9 +98,11 @@ export function PluginsScreen(): JSX.Element {
 
   return (
     <Screen
-      title="Plugins"
+      title={t('Plugins')}
       subtitle={
-        plugins ? `${plugins.length} installed · User load preferences` : 'User load preferences'
+        plugins
+          ? t('{count} installed · User load preferences', { count: plugins.length })
+          : t('User load preferences')
       }
       actions={
         <button
@@ -101,23 +111,24 @@ export function PluginsScreen(): JSX.Element {
           disabled={savingName !== null || (plugins === null && !loadError)}
           onClick={() => setLoadAttempt((n) => n + 1)}
         >
-          Refresh
+          {t('Refresh')}
         </button>
       }
     >
       <div style={{ maxWidth: 820, margin: '0 auto' }}>
-        <Card title="Install from the terminal">
+        <Card title={t('Install from the terminal')}>
           <p style={{ margin: '0 0 10px', color: 'var(--text-2)', fontSize: 13, lineHeight: 1.6 }}>
-            Desktop installation is not available yet. Use the CLI to install a plugin, then refresh
-            this list.
+            {t(
+              'Desktop installation is not available yet. Use the CLI to install a plugin, then refresh this list.',
+            )}
           </p>
           <code>deepcode plugins install &lt;spec&gt;</code>
           <p style={{ margin: '10px 0 0', color: 'var(--text-3)', fontSize: 12 }}>
-            Accepts gh:owner/repo, a package with @npm, or a local path.
+            {t('Accepts gh:owner/repo, a package with @npm, or a local path.')}
           </p>
         </Card>
 
-        <Card title="Installed plugins" flush padding={0}>
+        <Card title={t('Installed plugins')} flush padding={0}>
           <p
             style={{
               margin: 0,
@@ -127,9 +138,9 @@ export function PluginsScreen(): JSX.Element {
               lineHeight: 1.6,
             }}
           >
-            Load preferences apply to future turns. This list shows installed manifests and saved
-            preferences; it does not confirm that a plugin is active. Untrusted plugins still need
-            approval through the CLI.
+            {t(
+              'Load preferences apply to future turns. This list shows installed manifests and saved preferences; it does not confirm that a plugin is active. Untrusted plugins still need approval through the CLI.',
+            )}
           </p>
           {feedback && (
             <p
@@ -146,21 +157,21 @@ export function PluginsScreen(): JSX.Element {
           {loadError ? (
             <div style={{ padding: '0 16px 16px' }}>
               <p role="alert" style={{ color: 'var(--error)' }}>
-                Could not load plugins: {loadError}
+                {t('Could not load plugins: {error}', { error: loadError })}
               </p>
               <button type="button" className="btn" onClick={() => setLoadAttempt((n) => n + 1)}>
-                Retry
+                {t('Retry')}
               </button>
             </div>
           ) : plugins === null ? (
             <p role="status" style={{ padding: '0 16px 16px', color: 'var(--text-2)' }}>
-              Loading plugins…
+              {t('Loading plugins…')}
             </p>
           ) : plugins.length === 0 ? (
             <p
               style={{ padding: '16px', textAlign: 'center', color: 'var(--text-3)', fontSize: 13 }}
             >
-              No plugins installed yet.
+              {t('No plugins installed yet.')}
             </p>
           ) : (
             <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
@@ -182,7 +193,7 @@ export function PluginsScreen(): JSX.Element {
                     >
                       <strong style={{ color: 'var(--text-0)', fontSize: 13 }}>{p.name}</strong>
                       <span style={{ color: 'var(--text-3)', fontSize: 11 }}>v{p.version}</span>
-                      <Badge kind={trust.kind}>{trust.label}</Badge>
+                      <Badge kind={trust.kind}>{t(trust.label)}</Badge>
                       <label
                         style={{
                           marginLeft: 'auto',
@@ -195,25 +206,25 @@ export function PluginsScreen(): JSX.Element {
                         <input
                           type="checkbox"
                           role="switch"
-                          aria-label={`Load ${p.name} on future turns`}
+                          aria-label={t('Load {name} on future turns', { name: p.name })}
                           checked={p.configuredEnabled}
                           disabled={savingName !== null}
                           onChange={() => void handleToggle(p.name, !p.configuredEnabled)}
                         />
                         {savingName === p.name
-                          ? 'Saving…'
-                          : `Configured ${p.configuredEnabled ? 'on' : 'off'}`}
+                          ? t('Saving…')
+                          : t(p.configuredEnabled ? 'Configured on' : 'Configured off')}
                       </label>
                     </div>
                     {p.contributedHookEvents.length > 0 && (
                       <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>
-                        Hooks: {p.contributedHookEvents.join(', ')}
+                        {t('Hooks: {events}', { events: p.contributedHookEvents.join(', ') })}
                       </div>
                     )}
                     <div style={{ fontSize: 11, color: 'var(--text-3)', fontFamily: 'monospace' }}>
                       {p.sourceHash
-                        ? `Recorded hash ${p.sourceHash.slice(0, 12)}`
-                        : 'No recorded trust hash'}
+                        ? t('Recorded hash {hash}', { hash: p.sourceHash.slice(0, 12) })
+                        : t('No recorded trust hash')}
                     </div>
                     {p.warning && (
                       <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--warn)' }}>

@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n.js';
 import { useState, type JSX } from 'react';
 import { Card, Screen } from '../components/Screen.js';
 import { projectName } from '../lib/project.js';
@@ -44,11 +45,11 @@ export function SessionsScreen({
 
   return (
     <Screen
-      title="Sessions"
-      subtitle="Continue where you left off"
+      title={t('Sessions')}
+      subtitle={t('Continue where you left off')}
       actions={
         <button type="button" className="btn btn-primary" onClick={onNew} disabled={locked}>
-          + New session
+          {t('+ New session')}
         </button>
       }
     >
@@ -57,8 +58,8 @@ export function SessionsScreen({
           <input
             type="search"
             className="input"
-            aria-label="Find a session"
-            placeholder="Search title, ID or project…"
+            aria-label={t('Find a session')}
+            placeholder={t('Search title, ID or project…')}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => {
@@ -66,12 +67,17 @@ export function SessionsScreen({
             }}
           />
           <button type="button" className="btn" onClick={() => void reload()}>
-            Refresh
+            {t('Refresh')}
           </button>
         </div>
         <div className="session-browser-summary">
           <span role="status">
-            {loading ? 'Loading sessions…' : `${filtered.length} of ${sessions.length} sessions`}
+            {loading
+              ? t('Loading sessions…')
+              : t('{shown} of {count} sessions', {
+                  shown: filtered.length,
+                  count: sessions.length,
+                })}
           </span>
           {projectPath && (
             <label>
@@ -80,7 +86,7 @@ export function SessionsScreen({
                 checked={currentProjectOnly}
                 onChange={(e) => setCurrentProjectOnly(e.target.checked)}
               />
-              This project only
+              {t('This project only')}
             </label>
           )}
         </div>
@@ -91,11 +97,13 @@ export function SessionsScreen({
         )}
         {(error || openError) && (
           <div className="navigation-error" role="alert">
-            <strong>{openError ? 'Could not open session' : 'Could not load sessions'}</strong>
+            <strong>
+              {openError ? t('Could not open session') : t('Could not load sessions')}
+            </strong>
             <span>{openError || error}</span>
             {error && (
               <button type="button" onClick={() => void reload()}>
-                Retry loading
+                {t('Retry loading')}
               </button>
             )}
           </div>
@@ -106,17 +114,21 @@ export function SessionsScreen({
             <div className="session-browser-empty">
               <strong>
                 {filter.trim()
-                  ? 'No matching sessions'
+                  ? t('No matching sessions')
                   : currentProjectOnly
-                    ? 'No sessions for this project'
-                    : 'Your next idea starts here'}
+                    ? t('No sessions for this project')
+                    : t('Your next idea starts here')}
               </strong>
               <p>
                 {filter.trim()
-                  ? 'Search by a title, session ID or project path.'
+                  ? t('Search by a title, session ID or project path.')
                   : currentProjectOnly
-                    ? 'Clear the project filter to find older sessions without project information.'
-                    : 'Start a session to explore your project or make a change. Saved conversations appear here.'}
+                    ? t(
+                        'Clear the project filter to find older sessions without project information.',
+                      )
+                    : t(
+                        'Start a session to explore your project or make a change. Saved conversations appear here.',
+                      )}
               </p>
               {filter || currentProjectOnly ? (
                 <button
@@ -127,16 +139,20 @@ export function SessionsScreen({
                     setCurrentProjectOnly(false);
                   }}
                 >
-                  Clear filters
+                  {t('Clear filters')}
                 </button>
               ) : (
                 <button type="button" className="btn btn-primary" onClick={onNew} disabled={locked}>
-                  New session
+                  {t('New session')}
                 </button>
               )}
             </div>
           ) : (
-            <ul className="session-browser-list" aria-label="Saved sessions" aria-busy={loading}>
+            <ul
+              className="session-browser-list"
+              aria-label={t('Saved sessions')}
+              aria-busy={loading}
+            >
               {filtered.map((session) => (
                 <li key={session.id}>
                   <button
@@ -149,16 +165,16 @@ export function SessionsScreen({
                     <span className="session-browser-copy">
                       <strong>{sessionTitle(session)}</strong>
                       <span title={session.cwd || undefined}>
-                        {session.cwd ? projectName(session.cwd) : 'Project not recorded'}
+                        {session.cwd ? projectName(session.cwd) : t('Project not recorded')}
                         <span aria-hidden="true"> · </span>
                         <span className="session-browser-id">{session.id}</span>
                       </span>
                     </span>
                     <span className="session-browser-age">
                       {openingId === session.id
-                        ? 'Opening…'
+                        ? t('Opening…')
                         : session.id === activeSessionId
-                          ? 'Current session'
+                          ? t('Current session')
                           : sessionRelativeTime(session.updatedAt)}
                       <span aria-hidden="true"> ↗</span>
                     </span>
@@ -169,7 +185,7 @@ export function SessionsScreen({
           )}
         </Card>
         <p className="session-browser-hint">
-          Open a saved session to read its history and continue the conversation.
+          {t('Open a saved session to read its history and continue the conversation.')}
         </p>
       </div>
     </Screen>

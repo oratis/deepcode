@@ -16,13 +16,13 @@ import {
   appServerStart,
   appServerStatus,
   appServerStop,
-  appendAllowMatcher,
   credentialStatus,
   getAppInfo,
   listPlugins,
   listSkills,
   loadSettingsFile,
   saveCredentials,
+  saveProviderKey,
   saveSettingsFile,
 } from './tauri-api.js';
 
@@ -41,10 +41,15 @@ beforeEach(() => {
 
 describe('credentialStatus', () => {
   it('returns only presence and endpoint metadata to the renderer', async () => {
-    invokeMock.mockResolvedValue({ hasKey: true, baseUrl: 'https://api.deepseek.com/v1' });
+    invokeMock.mockResolvedValue({
+      hasKey: true,
+      baseUrl: 'https://api.deepseek.com/v1',
+      providers: ['kimi'],
+    });
     await expect(credentialStatus()).resolves.toEqual({
       hasKey: true,
       baseURL: 'https://api.deepseek.com/v1',
+      providers: ['kimi'],
     });
     expect(invokeMock).toHaveBeenCalledWith('credential_status');
   });
@@ -57,6 +62,18 @@ describe('saveCredentials', () => {
     expect(invokeMock).toHaveBeenCalledWith('save_credentials', {
       creds: { api_key: 'sk-x', auth_token: 'tok', base_url: 'https://h/v1' },
     });
+  });
+});
+
+describe('saveProviderKey', () => {
+  it('names the provider the key is for, and removes with null', async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await saveProviderKey('kimi', 'moon');
+    await saveProviderKey('glm', null);
+    expect(invokeMock.mock.calls).toEqual([
+      ['save_provider_key', { provider: 'kimi', apiKey: 'moon' }],
+      ['save_provider_key', { provider: 'glm', apiKey: null }],
+    ]);
   });
 });
 
@@ -95,12 +112,6 @@ describe('command name + argument contracts', () => {
     invokeMock.mockResolvedValue({});
     await loadSettingsFile();
     expect(invokeMock).toHaveBeenCalledWith('load_settings_file');
-  });
-
-  it('appendAllowMatcher → append_allow_matcher with { matcher }', async () => {
-    invokeMock.mockResolvedValue(undefined);
-    await appendAllowMatcher('Write');
-    expect(invokeMock).toHaveBeenCalledWith('append_allow_matcher', { matcher: 'Write' });
   });
 });
 

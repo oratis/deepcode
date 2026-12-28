@@ -7,6 +7,12 @@ import type { Effort, Mode } from '../types.js';
 export interface PermissionRules {
   defaultMode?: Mode;
   allow?: string[]; // patterns like "Bash(npm test:*)" or "Read(./**)"
+  /**
+   * What the user answered "always allow" to, on top of `allow`. A list of its
+   * own because the `allow` of a project replaces that of the user: one rule
+   * added there would take away all the others.
+   */
+  alwaysAllow?: string[];
   ask?: string[];
   deny?: string[];
   additionalDirectories?: string[];

@@ -3,6 +3,7 @@
 // `undefined.length` in any screen would leave the user staring at a
 // solid dark background with no recourse.
 
+import { t } from '../lib/i18n.js';
 import { Component, type ReactNode } from 'react';
 
 interface Props {
@@ -61,7 +62,7 @@ export class ErrorBoundary extends Component<Props, State> {
               fontWeight: 700,
             }}
           >
-            DeepCode crashed
+            {t('DeepCode crashed')}
           </div>
           <h2
             style={{
@@ -70,12 +71,12 @@ export class ErrorBoundary extends Component<Props, State> {
               margin: '0 0 14px',
             }}
           >
-            Something went wrong rendering this screen.
+            {t('Something went wrong rendering this screen.')}
           </h2>
           <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 16, lineHeight: 1.6 }}>
-            This is a bug in DeepCode. The conversation, your settings, and your project folder are
-            intact — reload to recover. If it keeps happening, please share the error below at
-            github.com/oratis/deepcode/issues.
+            {t(
+              'This is a bug in DeepCode. The conversation, your settings, and your project folder are intact — reload to recover. If it keeps happening, please share the error below at github.com/oratis/deepcode/issues.',
+            )}
           </p>
           <pre
             style={{
@@ -94,7 +95,7 @@ export class ErrorBoundary extends Component<Props, State> {
           >
             {error.message}
             {'\n'}
-            {error.stack ?? '(no stack)'}
+            {error.stack ?? t('(no stack)')}
           </pre>
           <button
             type="button"
@@ -104,7 +105,7 @@ export class ErrorBoundary extends Component<Props, State> {
               window.location.reload();
             }}
           >
-            Reload DeepCode
+            {t('Reload DeepCode')}
           </button>
         </div>
       </div>

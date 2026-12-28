@@ -14,8 +14,10 @@ import {
   createProtocolThread,
   createWorkspace,
   deleteProtocolThread,
+  forkProtocolThread,
   getConfigDiagnostics,
   getOptionalCapabilities,
+  getUsageSummary,
   getWorkspaceStatus,
   installProtocolAgentEmitter,
   listAttention,
@@ -112,6 +114,9 @@ export function installTauriShim(): void {
         if (await archiveProtocolThread(id)) return;
         await sessionArchive(id);
       },
+      async fork({ id }) {
+        return { id: await forkProtocolThread(id) };
+      },
       async delete({ id }) {
         if (await deleteProtocolThread(id)) return;
         await sessionDelete(id);
@@ -156,6 +161,7 @@ export function installTauriShim(): void {
         await acknowledgeAttention(id);
       },
     },
+    usage: getUsageSummary,
     plugins: {
       async list() {
         // Reads ~/.deepcode/plugins via the list_plugins Rust command (the
@@ -224,8 +230,8 @@ export function installTauriShim(): void {
       async abort({ turnId }) {
         return abortProtocolTurn(turnId);
       },
-      async approve({ requestId, decision, threadId, turnId }) {
-        await approveProtocolRequest(requestId, decision, { threadId, turnId });
+      async approve({ requestId, decision, rule, threadId, turnId }) {
+        await approveProtocolRequest(requestId, decision, { threadId, turnId }, rule);
       },
       async answer({ requestId, answer, threadId, turnId }) {
         await answerProtocolRequest(requestId, answer, { threadId, turnId });
@@ -237,9 +243,6 @@ export function installTauriShim(): void {
           if (i >= 0) listeners.splice(i, 1);
         };
       },
-    },
-    onUpdateDownloaded() {
-      return () => {};
     },
     openUrl(url: string) {
       return openUrl(url);

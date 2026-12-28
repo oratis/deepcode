@@ -116,7 +116,9 @@ types (command, http, mcp_tool, prompt, agent).
 ## Permission rules
 
 Identical syntax: `Tool(spec)`. The 4 sub-syntaxes (bare, subcommand,
-prefix, domain) work the same way:
+prefix, domain) work the same way. DeepCode adds a fifth, exact: `Bash(=npm test)`
+matches that command and nothing else, while the prefix `Bash(npm test)` also
+matches `npm test; rm -rf dist`:
 
 ```jsonc
 {

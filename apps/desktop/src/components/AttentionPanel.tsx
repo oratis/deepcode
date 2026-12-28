@@ -5,6 +5,7 @@
 // list is the server's (see attention-queue.ts); nothing is removed from it
 // until the server says so.
 
+import { type Phrase, t } from '../lib/i18n.js';
 import { useRef, useState, type JSX } from 'react';
 import {
   isBlocking,
@@ -21,7 +22,7 @@ import { ApprovalPrompt, QuestionPrompt } from './InteractionPrompt.js';
 import './attention.css';
 
 type Request = Extract<AttentionItem, { requestId: string }>;
-export type AttentionReply = { decision: 'allow' | 'deny' } | { answer: string };
+export type AttentionReply = { decision: 'allow' | 'deny' | 'always' } | { answer: string };
 
 interface AttentionPanelProps {
   attention: Pick<Attention, 'items' | 'error' | 'refresh' | 'clear'>;
@@ -35,7 +36,7 @@ interface AttentionPanelProps {
 
 const NO_REPLY = { choices: [] as string[], answer: '' };
 
-const SECTIONS: Array<{ title: string; kinds: AttentionKind[] }> = [
+const SECTIONS: Array<{ title: Phrase; kinds: AttentionKind[] }> = [
   { title: 'Waiting on you', kinds: ['approval', 'question'] },
   { title: 'Failed', kinds: ['failed'] },
   { title: 'Finished', kinds: ['finished'] },
@@ -82,11 +83,11 @@ export function AttentionPanel({
       className="inspector attention-panel"
       ref={root}
       tabIndex={-1}
-      aria-label="Needs me"
+      aria-label={t('Needs me')}
       data-testid="attention-panel"
     >
       <div className="inspector-head">
-        <span className="inspector-title">Needs me</span>
+        <span className="inspector-title">{t('Needs me')}</span>
         <span className="attention-head-actions">
           {over.length > 0 && (
             <button
@@ -94,14 +95,14 @@ export function AttentionPanel({
               className="ch-btn"
               onClick={() => over.forEach(({ id }) => void act(id, () => clear(id)))}
             >
-              Clear done
+              {t('Clear done')}
             </button>
           )}
           <button
             type="button"
             className="rail-btn"
-            aria-label="Collapse needs me"
-            title="Collapse"
+            aria-label={t('Collapse needs me')}
+            title={t('Collapse')}
             onClick={onCollapse}
           >
             ›
@@ -111,15 +112,15 @@ export function AttentionPanel({
 
       {error && (
         <div className="ch-error" role="alert">
-          Could not refresh: {error}{' '}
+          {t('Could not refresh: {error}', { error })}{' '}
           <button type="button" className="ch-btn" onClick={() => void refresh()}>
-            Retry
+            {t('Retry')}
           </button>
         </div>
       )}
       {items.length === 0 && !error && (
         <p className="insp-empty">
-          Nothing needs you. Approvals, questions and results from every session appear here.
+          {t('Nothing needs you. Approvals, questions and results from every session appear here.')}
         </p>
       )}
 
@@ -127,9 +128,9 @@ export function AttentionPanel({
         const entries = items.filter(({ kind }) => kinds.includes(kind));
         if (entries.length === 0) return null;
         return (
-          <section key={title} aria-label={title}>
+          <section key={title} aria-label={t(title)}>
             <h5>
-              {title} · {entries.length}
+              {t(title)} · {entries.length}
             </h5>
             {entries.map((item) => {
               const name = item.title?.trim() || item.threadId;
@@ -147,18 +148,19 @@ export function AttentionPanel({
                   </div>
                   {item.kind === 'approval' && (
                     <ApprovalPrompt
-                      label={`Approval for ${name}`}
+                      label={t('Approval for {name}', { name })}
                       toolName={item.toolName}
                       reason={item.reason}
+                      rule={item.rule}
                       disabled={busy}
                       error={problem}
-                      status={busy ? 'Sending decision…' : ''}
+                      status={busy ? t('Sending decision…') : ''}
                       onDecide={(decision) => reply(item, { decision })}
                     />
                   )}
                   {item.kind === 'question' && (
                     <QuestionPrompt
-                      label={`Question from ${name}`}
+                      label={t('Question from {name}', { name })}
                       question={item.question}
                       options={item.options}
                       multiSelect={item.multiSelect}
@@ -180,20 +182,20 @@ export function AttentionPanel({
                       type="button"
                       className="ch-btn"
                       disabled={here}
-                      aria-label={`Open session ${name}`}
+                      aria-label={t('Open session {name}', { name })}
                       onClick={() => onOpen(item.threadId)}
                     >
-                      {here ? 'On screen' : 'Open session'}
+                      {here ? t('On screen') : t('Open session')}
                     </button>
                     {(item.kind === 'failed' || item.kind === 'finished') && (
                       <button
                         type="button"
                         className="ch-btn"
                         disabled={busy}
-                        aria-label={`Clear ${name}`}
+                        aria-label={t('Clear {name}', { name })}
                         onClick={() => void act(item.id, () => clear(item.id))}
                       >
-                        Clear
+                        {t('Clear')}
                       </button>
                     )}
                   </div>

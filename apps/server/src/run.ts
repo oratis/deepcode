@@ -7,6 +7,7 @@ import { enterWorkspace, workspaceVariables } from '@deepcode/core';
 import { diagnoseSettings, DirectoryTrustStore, loadSettings } from '@deepcode/core/config';
 
 import type { AttentionQueue } from './attention.js';
+import type { usageSummary } from './usage-summary.js';
 import { capabilitiesFor } from './capabilities.js';
 import { createDefaultTurnExecutor, type PaymentsFactory } from './default-runtime.js';
 import { AppServer, type TurnExecutor } from './server.js';
@@ -31,6 +32,8 @@ export interface RunAppServerOptions {
   workspaces?: WorkspaceRequests;
   /** Pass `AttentionQueue` to serve `attention/*`. Editors have no screen for it either. */
   attention?: typeof AttentionQueue;
+  /** Pass `usageSummary` to serve `usage/summary`. */
+  usage?: typeof usageSummary;
   /** Pass `runtimePayments` to pay for HTTP 402. Without it a 402 is a plain error. */
   payments?: PaymentsFactory;
 }
@@ -45,6 +48,11 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
       directory: options.home,
       trustStatus: await trustStore.statusFor(cwd),
     });
+  const store = new CanonicalThreadStore(
+    join(options.home, 'threads-v1'),
+    join(options.home, 'sessions'),
+  );
+  const summarize = options.usage;
   const server = new AppServer({
     executor:
       options.executor ??
@@ -54,10 +62,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
         workspaceVariables: (cwd) => workspaceVariables(options.home, cwd),
         payments: options.payments,
       }),
-    store: new CanonicalThreadStore(
-      join(options.home, 'threads-v1'),
-      join(options.home, 'sessions'),
-    ),
+    store,
     configDiagnostics: diagnosticsFor,
     runtimeCapabilities: (cwd) => capabilitiesFor(cwd, options.home),
     diagnosticExport: async (cwd) => {
@@ -72,6 +77,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
     workspaceDiff: collectWorkspaceDiff,
     workspaces: options.workspaces,
     attention: options.attention,
+    usage: summarize && (async () => summarize(await store.recorded())),
     enterWorkspace: (cwd) => enterWorkspace(options.home, cwd),
     // One limit for the whole server, so it is the user's to set, not a project's.
     maxParallelTurns: async () =>

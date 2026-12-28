@@ -18,6 +18,9 @@ import {
   type ThreadSnapshot,
   type ThreadStore,
   type TurnSnapshot,
+  type TurnUsage,
+  type UsageSummaryResult,
+  type UsageUpdatedEvent,
   type WorkspaceDiffResult,
 } from '@deepcode/protocol';
 
@@ -36,6 +39,8 @@ export interface TurnExecutionResult {
   status?: 'completed' | 'failed';
 }
 
+export type ReportedUsage = UsageUpdatedEvent['usage'] & { model: string };
+
 export interface TurnExecutionArgs {
   thread: ThreadSnapshot;
   turn: TurnSnapshot;
@@ -45,13 +50,14 @@ export interface TurnExecutionArgs {
   publishReasoning: (itemId: string, delta: string) => void;
   publishToolStarted: (itemId: string, name: string, input: Record<string, unknown>) => void;
   publishToolCompleted: (itemId: string, result: { content: string; isError?: boolean }) => void;
-  publishUsage: (usage: {
-    inputTokens: number;
-    outputTokens: number;
-    reasoningTokens?: number;
-    cacheReadTokens?: number;
-  }) => void;
-  requestApproval: (toolName: string, reason: string) => Promise<'allow' | 'deny' | 'always'>;
+  /** After each request to the model. */
+  publishUsage: (usage: ReportedUsage) => void;
+  /** Resolves to `always` only when `rule` was offered and the client confirmed it. */
+  requestApproval: (
+    toolName: string,
+    reason: string,
+    rule?: string,
+  ) => Promise<'allow' | 'deny' | 'always'>;
   requestUserInput: (request: {
     question: string;
     options: Array<{ label: string; description: string }>;
@@ -79,6 +85,8 @@ export interface AppServerOptions {
   workspaces?: WorkspaceRequests;
   /** Without it `attention/*` is neither served nor advertised, and sends no events. */
   attention?: typeof AttentionQueue;
+  /** Without it `usage/summary` is neither served nor advertised. */
+  usage?: () => Promise<UsageSummaryResult>;
   /** Keep the workspace containing `cwd`, if any, from being archived. */
   enterWorkspace?: (cwd: string) => Promise<(() => Promise<void>) | undefined>;
   /** Read before each turn, so a changed setting needs no restart. Default 4. */
@@ -110,6 +118,8 @@ type PendingInteraction =
       kind: 'approval';
       threadId: string;
       turnId: string;
+      /** The rule offered with it, if any. */
+      rule: string | undefined;
       resolve: (decision: 'allow' | 'deny' | 'always') => void;
     }
   | {
@@ -155,6 +165,7 @@ export class AppServer {
       reasoningDeltas: true,
       workspaces: options.workspaces !== undefined,
       attention: options.attention !== undefined,
+      usage: options.usage !== undefined,
     });
   }
 
@@ -305,6 +316,8 @@ export class AppServer {
       case 'attention/list':
       case 'attention/ack':
         return handledBy(this.attention, 'The attention queue is').handle(request);
+      case 'usage/summary':
+        return handledBy(this.options.usage, 'A usage summary is')();
     }
   }
 
@@ -491,6 +504,7 @@ export class AppServer {
       status: 'in_progress',
     });
     let release: (() => void) | undefined;
+    let used: TurnUsage | undefined;
     try {
       const limit = await this.options.maxParallelTurns?.().catch(() => undefined);
       this.slots.setLimit(
@@ -543,6 +557,7 @@ export class AppServer {
           });
         },
         publishUsage: (usage) => {
+          used = addUsage(used, usage);
           this.options.onEvent?.({
             type: 'usage.updated',
             traceId,
@@ -551,12 +566,14 @@ export class AppServer {
             usage,
           });
         },
-        requestApproval: (toolName, reason) =>
-          this.requestApproval(traceId, thread.id, turn.id, toolName, reason),
+        requestApproval: (toolName, reason, rule) =>
+          this.requestApproval(traceId, thread.id, turn.id, toolName, reason, rule),
         requestUserInput: (request) => this.requestUserInput(traceId, thread.id, turn.id, request),
       });
       if (controller.signal.aborted) {
-        await this.finishOnce(turn.id, () => this.lifecycle.interruptTurn(thread.id, turn.id));
+        await this.finishOnce(turn.id, () =>
+          this.lifecycle.interruptTurn(thread.id, turn.id, used),
+        );
         this.trace({
           event: 'turn.execution.completed',
           traceId,
@@ -571,7 +588,7 @@ export class AppServer {
         await this.lifecycle.appendCompletedItem(thread.id, turn.id, item.type, item.payload);
       }
       if (result.status === 'failed') {
-        await this.finishOnce(turn.id, () => this.lifecycle.failTurn(thread.id, turn.id));
+        await this.finishOnce(turn.id, () => this.lifecycle.failTurn(thread.id, turn.id, used));
         this.trace({
           event: 'turn.execution.completed',
           traceId,
@@ -581,7 +598,7 @@ export class AppServer {
           durationMs: Date.now() - startedAt,
         });
       } else {
-        await this.finishOnce(turn.id, () => this.lifecycle.completeTurn(thread.id, turn.id));
+        await this.finishOnce(turn.id, () => this.lifecycle.completeTurn(thread.id, turn.id, used));
         this.trace({
           event: 'turn.execution.completed',
           traceId,
@@ -593,12 +610,14 @@ export class AppServer {
       }
     } catch (error) {
       if (controller.signal.aborted || (error as Error).name === 'AbortError') {
-        await this.finishOnce(turn.id, () => this.lifecycle.interruptTurn(thread.id, turn.id));
+        await this.finishOnce(turn.id, () =>
+          this.lifecycle.interruptTurn(thread.id, turn.id, used),
+        );
       } else {
         await this.lifecycle.appendCompletedItem(thread.id, turn.id, 'error', {
           message: (error as Error).message ?? String(error),
         });
-        await this.finishOnce(turn.id, () => this.lifecycle.failTurn(thread.id, turn.id));
+        await this.finishOnce(turn.id, () => this.lifecycle.failTurn(thread.id, turn.id, used));
       }
       const interrupted = controller.signal.aborted || (error as Error).name === 'AbortError';
       this.trace({
@@ -622,6 +641,7 @@ export class AppServer {
     turnId: string,
     toolName: string,
     reason: string,
+    rule?: string,
   ): Promise<'allow' | 'deny' | 'always'> {
     const requestId = this.nextInteractionId();
     const response = new Promise<'allow' | 'deny' | 'always'>((resolve) => {
@@ -629,6 +649,7 @@ export class AppServer {
         kind: 'approval',
         threadId,
         turnId,
+        rule,
         resolve,
       });
     });
@@ -640,8 +661,9 @@ export class AppServer {
       requestId,
       toolName,
       reason,
+      rule,
     });
-    this.attention?.approval(requestId, turnId, this.now(), toolName, reason);
+    this.attention?.approval(requestId, turnId, this.now(), toolName, reason, rule);
     return response;
   }
 
@@ -683,7 +705,9 @@ export class AppServer {
       throw new RequestValidationError('decision is invalid');
     }
     this.settleInteraction(requiredId(params, 'requestId'));
-    interaction.resolve(decision);
+    // Only a client that showed the rule can send it back.
+    const confirmed = interaction.rule !== undefined && params.rule === interaction.rule;
+    interaction.resolve(decision === 'always' && !confirmed ? 'allow' : decision);
     return { accepted: true };
   }
 
@@ -759,6 +783,23 @@ export class AppServer {
 }
 
 /** For methods that only some hosts serve. The others do not advertise them. */
+function addUsage(sum: TurnUsage | undefined, usage: ReportedUsage): TurnUsage {
+  const models = [...(sum?.models ?? [])];
+  const at = models.findIndex(({ model }) => model === usage.model);
+  const before = models[at];
+  models.splice(at < 0 ? models.length : at, 1, {
+    model: usage.model,
+    inputTokens: (before?.inputTokens ?? 0) + usage.inputTokens,
+    cacheReadTokens: (before?.cacheReadTokens ?? 0) + (usage.cacheReadTokens ?? 0),
+    outputTokens: (before?.outputTokens ?? 0) + usage.outputTokens,
+    reasoningTokens: (before?.reasoningTokens ?? 0) + (usage.reasoningTokens ?? 0),
+  });
+  return {
+    models,
+    contextTokens: usage.aside ? (sum?.contextTokens ?? 0) : usage.inputTokens + usage.outputTokens,
+  };
+}
+
 function handledBy<T>(handler: T | undefined, what: string): T {
   if (!handler) throw new RequestValidationError(`${what} not available`);
   return handler;

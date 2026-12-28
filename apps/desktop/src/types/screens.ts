@@ -3,4 +3,14 @@
 // routing). Update both sites when adding a new screen.
 
 export type ScreenName =
-  'repl' | 'sessions' | 'plugins' | 'skills' | 'permissions' | 'mcp' | 'settings' | 'about';
+  | 'repl'
+  | 'sessions'
+  | 'models'
+  | 'plugins'
+  | 'skills'
+  | 'permissions'
+  | 'mcp'
+  | 'settings'
+  | 'desktop'
+  | 'usage'
+  | 'about';

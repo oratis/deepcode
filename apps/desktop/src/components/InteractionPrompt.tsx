@@ -1,6 +1,7 @@
 // The two things an agent can stop to ask for. Shown above the composer of the
 // conversation that asked, and in the needs-me panel for every other one.
 
+import { type Phrase, rich, t } from '../lib/i18n.js';
 import {
   useEffect,
   useId,
@@ -49,6 +50,15 @@ function useSteady(ref: RefObject<HTMLElement | null>): boolean {
   return steady;
 }
 
+/** What a rule covers, in words. The server only offers these kinds. */
+function ruleScope(rule: string): Phrase {
+  if (rule.startsWith('WebFetch(')) return 'It covers every page on this host.';
+  if (rule.startsWith('mcp__')) return 'It covers every call of this tool, with any input.';
+  return rule.startsWith('Bash(')
+    ? 'It covers this exact command only.'
+    : 'It covers every change to this file.';
+}
+
 /** Give it the request's id as `key`, so the next request never inherits a ready button. */
 export function ApprovalPrompt({
   label,
@@ -56,13 +66,16 @@ export function ApprovalPrompt({
   error,
   toolName,
   reason,
+  rule,
   status,
   onDecide,
 }: PromptProps & {
   toolName: string;
   reason: string;
+  /** What "Always allow" stores. Without it that choice is not there. */
+  rule?: string;
   status: string;
-  onDecide: (decision: 'allow' | 'deny') => void;
+  onDecide: (decision: 'allow' | 'deny' | 'always') => void;
 }): JSX.Element {
   const allow = useRef<HTMLButtonElement>(null);
   const steady = useSteady(allow);
@@ -71,11 +84,19 @@ export function ApprovalPrompt({
   const payment = toolName === PAYMENT_ACTION;
   return (
     <section className="interaction-panel" aria-label={label}>
-      <div className="interaction-heading">Permission needed · {toolName}</div>
+      <div className="interaction-heading">{t('Permission needed · {toolName}', { toolName })}</div>
       <p>{reason}</p>
-      {!payment && (
+      {!payment && !rule && (
         <p className="interaction-scope">
-          Allow this request once. Manage persistent rules in Settings → Permissions.
+          {t('Allow this request once. Manage persistent rules in Settings → Permissions.')}
+        </p>
+      )}
+      {rule && (
+        <p className="interaction-scope">
+          {rich('Always allow adds the rule {rule} for this project.', {
+            rule: <code>{rule}</code>,
+          })}{' '}
+          {t(ruleScope(rule))}
         </p>
       )}
       {error && <p role="alert">{error}</p>}
@@ -91,15 +112,28 @@ export function ApprovalPrompt({
             if (steady) onDecide('allow');
           }}
         >
-          {payment ? 'Allow' : 'Allow once'}
+          {payment ? t('Allow') : t('Allow once')}
         </button>
+        {rule && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={disabled}
+            aria-disabled={!steady}
+            onClick={() => {
+              if (steady) onDecide('always');
+            }}
+          >
+            {t('Always allow')}
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-secondary"
           disabled={disabled}
           onClick={() => onDecide('deny')}
         >
-          Reject
+          {t('Reject')}
         </button>
         <span className="muted">{status}</span>
       </div>
@@ -139,7 +173,7 @@ export function QuestionPrompt({
         if (reply) onAnswer(reply);
       }}
     >
-      <div className="interaction-heading">Your input is needed</div>
+      <div className="interaction-heading">{t('Your input is needed')}</div>
       <p>{question}</p>
       <div className="question-options">
         {options.map((option) => (
@@ -168,15 +202,15 @@ export function QuestionPrompt({
       </div>
       <input
         className="input"
-        aria-label="Your answer"
-        placeholder="Or write your own answer…"
+        aria-label={t('Your answer')}
+        placeholder={t('Or write your own answer…')}
         value={answer}
         disabled={disabled}
         onChange={(event) => onEdit({ answer: event.target.value })}
       />
       {error && <p role="alert">{error}</p>}
       <button type="submit" className="btn btn-primary" disabled={disabled || !reply}>
-        Send answer
+        {t('Send answer')}
       </button>
     </form>
   );

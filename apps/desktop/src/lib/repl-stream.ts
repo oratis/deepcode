@@ -10,6 +10,7 @@
 
 // The card header's label comes from core, so the CLI and the extension read
 // the same answer rather than each keeping their own key list.
+import { t } from './i18n.js';
 import { pickTarget } from '@deepcode/core/dist/tools/presentation.js';
 import type { ToolLocation } from '@deepcode/core/dist/tools/presentation.js';
 
@@ -302,6 +303,11 @@ export function appendStoredLine(input: Msg[], m: StoredLine): Msg[] {
   return msgs;
 }
 
+export const compactedNote = (): string =>
+  t(
+    'The conversation got long, so the model now gets a summary of its older part. Nothing was removed here.',
+  );
+
 // ── Resuming from a protocol thread ──────────────────────────────────────
 
 /** The subset of a protocol CompletedItem this projection needs. */
@@ -357,6 +363,10 @@ export function threadToMsgs(thread: ThreadLike): Msg[] {
           break;
         }
 
+        case 'compaction':
+          msgs.push({ role: 'system', text: compactedNote() });
+          break;
+
         case 'review_finding':
           msgs.push({
             role: 'system',
@@ -369,16 +379,19 @@ export function threadToMsgs(thread: ThreadLike): Msg[] {
         case 'review_action':
           msgs.push({
             role: 'system',
-            text: `${str(item.payload.kind) === 'revert' ? '↩' : '✎'} review ${str(
-              item.payload.kind,
-            )} · ${(item.payload.findingIds as string[] | undefined)?.length ?? 0} finding(s)`,
+            text: t(
+              str(item.payload.kind) === 'revert'
+                ? '↩ Review changes undone · findings: {count}'
+                : '✎ Review changes applied · findings: {count}',
+              { count: (item.payload.findingIds as string[] | undefined)?.length ?? 0 },
+            ),
           });
           break;
 
         case 'error':
           msgs.push({
             role: 'system',
-            text: str(item.payload.message) || 'Turn failed.',
+            text: str(item.payload.message) || t('Turn failed.'),
             level: 'error',
           });
           break;

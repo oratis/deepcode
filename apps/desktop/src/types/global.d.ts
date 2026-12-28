@@ -4,17 +4,13 @@
 import type {
   AttentionListResult,
   ConfigDiagnosticsResult,
+  UsageSummaryResult,
   WorkspaceArchiveResult,
   WorkspaceCreateParams,
   WorkspaceRecord,
   WorkspaceStatusResult,
 } from '@deepcode/protocol';
 import type { OptionalCapabilities, ThreadActivity } from '../lib/protocol-agent.js';
-
-export interface UpdateInfo {
-  version: string;
-  releaseNotes?: string;
-}
 
 export interface SessionListEntry {
   id: string;
@@ -74,6 +70,8 @@ export interface DeepCodeAPI {
     }>;
     /** Move a thread out of the listing. Reversible on disk. */
     archive: (args: { id: string }) => Promise<void>;
+    /** Start a new thread from a copy of this one. Both use the same folder. */
+    fork: (args: { id: string }) => Promise<{ id: string }>;
     /** Irreversibly drop a thread and everything it owns. */
     delete: (args: { id: string }) => Promise<void>;
   };
@@ -91,6 +89,8 @@ export interface DeepCodeAPI {
     /** Clear a finished or failed item. */
     ack: (args: { id: string }) => Promise<void>;
   };
+  /** What the recorded turns used. Rejects where the server cannot say. */
+  usage: () => Promise<UsageSummaryResult>;
   plugins: {
     list: () => Promise<PluginRow[]>;
     install: (args: { spec: string }) => Promise<{ name: string; version: string }>;
@@ -116,12 +116,13 @@ export interface DeepCodeAPI {
       effort?: string;
     }) => Promise<{ turnId: string }>;
     abort: (args: { turnId: string }) => Promise<boolean>;
-    /** Resolve an in-flight permission_request event. `decision === 'always'`
-     *  also persists a matcher to ~/.deepcode/settings.json. The thread and
-     *  turn must be the ones that asked. */
+    /** Resolve an in-flight permission_request event. `always` stores `rule` for
+     *  this project; it must be the one the request offered, or the call is only
+     *  allowed once. The thread and turn must be the ones that asked. */
     approve: (args: {
       requestId: string;
       decision: 'allow' | 'deny' | 'always';
+      rule?: string;
       threadId: string;
       turnId: string;
     }) => Promise<void>;
@@ -135,7 +136,6 @@ export interface DeepCodeAPI {
     /** Agent events for every thread, each naming its own. */
     onEvent: (cb: (e: unknown) => void) => () => void;
   };
-  onUpdateDownloaded: (cb: (info: UpdateInfo) => void) => () => void;
   /** Tauri-only: open a URL in the user's default browser. */
   openUrl?: (url: string) => Promise<void>;
 }

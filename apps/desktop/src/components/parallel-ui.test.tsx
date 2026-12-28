@@ -54,6 +54,7 @@ describe('without the optional capabilities', () => {
     renderToStaticMarkup(
       <Sidebar
         projectPath="/repo"
+        onFind={nothing}
         activeSessionId={null}
         statuses={{}}
         refreshKey={0}
@@ -138,6 +139,18 @@ describe('AttentionPanel', () => {
     expect(html).toContain('>Allow</button>');
     expect(html).not.toMatch(/once|persistent rules/);
     expect(render(items)).toContain('Allow this request once.');
+  });
+
+  it('offers "always" only with the rule it stores in view', () => {
+    const withRule = (rule: string) => render([{ ...items[0]!, rule } as AttentionItem]);
+    expect(render(items)).not.toContain('Always allow');
+    const html = withRule('Bash(=pnpm test)');
+    expect(html).toContain('>Always allow</button>');
+    expect(html).toContain('<code>Bash(=pnpm test)</code> for this project.');
+    expect(html).toContain('this exact command only');
+    expect(withRule('WebFetch(domain:a.test)')).toContain('every page on this host');
+    expect(withRule('mcp__db__query')).toContain('every call of this tool, with any input');
+    expect(withRule('Edit(=a.ts)')).toContain('every change to this file');
   });
 
   it('gives each item the actions its kind allows, under names that tell them apart', () => {

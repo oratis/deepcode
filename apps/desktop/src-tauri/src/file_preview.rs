@@ -45,7 +45,10 @@ pub async fn tool_read(
         .map(|(i, line)| {
             let n = offset + i;
             let truncated = if line.chars().count() > 2000 {
-                format!("{}... [truncated]", line.chars().take(2000).collect::<String>())
+                format!(
+                    "{}... [truncated]",
+                    line.chars().take(2000).collect::<String>()
+                )
             } else {
                 line.to_string()
             };

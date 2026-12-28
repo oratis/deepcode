@@ -1,5 +1,6 @@
 // What the desktop derives from a workspace record. Pure.
 
+import { t } from './i18n.js';
 import type { WorkspaceRecord, WorkspaceStatusResult } from '@deepcode/protocol';
 import { sameProject } from './session-navigation.js';
 
@@ -76,24 +77,33 @@ export function workspaceNotice(workspace: WorkspaceRecord): WorkspaceNotice | n
   const detail = workspace.error ? ` ${workspace.error}` : '';
   switch (workspace.state) {
     case 'creating':
-      return { tone: 'info', label: 'Creating…', text: 'This workspace is still being created.' };
+      return {
+        tone: 'info',
+        label: t('Creating…'),
+        text: t('This workspace is still being created.'),
+      };
     case 'archived':
       return {
         tone: 'info',
-        label: 'Archived',
-        text: `This workspace is archived and its folder is gone. Branch ${workspace.branch} is kept.`,
+        label: t('Archived'),
+        text: t('This workspace is archived and its folder is gone. Branch {branch} is kept.', {
+          branch: workspace.branch,
+        }),
       };
     case 'missing':
       return {
         tone: 'error',
-        label: 'Folder missing',
-        text: `The folder of this workspace is gone, removed outside DeepCode.${detail}`,
+        label: t('Folder missing'),
+        text: t('The folder of this workspace is gone, removed outside DeepCode.') + detail,
       };
     case 'setup-failed':
       return {
         tone: 'error',
-        label: 'Setup failed',
-        text: `The setup script failed, so dependencies may be missing. The workspace itself is usable.${detail}`,
+        label: t('Setup failed'),
+        text:
+          t(
+            'The setup script failed, so dependencies may be missing. The workspace itself is usable.',
+          ) + detail,
       };
     case 'ready':
       break;
@@ -102,16 +112,18 @@ export function workspaceNotice(workspace: WorkspaceRecord): WorkspaceNotice | n
     case 'awaiting-trust':
       return {
         tone: 'warn',
-        label: 'Setup not approved',
-        text: 'The setup script has not been approved, so it has not run. Dependencies may be missing. To review it, run `deepcode workspace setup` in the repository folder.',
+        label: t('Setup not approved'),
+        text: t(
+          'The setup script has not been approved, so it has not run. Dependencies may be missing. To review it, run `deepcode workspace setup` in the repository folder.',
+        ),
       };
     case 'running':
-      return { tone: 'info', label: 'Setting up…', text: 'The setup script is running.' };
+      return { tone: 'info', label: t('Setting up…'), text: t('The setup script is running.') };
     case 'failed':
       return {
         tone: 'error',
-        label: 'Setup failed',
-        text: `The setup script failed, so dependencies may be missing.${detail}`,
+        label: t('Setup failed'),
+        text: t('The setup script failed, so dependencies may be missing.') + detail,
       };
     default:
       return null;
@@ -122,8 +134,8 @@ export function workspaceNotice(workspace: WorkspaceRecord): WorkspaceNotice | n
 export function workspaceProgress(status: WorkspaceStatusResult | undefined): string | null {
   if (!status) return null;
   const parts = [
-    status.dirtyFiles > 0 ? `${status.dirtyFiles} changed` : '',
-    status.ahead > 0 ? `${status.ahead} ahead` : '',
+    status.dirtyFiles > 0 ? t('{count} changed', { count: status.dirtyFiles }) : '',
+    status.ahead > 0 ? t('{count} ahead', { count: status.ahead }) : '',
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(' · ') : null;
 }
@@ -140,14 +152,14 @@ export async function untilUsable(
 ): Promise<WorkspaceRecord> {
   let workspace = created;
   for (let left = attempts; workspace.state === 'creating'; left--) {
-    if (left <= 0) throw new Error('The workspace is still being created. It will appear here.');
+    if (left <= 0) throw new Error(t('The workspace is still being created. It will appear here.'));
     await pause();
     const next = (await list()).find(({ id }) => id === created.id);
-    if (!next) throw new Error('The workspace could not be created.');
+    if (!next) throw new Error(t('The workspace could not be created.'));
     workspace = next;
   }
   if (!isUsable(workspace)) {
-    throw new Error(workspace.error ?? 'The workspace could not be created.');
+    throw new Error(workspace.error ?? t('The workspace could not be created.'));
   }
   return workspace;
 }

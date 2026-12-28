@@ -3,7 +3,10 @@
 //
 // Each function maps to a #[tauri::command] in apps/desktop/src-tauri/src/commands.rs.
 
+import { currentLanguage, t } from './i18n.js';
 import { invoke } from '@tauri-apps/api/core';
+import type { Notice } from './notices.js';
+import type { Theme } from './preferences.js';
 
 export interface AppInfo {
   version: string;
@@ -51,9 +54,26 @@ export async function appServerStatus(): Promise<AppServerStatus> {
   return invoke('app_server_status');
 }
 
-export async function credentialStatus(): Promise<{ hasKey: boolean; baseURL?: string }> {
-  const raw = (await invoke('credential_status')) as { hasKey: boolean; baseUrl?: string };
-  return { hasKey: raw.hasKey, baseURL: raw.baseUrl };
+export interface CredentialStatus {
+  /** For DeepSeek. */
+  hasKey: boolean;
+  baseURL?: string;
+  /** The other providers that have a stored key. */
+  providers: string[];
+}
+
+export async function credentialStatus(): Promise<CredentialStatus> {
+  const raw = (await invoke('credential_status')) as {
+    hasKey: boolean;
+    baseUrl?: string;
+    providers?: string[];
+  };
+  return { hasKey: raw.hasKey, baseURL: raw.baseUrl, providers: raw.providers ?? [] };
+}
+
+/** Store the key of a provider other than DeepSeek; null removes it. */
+export async function saveProviderKey(provider: string, apiKey: string | null): Promise<void> {
+  await invoke('save_provider_key', { provider, apiKey });
 }
 
 export async function saveCredentials(creds: Credentials): Promise<void> {
@@ -66,6 +86,21 @@ export async function saveCredentials(creds: Credentials): Promise<void> {
   });
 }
 
+/** The words are the backend's; see notices.rs. */
+export async function showNotice(notice: Notice | 'test'): Promise<void> {
+  await invoke('show_notice', { notice, language: currentLanguage() });
+}
+
+/** The number on the Dock icon; zero clears it. */
+export async function setWaitingCount(count: number): Promise<void> {
+  await invoke('set_waiting_count', { count });
+}
+
+/** The title bar and native dialogs. `shown` is what `theme` comes to right now. */
+export async function setWindowTheme(theme: Theme, shown: 'light' | 'dark'): Promise<void> {
+  await invoke('set_window_theme', { theme, shown });
+}
+
 export async function loadSettingsFile(): Promise<Record<string, unknown>> {
   return (await invoke('load_settings_file')) as Record<string, unknown>;
 }
@@ -76,11 +111,6 @@ export async function saveSettingsFile(value: Record<string, unknown>): Promise<
 
 export async function getSettingsPath(): Promise<string | null> {
   return (await invoke('get_settings_path')) as string | null;
-}
-
-/** Append a permissions matcher to ~/.deepcode/settings.json. Idempotent. */
-export async function appendAllowMatcher(matcher: string): Promise<void> {
-  await invoke('append_allow_matcher', { matcher });
 }
 
 export interface KeybindingsConfigOnDisk {
@@ -110,7 +140,7 @@ export async function pickFolder(): Promise<string | null> {
   const result: unknown = await open({
     multiple: false,
     directory: true,
-    title: 'Choose a project folder for DeepCode',
+    title: t('Choose a project folder for DeepCode'),
   });
   if (typeof result === 'string') return result;
   if (Array.isArray(result) && result.length > 0 && typeof result[0] === 'string') {
@@ -125,7 +155,7 @@ export async function pickFile(opts: { defaultPath?: string } = {}): Promise<str
   const result: unknown = await open({
     multiple: false,
     directory: false,
-    title: 'Attach a file',
+    title: t('Attach a file'),
     defaultPath: opts.defaultPath,
   });
   if (typeof result === 'string') return result;

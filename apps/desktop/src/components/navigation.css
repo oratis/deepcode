@@ -197,7 +197,7 @@
   gap: 6px;
   background: var(--bg-2);
   border: 1px solid var(--line);
-  border-left: 2px solid var(--warn, #e9ad57);
+  border-left: 2px solid var(--warn);
   border-radius: var(--radius-sm);
   padding: 10px;
   font-size: 11px;
@@ -539,4 +539,24 @@
   align-items: center;
   justify-content: space-between;
   padding: 10px 8px 0;
+}
+
+/* Settings → Models */
+.provider-key {
+  display: grid;
+  gap: 10px;
+}
+.provider-key-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.provider-key p {
+  margin: 0;
+  font-size: 12px;
+}
+.provider-key p[role='alert'] {
+  color: var(--error);
 }

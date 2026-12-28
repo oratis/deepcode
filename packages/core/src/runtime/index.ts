@@ -1,6 +1,7 @@
 export {
   SAFE_DEFAULT_PERMISSIONS,
   SAFE_READONLY_TOOLS,
+  effectivePermissions,
   resolveRuntimePolicy,
   type RuntimePolicyInput,
 } from './policy.js';

@@ -4,12 +4,15 @@
 // Syntax 1: subcommand match    `Tool(arg:*)`     `Bash(git diff:*)`
 // Syntax 2: prefix match        `Tool(arg *)`     `Bash(npm test *)`
 // Syntax 3: domain match        `Tool(domain:x)`  `WebFetch(domain:github.com)`
+// Syntax 4: exact match         `Tool(=arg)`      `Bash(=npm test)`
 // Bare tool:                    `Tool`            `Read` (any args allowed)
 //
 // Examples:
 //   `Bash(git diff:*)`     matches `git diff`, `git diff --stat`, `git diff src/`
 //                          does NOT match `git push`, `git pull`
 //   `Bash(npm test *)`     matches `npm test`, `npm test -- --watch`, `npm tests run`
+//   `Bash(=npm test)`      matches `npm test` and nothing else. `Bash(npm test)` is a
+//                          prefix, so it also matches `npm test; rm -rf dist`
 //   `WebFetch(domain:github.com)` matches WebFetch to github.com (subdomain not auto-included)
 //   `Read`                 matches every Read call regardless of input
 
@@ -34,7 +37,8 @@ export function evaluatePermission(
   if (!rules) return 'no-match';
   if (rules.deny?.some((p) => matchRule(p, req))) return 'deny';
   if (rules.ask?.some((p) => matchRule(p, req))) return 'ask';
-  if (rules.allow?.some((p) => matchRule(p, req))) return 'allow';
+  if ([rules.allow, rules.alwaysAllow].some((list) => list?.some((p) => matchRule(p, req))))
+    return 'allow';
   return 'no-match';
 }
 
@@ -51,12 +55,33 @@ export function matchRule(pattern: string, req: PermissionRequest): boolean {
   if (parsed.kind === 'subcommand') return matchSubcommand(parsed.spec, req.input);
   if (parsed.kind === 'prefix') return matchPrefix(parsed.spec, req.input);
   if (parsed.kind === 'domain') return matchDomain(parsed.spec, req.input);
+  if (parsed.kind === 'exact') return primaryInput(req.input) === parsed.spec;
   return false;
+}
+
+/**
+ * The narrowest rule that allows this call again, or null when there is none.
+ * For "always allow": whoever stores it has to show it first, so it never
+ * covers more than what the user is looking at.
+ */
+export function allowRuleFor({ tool, input }: PermissionRequest): string | null {
+  // Their input has no field that says what a call does, so the rule is for all.
+  if (/^mcp__[\w.-]+$/.test(tool)) return tool;
+  if (tool === 'WebFetch') {
+    if (typeof input.url !== 'string' || !URL.canParse(input.url)) return null;
+    const { hostname } = new URL(input.url);
+    return hostname ? `WebFetch(domain:${hostname})` : null;
+  }
+  const field = { Bash: 'command', Write: 'file_path', Edit: 'file_path' }[tool];
+  const subject = field && input[field];
+  // What `primaryInput` would match has to be what the rule names.
+  if (typeof subject !== 'string' || !subject || primaryInput(input) !== subject) return null;
+  return `${tool}(=${subject})`;
 }
 
 interface ParsedRule {
   tool: string;
-  kind: 'bare' | 'subcommand' | 'prefix' | 'domain';
+  kind: 'bare' | 'subcommand' | 'prefix' | 'domain' | 'exact';
   spec: string;
 }
 
@@ -65,6 +90,7 @@ interface ParsedRule {
  *
  * Cases:
  *   `Tool`              → { kind: 'bare' }
+ *   `Tool(=foo)`        → { kind: 'exact', spec: 'foo' }
  *   `Tool(domain:x)`    → { kind: 'domain', spec: 'x' }
  *   `Tool(foo:*)`       → { kind: 'subcommand', spec: 'foo' }
  *   `Tool(foo *)`       → { kind: 'prefix', spec: 'foo ' }
@@ -84,6 +110,9 @@ export function parseRule(pattern: string): ParsedRule | null {
   const tool = trimmed.slice(0, openIdx);
   const inner = trimmed.slice(openIdx + 1, -1);
 
+  // Before the others: the rest is taken as it is, wildcards included.
+  if (inner.startsWith('=')) return { tool, kind: 'exact', spec: inner.slice(1) };
+
   if (inner.startsWith('domain:')) {
     return { tool, kind: 'domain', spec: inner.slice('domain:'.length) };
   }
@@ -101,8 +130,8 @@ export function parseRule(pattern: string): ParsedRule | null {
     return { tool, kind: 'prefix', spec: inner.slice(0, -2) + ' ' };
   }
 
-  // Exact: `Tool(foo)` matches when the primary input equals foo exactly
-  return { tool, kind: 'prefix', spec: inner }; // exact-as-prefix-with-no-trailing
+  // `Tool(foo)` matches everything that starts with foo. `Tool(=foo)` is exact.
+  return { tool, kind: 'prefix', spec: inner };
 }
 
 /** Subcommand match: the FIRST space-separated token of the primary input must equal spec. */

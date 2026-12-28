@@ -7,11 +7,12 @@
 //
 // Pure: no React, no protocol calls. session-store.ts owns the collection.
 
+import { t, type Phrase } from './i18n.js';
 import { readToolLocations } from '@deepcode/core/dist/tools/presentation.js';
-import { estimateCost } from '@deepcode/core/dist/providers/pricing.js';
 import type { AttentionItem } from '@deepcode/protocol';
 import type { PendingInteraction } from './protocol-agent.js';
 import {
+  compactedNote,
   appendReasoningDelta,
   appendTextDelta,
   appendToolUse,
@@ -21,6 +22,7 @@ import {
   type Msg,
 } from './repl-stream.js';
 import type { AgentMode, Effort } from './slash-commands.js';
+import { NO_SPEND, addUsage, type Spend } from './spend.js';
 import type { TodoItem } from '../types/inspector.js';
 
 /** The renderer event bus, as the reducer reads it. */
@@ -35,7 +37,10 @@ export interface AgentEvt {
   result?: { content: string; isError?: boolean; data?: Record<string, unknown> };
   error?: string;
   stopReason?: string;
-  // usage event — emitted per provider round-trip with that turn's token counts
+  // usage event — one per request to a model
+  model?: string;
+  /** Not the conversation's own request, but a summary's or a sub-agent's. */
+  aside?: boolean;
   inputTokens?: number;
   outputTokens?: number;
   reasoningTokens?: number;
@@ -44,6 +49,7 @@ export interface AgentEvt {
   requestId?: string;
   toolName?: string;
   reason?: string;
+  rule?: string;
   // ask_user fields (AskUserQuestion tool)
   question?: string;
   options?: Array<{ label: string; description: string }>;
@@ -66,6 +72,8 @@ export interface PendingApproval extends InteractionBase {
   kind: 'approval';
   toolName: string;
   reason: string;
+  /** What "always" would store; absent when it is not on offer. */
+  rule?: string;
 }
 
 export interface PendingQuestion extends InteractionBase {
@@ -80,6 +88,11 @@ export interface PendingQuestion extends InteractionBase {
 
 export type Interaction = PendingApproval | PendingQuestion;
 
+export interface QueuedMessage {
+  readonly id: string;
+  readonly text: string;
+}
+
 export interface Conversation {
   /** Identity in the renderer. A new conversation has one before it has a thread. */
   readonly key: string;
@@ -88,16 +101,19 @@ export interface Conversation {
   readonly messages: Msg[];
   /** Unsent composer text. */
   readonly draft: string;
+  /** Sent one at a time, each when the turn before it has completed. */
+  readonly queue: readonly QueuedMessage[];
+  /** A turn failed or was stopped, or a message could not be sent: the user decides. */
+  readonly queuePaused: boolean;
   readonly busy: boolean;
   readonly activeTurnId: string | null;
   readonly cancelling: boolean;
-  readonly outcome: string;
+  readonly outcome: Phrase;
   /** Requests the turn is waiting on, oldest first. */
   readonly interactions: Interaction[];
-  /** Latest round-trip, ≈ the context footprint. */
-  readonly usage: { inputTokens: number; outputTokens: number };
-  /** Spend across every billed round-trip (¥); null once a price is unknown. */
-  readonly costYuan: number | null;
+  /** The latest request and its answer, ≈ what the context holds. */
+  readonly contextTokens: number;
+  readonly spent: Spend;
   readonly recentFiles: string[];
   readonly todos: TodoItem[];
   readonly model: string;
@@ -149,13 +165,15 @@ export function emptyConversation(key: string, cwd: string): Conversation {
     cwd,
     messages: [],
     draft: '',
+    queue: [],
+    queuePaused: false,
     busy: false,
     activeTurnId: null,
     cancelling: false,
     outcome: 'Ready',
     interactions: [],
-    usage: { inputTokens: 0, outputTokens: 0 },
-    costYuan: 0,
+    contextTokens: 0,
+    spent: NO_SPEND,
     recentFiles: [],
     todos: [],
     model: 'deepseek-chat',
@@ -211,14 +229,15 @@ export function reduceConversation(state: Conversation, event: AgentEvt): Conver
     case 'usage':
       return bill(state, event);
     case 'error':
-      return withNote(state, `✕ ${event.error ?? 'unknown error'}`, 'error');
+      return withNote(state, `✕ ${event.error ?? t('unknown error')}`, 'error');
     case 'permission_request':
       if (!event.requestId || !event.toolName) return state;
       return withInteraction(state, {
         ...interactionBase(event.requestId, event.turnId),
         kind: 'approval',
         toolName: event.toolName,
-        reason: event.reason ?? `Approve ${event.toolName}?`,
+        reason: event.reason ?? t('Approve {tool}?', { tool: event.toolName ?? '' }),
+        rule: event.rule,
       });
     case 'ask_user':
       if (!event.requestId || !event.question) return state;
@@ -231,6 +250,8 @@ export function reduceConversation(state: Conversation, event: AgentEvt): Conver
         choices: [],
         answer: '',
       });
+    case 'compaction':
+      return withNote(state, compactedNote());
     case 'review_finding':
       return { ...state, findings: withPayload(state.findings, event.payload, 'findingId') };
     case 'review_action':
@@ -253,6 +274,8 @@ function finishTurn(state: Conversation, event: AgentEvt): Conversation {
     activeTurnId: null,
     cancelling: false,
     interactions: [],
+    // What was queued counted on this turn doing its work.
+    queuePaused: state.queuePaused || (state.queue.length > 0 && event.stopReason !== 'end_turn'),
     outcome: interrupted ? 'Interrupted' : event.stopReason === 'error' ? 'Failed' : 'Completed',
     messages: finalizeStreaming(state.messages, interrupted),
     turnIds: withTurn(state.turnIds, event.turnId),
@@ -284,29 +307,19 @@ function startTool(state: Conversation, event: AgentEvt): Conversation {
 }
 
 function bill(state: Conversation, event: AgentEvt): Conversation {
-  // Emitted once per provider round-trip. The token counts arrive as top-level
-  // fields (inputTokens/outputTokens), NOT under `input` — reading the wrong
-  // field is why the ctx bar + cost were stuck at 0.
   const inputTokens = event.inputTokens ?? 0;
   const outputTokens = event.outputTokens ?? 0;
-  // estimateCost credits cheaper cache-hit input tokens (¥0.1/M vs ¥1/M) and
-  // applies the right per-model output + reasoning rates. The model is this
-  // conversation's own: another one may be running something dearer.
-  const cost = estimateCost(
-    {
-      inputTokens,
-      outputTokens,
-      reasoningTokens: event.reasoningTokens ?? 0,
-      cacheReadTokens: event.cacheReadTokens ?? 0,
-    },
-    state.model,
-  );
+  const usage = {
+    model: event.model ?? state.model,
+    inputTokens,
+    outputTokens,
+    reasoningTokens: event.reasoningTokens ?? 0,
+    cacheReadTokens: event.cacheReadTokens ?? 0,
+  };
   return {
     ...state,
-    // The latest turn's input ≈ the current context footprint: overwrite it.
-    usage: { inputTokens, outputTokens },
-    // Cost bills every turn, so it accrues across the whole conversation.
-    costYuan: state.costYuan === null || !cost.available ? null : state.costYuan + cost.totalYuan,
+    contextTokens: event.aside ? state.contextTokens : inputTokens + outputTokens,
+    spent: addUsage(state.spent, usage, new Date()),
   };
 }
 
@@ -339,7 +352,13 @@ export function withInteraction(state: Conversation, interaction: Interaction): 
 export function interactionFromPending(pending: PendingInteraction): Interaction {
   const base = interactionBase(pending.requestId, pending.turnId);
   return pending.kind === 'approval'
-    ? { ...base, kind: 'approval', toolName: pending.toolName, reason: pending.reason }
+    ? {
+        ...base,
+        kind: 'approval',
+        toolName: pending.toolName,
+        reason: pending.reason,
+        rule: pending.rule,
+      }
     : {
         ...base,
         kind: 'question',
@@ -380,9 +399,9 @@ export function conversationStatus(state: Conversation): ConversationStatus | nu
 }
 
 export function conversationActivity(state: Conversation): string {
-  if (state.cancelling) return 'Cancelling';
+  if (state.cancelling) return t('Cancelling');
   const waiting = currentInteraction(state);
-  if (waiting) return waiting.kind === 'approval' ? 'Awaiting approval' : 'Awaiting input';
-  if (state.busy) return state.activeTurnId ? 'Working' : 'Starting';
-  return state.outcome;
+  if (waiting) return waiting.kind === 'approval' ? t('Awaiting approval') : t('Awaiting input');
+  if (state.busy) return state.activeTurnId ? t('Working') : t('Starting');
+  return t(state.outcome);
 }

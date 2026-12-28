@@ -31,7 +31,7 @@ describe('REPL approval prompt', () => {
     const result = await ask('Bash', 'a');
     expect(result.decision).toBe('always');
     expect(result.question).toContain('[a]lways');
-    expect(JSON.parse(result.stored)).toMatchObject({ permissions: { allow: ['Bash'] } });
+    expect(JSON.parse(result.stored)).toMatchObject({ permissions: { alwaysAllow: ['Bash'] } });
   });
 
   it('neither offers nor stores it for a payment', async () => {

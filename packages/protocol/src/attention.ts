@@ -23,6 +23,8 @@ export type AttentionItem =
       requestId: string;
       toolName: string;
       reason: string;
+      /** As in the `approval.requested` event. */
+      rule?: string;
     })
   | (AttentionBase & {
       kind: 'question';

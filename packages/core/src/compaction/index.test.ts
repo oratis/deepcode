@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compact, shouldCompact } from './index.js';
+import { applyCompaction, compact, estimateTokens, shouldCompact } from './index.js';
 import type { StoredMessage } from '../types.js';
 import type { Provider, ProviderResult, ProviderRunOpts } from '../providers/types.js';
 
@@ -129,5 +129,58 @@ describe('shouldCompact', () => {
         threshold: 0.5,
       }),
     ).toBe(true);
+  });
+});
+
+describe('compaction boundaries', () => {
+  const call = (id: string): StoredMessage => ({
+    role: 'assistant',
+    content: [{ type: 'tool_use', id, name: 'Read', input: {} }],
+  });
+  const answer = (id: string): StoredMessage => ({
+    role: 'user',
+    content: [{ type: 'tool_result', tool_use_id: id, content: 'x' }],
+  });
+
+  it('never keeps a tool result without its call', async () => {
+    // A reminder after the results shifts where the last N messages begin.
+    const history = [msg('user', 'task')];
+    for (let i = 0; i < 8; i++) history.push(call(`c${i}`), answer(`c${i}`));
+    history.push(msg('user', '<system-reminder>'));
+    for (const keepLastMessages of [1, 2, 3, 4, 5, 6]) {
+      const { history: next } = await compact(history, {
+        provider: new MockProvider('s'),
+        keepLastMessages,
+      });
+      const calls = new Set<string>();
+      for (const block of next.flatMap((m) => m.content)) {
+        if (block.type === 'tool_use') calls.add(block.id);
+        if (block.type === 'tool_result') expect(calls).toContain(block.tool_use_id);
+      }
+    }
+  });
+
+  it('can be repeated on the full conversation', async () => {
+    const history = Array.from({ length: 20 }, (_, i) => msg('user', `m${i}`));
+    const result = await compact(history, { provider: new MockProvider('s') });
+    expect(applyCompaction(history, result.compaction!)).toEqual(result.history);
+    // Too short for it to have been this conversation: leave it whole.
+    expect(applyCompaction(history.slice(0, 3), result.compaction!)).toHaveLength(3);
+  });
+
+  it('hands an earlier summary on in full', async () => {
+    const history = Array.from({ length: 20 }, (_, i) => msg('user', `m${i}`));
+    const long = `${'detail '.repeat(200)}END`;
+    const first = await compact(history, { provider: new MockProvider(long) });
+    const provider = new MockProvider('second');
+    await compact([...first.history, ...history], { provider });
+    expect(JSON.stringify(provider.received!.messages)).toContain('END');
+  });
+
+  it('estimates by characters, Chinese ones counting double', () => {
+    const size = (text: string) =>
+      estimateTokens([msg('user', text)]) - estimateTokens([msg('user', '')]);
+    expect(size('a'.repeat(1000))).toBe(300);
+    expect(size('中'.repeat(1000))).toBe(600);
   });
 });

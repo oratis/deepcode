@@ -75,6 +75,15 @@ describe('tightenPermissions', () => {
     expect(out?.allow).toEqual(['Read']);
   });
 
+  it('narrows "always allow" rules like the others', () => {
+    const ambient = { allow: ['Read'], alwaysAllow: ['Bash(=npm test)', 'Bash(=npm publish)'] };
+    expect(tightenPermissions(ambient, { allow: ['Read', 'Bash(=npm test)'] })).toEqual({
+      allow: ['Read', 'Bash(=npm test)'],
+    });
+    expect(tightenPermissions(ambient, { allow: [] })).toEqual({ allow: [] });
+    expect(tightenPermissions(ambient, { deny: ['Write'] })?.allow).toHaveLength(3);
+  });
+
   it('keeps the ambient allows when the profile names none', () => {
     const out = tightenPermissions({ allow: ['Read'] }, { deny: ['Bash'] });
     expect(out?.allow).toEqual(['Read']);

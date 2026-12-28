@@ -212,8 +212,12 @@ test('keeps approval visible on error and waits for terminal interruption before
   await expect(page.getByRole('button', { name: 'Allow once' })).toBeDisabled();
   // Only this conversation waits; others can be started and opened meanwhile.
   await expect(page.getByRole('button', { name: /New session/ })).toBeEnabled();
-  await expect(page.getByRole('textbox', { name: 'Message DeepCode' })).toBeDisabled();
+  // What is written meanwhile waits, and a stopped turn does not set it off.
+  await page.getByRole('textbox', { name: 'Message DeepCode' }).fill('Then run the tests');
+  await expect(page.getByRole('button', { name: 'Send message' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Queue', exact: true }).click();
   await fixture(page, 'finishInterrupt');
+  await expect(page.getByRole('region', { name: 'Queued messages' })).toContainText('Paused');
   await expect(page.locator('.chat-header')).toContainText('Interrupted');
   await expect(approval).toBeHidden();
   await expect(page.locator('.tool-card')).toContainText('interrupted · result unknown');
@@ -301,6 +305,51 @@ test('shows failure tails, full tool output, and safe formatted assistant text',
   await page.getByRole('button', { name: 'Hide Bash details' }).click();
   await expect(page.locator('.tc-body')).toBeHidden();
   await expect(page.locator('.message-content pre')).toContainText('const phase = 1;');
+});
+
+test('chooses notifications and updates, and keeps the choice', async ({ page }) => {
+  const open = async () => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'This app' }).click();
+  };
+  await open();
+  await expect(page.getByRole('radio', { name: /Install automatically/ })).toBeChecked();
+  await page.getByRole('checkbox', { name: /When a turn is over/ }).uncheck();
+  await page.getByRole('radio', { name: /Only tell me/ }).check();
+  await page.getByRole('button', { name: 'Send a test notification' }).click();
+  await expect(page.getByText(/If nothing appeared/)).toBeVisible();
+  await page.getByRole('button', { name: 'Check now' }).click();
+  await expect(page.getByText('This is the latest version.')).toBeVisible();
+
+  await page.goto('/preview-app.html?update=0.7.0');
+  const banner = page.locator('.update-banner');
+  await expect(banner).toContainText('DeepCode 0.7.0 is available.');
+  await open();
+  await expect(page.getByRole('checkbox', { name: /When a turn is over/ })).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /When a session needs me/ })).toBeChecked();
+  await banner.getByRole('button', { name: 'Download and install' }).click();
+  await expect(banner).toContainText('Relaunch to use it.');
+  await expect(banner.getByRole('button', { name: 'Relaunch now' })).toBeEnabled();
+});
+
+test('stores and removes a provider key, and names the models without one', async ({ page }) => {
+  const modelList = page.getByTitle('Model', { exact: true });
+  await modelList.click();
+  await expect(page.getByText(/^glm .*No stored key/)).toBeVisible();
+  await expect(page.getByText(/^kimi .*No stored key/)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Models' }).click();
+  const glm = page.getByRole('form', { name: 'Zhipu GLM API key' });
+  await expect(glm.getByRole('button', { name: 'Save key' })).toBeDisabled();
+  await glm.getByLabel('Zhipu GLM API key', { exact: true }).fill('glm-test');
+  await glm.getByRole('button', { name: 'Save key' }).click();
+  await expect(glm.getByRole('status')).toHaveText('Saved. The next turn uses it.');
+  // Not left on screen, and never sent back.
+  await expect(glm.getByLabel('New Zhipu GLM API key')).toHaveValue('');
+  await glm.getByRole('button', { name: 'Remove key' }).click();
+  await expect(glm.getByRole('button', { name: 'Save key' })).toBeVisible();
 });
 
 test('lets settings recover from load errors and rejects non-object JSON', async ({ page }) => {

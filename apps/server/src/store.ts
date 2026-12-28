@@ -12,7 +12,7 @@ import {
 } from '@deepcode/core/sessions';
 import type { ThreadSnapshot, ThreadStore } from '@deepcode/protocol';
 
-import { historyFromThread } from './runtime-executor.js';
+import { historyFromThread, messagesOfTurn } from './runtime-executor.js';
 
 function validThreadId(threadId: string): boolean {
   // `.` and `..` are spelled entirely in characters an id may legitimately
@@ -112,8 +112,12 @@ export class CanonicalThreadStore implements ThreadStore {
   }
 
   async load(threadId: string): Promise<ThreadSnapshot | null> {
+    return this.read(threadId, false);
+  }
+
+  private async read(threadId: string, archived: boolean): Promise<ThreadSnapshot | null> {
     const projection = await this.sessions.journal(threadId).projection();
-    if (projection?.deleted || projection?.archived) return null;
+    if (projection?.deleted || (projection?.archived && !archived)) return null;
     if (projection?.thread)
       return { ...projection.thread, title: projection.meta?.title } as unknown as ThreadSnapshot;
     const session = await this.sessions.load(threadId);
@@ -152,13 +156,22 @@ export class CanonicalThreadStore implements ThreadStore {
    * touched since 0.2.0. Legacy rows are projected lazily and not written.
    */
   async list(): Promise<ThreadSnapshot[]> {
+    return this.readAll(false);
+  }
+
+  /** Those `list` gives and the archived ones. To count, not to open. */
+  async recorded(): Promise<ThreadSnapshot[]> {
+    return this.readAll(true);
+  }
+
+  private async readAll(archived: boolean): Promise<ThreadSnapshot[]> {
     const ids = new Set([
       ...(await this.snapshots.list()).map((thread) => thread.id),
       ...(await this.sessions.list()).map((meta) => meta.id),
     ]);
     const threads: ThreadSnapshot[] = [];
     for (const id of ids) {
-      const thread = await this.load(id);
+      const thread = await this.read(id, archived);
       if (thread) threads.push(thread);
     }
     return threads;
@@ -256,7 +269,7 @@ function reconcileTerminalMessages(thread: ThreadSnapshot, events: readonly Jour
         completedAt: event.timestamp,
       });
     }
-    const result = recoverToolResults(historyFromThread({ ...thread, turns: [turn] }), turnEvents);
+    const result = recoverToolResults(messagesOfTurn(turn), turnEvents);
     if (result)
       turn.items.push({
         id: `recovery-result-${turn.id}`,

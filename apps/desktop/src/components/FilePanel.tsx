@@ -4,6 +4,7 @@
 // fetching (file reads + session snapshots via Tauri). Every interaction is a
 // callback so the component is unit-testable + previewable without a backend.
 
+import { type Phrase, t } from '../lib/i18n.js';
 import type { JSX } from 'react';
 import type { DiffLine, DiffMode, FileTab, FileView } from '../types/file-panel.js';
 
@@ -23,7 +24,7 @@ interface FilePanelProps {
   onResizeStart: (e: React.MouseEvent) => void;
 }
 
-const VIEWS: { id: FileView; label: string }[] = [
+const VIEWS: { id: FileView; label: Phrase }[] = [
   { id: 'source', label: 'Source' },
   { id: 'diff', label: 'Diff' },
   { id: 'history', label: 'History' },
@@ -46,25 +47,25 @@ export function FilePanel({
 
   return (
     <aside className="file-panel" style={{ width: `${width}px` }} data-testid="file-panel">
-      <div className="fp-resize" onMouseDown={onResizeStart} title="Drag to resize" />
+      <div className="fp-resize" onMouseDown={onResizeStart} title={t('Drag to resize')} />
 
       {/* ── tab bar ─────────────────────────────────────────────── */}
       <div className="fp-tabs" role="tablist">
-        {tabs.map((t, i) => (
+        {tabs.map((tab, i) => (
           <div
-            key={t.path}
+            key={tab.path}
             className={'fp-tab' + (i === activeIndex ? ' active' : '')}
             role="tab"
             aria-selected={i === activeIndex}
-            title={t.path}
+            title={tab.path}
             onClick={() => onSelectTab(i)}
           >
-            <span className="fp-tab-name">{basename(t.path)}</span>
-            {t.unsaved && <span className="fp-tab-dot" title="Unsaved changes" />}
+            <span className="fp-tab-name">{basename(tab.path)}</span>
+            {tab.unsaved && <span className="fp-tab-dot" title={t('Unsaved changes')} />}
             <button
               type="button"
               className="fp-tab-close"
-              title="Close tab (⌘W)"
+              title={t('Close tab (⌘W)')}
               onClick={(e) => {
                 e.stopPropagation();
                 onCloseTab(i);
@@ -86,7 +87,7 @@ export function FilePanel({
               className={'fp-view-btn' + (view === v.id ? ' active' : '')}
               onClick={() => onSelectView(v.id)}
             >
-              {v.label}
+              {t(v.label)}
             </button>
           ))}
         </div>
@@ -95,14 +96,14 @@ export function FilePanel({
           <button
             type="button"
             className="fp-action"
-            title="Toggle split / inline (⌘\\)"
+            title={t('Toggle split / inline (⌘\\)')}
             onClick={onToggleDiffMode}
           >
-            {diffMode === 'split' ? '⇆ Split' : '≡ Inline'}
+            {diffMode === 'split' ? t('⇆ Split') : t('≡ Inline')}
           </button>
         )}
         {view === 'source' && (
-          <button type="button" className="fp-action" title="Edit (read-only for now)">
+          <button type="button" className="fp-action" title={t('Edit (read-only for now)')}>
             ✏
           </button>
         )}
@@ -111,7 +112,7 @@ export function FilePanel({
       {/* ── body ────────────────────────────────────────────────── */}
       <div className="fp-body">
         {!active ? (
-          <p className="fp-empty">No file open.</p>
+          <p className="fp-empty">{t('No file open.')}</p>
         ) : view === 'source' ? (
           <SourceView content={active.source} />
         ) : view === 'diff' ? (
@@ -140,7 +141,7 @@ function SourceView({ content }: { content: string }): JSX.Element {
 
 function DiffView({ lines, mode }: { lines: DiffLine[] | null; mode: DiffMode }): JSX.Element {
   if (!lines || lines.length === 0) {
-    return <p className="fp-empty">No diff — this file hasn’t been edited this session.</p>;
+    return <p className="fp-empty">{t('No diff — this file hasn’t been edited this session.')}</p>;
   }
   if (mode === 'inline') {
     return (
@@ -199,7 +200,7 @@ function HistoryView({
   onSelect: (ts: number) => void;
 }): JSX.Element {
   if (entries.length === 0) {
-    return <p className="fp-empty">No version history for this file yet.</p>;
+    return <p className="fp-empty">{t('No version history for this file yet.')}</p>;
   }
   return (
     <div className="fp-history">

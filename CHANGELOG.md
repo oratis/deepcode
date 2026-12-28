@@ -10,6 +10,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrade notes
 
 - `deepseek-v4-pro`, `deepseek-v4-flash` and `deepseek-reasoner` now think before every step, as DeepSeek intends, and may write more in one step. That takes longer and costs more than an answer without thinking. The default, `deepseek-chat`, does not think.
+- If you saved a key in the desktop app and also set one up with the CLI on macOS, the CLI has used the one in the Keychain. It still does, until you save a key in the desktop app again: from then on, the key saved last is the one used.
+- **The desktop app is now in Chinese on a Mac whose language is Chinese.** Choose English under **Settings → This app** (设置 → 本应用) if you prefer it. The theme stays dark until you choose another.
+- Costs in the desktop app can be higher than before: they now include sub-agents and the summaries of long conversations, which were left out.
+- A `Notification` hook in your settings now also runs after a turn in the desktop app, VS Code and other app-server clients, not only in the CLI. As in the CLI, the turn is not over until the hook has ended.
+
+### Added
+
+- Desktop: **Always allow** in an approval. It stores one narrow rule for this project and shows that rule before you agree: this exact command, this file, this host, or this MCP tool. It is not offered for payments, in a directory you have not trusted, or when an `ask` rule, the file contract or a hook is what asked.
+- Desktop: **Settings → Models** stores keys for Kimi and GLM, and replaces the DeepSeek key or address. Before, those two worked only with an environment variable, which an app opened from the Finder usually does not have. The model list says which models have no stored key.
+- Desktop: answers show tables, links, nested and task lists, quotes, emphasis and strikethrough, and code blocks have a copy button. Links open in your browser, only for `http` and `https`, and always name the host they lead to. Images are links; nothing is loaded.
+- Desktop: write the next messages while a turn runs. They are queued and sent one at a time, each after the turn before it has completed. When a turn fails or is stopped the queue waits for you. They do not steer the running turn, and they are gone when the app is closed.
+- Desktop: system notifications when a session needs you and when a turn is over, each with its own switch under **Settings → This app**. There is none for the conversation you are looking at, and none contains code, paths or messages. The Dock icon counts the sessions that wait for you.
+- Desktop: **Fork** in the sidebar goes on in a copy of a conversation and leaves the original as it is. Both work in the same folder.
+- Desktop: choose what updates do without being asked: install, only tell you, or nothing. **Check now** looks for one at any time.
+- Desktop: a light theme, or the one macOS is set to, under **Settings → This app**.
+- Desktop: the interface in Simplified Chinese. What the model, the tools and the app-server say is not translated.
+- Desktop: **⌘K** finds sessions, commands and settings. Sessions that wait for you come first.
+- Desktop: **Settings → General** is a form for the model, effort, approval mode, answer style, command sandbox, number of parallel turns, and hooks. Each change is saved at once and leaves the rest of the file as it is. The JSON view is still there.
+- Desktop: **Settings → Usage** adds up tokens and estimated cost by model, project and day. The inspector shows the same for the conversation, with the share that came from the cache. Turns that ran before this version, and models without a known price, are named as missing rather than counted as free.
+- Permission rules can name one exact input: `Bash(=npm test)` matches `npm test` and nothing else. `Bash(npm test)` is a prefix and also matches `npm test; rm -rf dist`.
+- App-server: `rule` in `approval.requested`, `compaction` items in a thread, `usage` in a finished turn, and the optional method `usage/summary`. See [the protocol](docs/design/app-server-v1.md).
+- `deepseek-flash` in the model lists. See [models and thinking](docs/multi-model.md#deepseek).
 
 ### Fixed
 
@@ -17,10 +39,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **DeepSeek models that think failed after their first tool call**, because the API wants their earlier thinking back and DeepCode left it out. It is sent back now.
 - `--effort` sets how long these models think, and leaves enough room for the answer: thinking counts as output.
 - Cost estimates use DeepSeek's current prices, which double on weekdays from 9 to 12 and from 14 to 18 in Beijing. `/cost` shows both totals. Thinking is no longer charged twice.
-
-### Added
-
-- `deepseek-flash` in the model lists. See [models and thinking](docs/multi-model.md#deepseek).
+- **Desktop: a key saved on the welcome screen was never used.** The app wrote it under a name that nothing else reads, so the first message failed with "No deepseek credentials". Files written by earlier versions work now too.
+- **Long sessions in the desktop app and editors stopped when they outgrew the model.** The app-server now summarizes the older part, as the CLI does, and continues from that summary in later turns. The conversation itself keeps every message.
+- Compaction could separate a tool result from its call, which providers refuse. It also shortened the summary of an earlier compaction to 500 characters.
+- A first message that is itself too long for the context left after earlier turns is now preceded by a compaction, in the CLI too.
+- **"Always" in the CLI switched off your other allow rules in that project**, because the `allow` list of a project replaces that of the user. The answers now go to a list of their own, `permissions.alwaysAllow`. Entries that earlier versions added to `.deepcode/settings.local.json` stay as they are; move them to `alwaysAllow` to get your user rules back.
+- **Desktop: saving under Settings → Permissions removed rules it does not show.** `permissions.alwaysAllow` and anything else in `permissions` is kept now.
+- Desktop: the cost of a conversation was lost when it was opened again. It is stored with each turn now.
+- What sub-agents used was missing from the totals, in the CLI too.
+- `/context` in the CLI added up every turn, so a long session seemed to need more than the model can take. It shows the latest step now.
+- Desktop: an update is no longer installed while a turn is running, and the relaunch waits for running turns too.
+- Desktop: the update bar pushed the sidebar and the conversation out of place.
+- A forked thread is titled `… (fork)`, so it can be told from its original.
+- Desktop: the app no longer asks Google for fonts, which its own content policy blocked.
 
 ## [0.6.1] — 2026-12-25
 

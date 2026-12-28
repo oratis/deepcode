@@ -12,19 +12,24 @@ src/                 renderer（React + Vite，无 Tailwind，手写设计系统
   main.tsx           入口
   App.tsx            Onboarding gate + 屏幕路由 + 更新 banner
   index.css          设计系统（tokens + 组件样式，镜像 docs/VISUAL_DESIGN.html）
-  screens/           About / MCPManager / Onboarding / Permissions /
-                     Plugins / Repl / Sessions / Settings / Skills
+  screens/           About / Desktop / MCPManager / Models / Onboarding / Permissions /
+                     Plugins / Repl / Sessions / Settings / Skills / Usage
   components/        Sidebar / InspectorRail / ToolCard / UpdateBanner …
   lib/               tauri-api（renderer↔Rust IPC 封装）· protocol-client ·
                      protocol-agent · repl-stream · updater …
                      conversation / session-store：每个线程一份会话状态
                      attention-queue / workspaces / use-host：服务端可选能力
+                     i18n / zh：界面文字。写 `t('English text')`，再到 zh.ts 加中文；
+                     缺翻译编译不过，绕开 t() 的界面文字测试不过
+                     appearance：主题；颜色都是 index.css 里的变量，深浅各一套
   preview-app.tsx    浏览器里的预览夹具（不进产物），数据见 preview-parallel.ts
 src-tauri/           Rust 主进程
   src/app_server.rs  bundled runtime 启停、stdio 与 crash event
   src/commands.rs    #[tauri::command] —— renderer 通过 invoke() 调用
   src/credentials.rs 凭据保存与无密钥状态查询
   src/settings.rs    设置持久化
+  src/notices.rs     系统通知的文字（中英文），renderer 只能指定种类和语言
+  src/appearance.rs  标题栏随主题变化
   src/file_preview.rs 只读文件预览（不包含工作区变更能力）
   src/snapshots.rs   app-server snapshot 的只读 Diff/History 投影
   src/lib.rs         Tauri builder / 插件注册

@@ -23,6 +23,16 @@ export const SAFE_DEFAULT_PERMISSIONS: Readonly<PermissionRules> = Object.freeze
   allow: [...SAFE_READONLY_TOOLS],
 });
 
+/**
+ * The configured rules, or the default when settings name none. An "always
+ * allow" answer is no such setting: it must not take the default away.
+ */
+export function effectivePermissions(configured: PermissionRules | undefined): PermissionRules {
+  const { alwaysAllow, ...rest } = configured ?? {};
+  if (configured && Object.keys(rest).length > 0) return configured;
+  return { allow: [...SAFE_READONLY_TOOLS], ...(alwaysAllow && { alwaysAllow }) };
+}
+
 export interface RuntimePolicyInput {
   mode?: Mode;
   permissions?: PermissionRules;
@@ -39,6 +49,6 @@ export function resolveRuntimePolicy(input: RuntimePolicyInput): {
 } {
   return {
     mode: input.mode ?? 'default',
-    permissions: input.permissions ?? { allow: [...SAFE_READONLY_TOOLS] },
+    permissions: effectivePermissions(input.permissions),
   };
 }

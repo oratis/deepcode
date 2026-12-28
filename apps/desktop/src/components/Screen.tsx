@@ -31,7 +31,7 @@ export function Screen({ title, subtitle, actions, children }: ScreenProps): JSX
         </span>
         {actions && <div className="right">{actions}</div>}
       </div>
-      <div className="chat-stream" style={{ paddingBlock: '20px', display: 'block' }}>
+      <div className="chat-stream" style={{ padding: '20px 24px', display: 'block' }}>
         {children}
       </div>
     </>
