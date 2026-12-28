@@ -7,7 +7,8 @@ import type { ChatCompletionMessageParam } from 'openai/resources/chat/completio
 import { streamChatCompletion, type ChatEndpoint } from './chat-completions.js';
 import type { ContentBlock, StoredMessage, ToolUseBlock } from '../types.js';
 import type { Provider, ProviderResult, ProviderRunOpts } from './types.js';
-export { DEEPSEEK_MODELS, DEFAULT_CONTEXT_WINDOW, contextWindowFor } from './model-metadata.js';
+export { DEEPSEEK_MODELS } from './model-metadata.js';
+export { DEFAULT_CONTEXT_WINDOW } from './catalog.js';
 
 export interface DeepSeekProviderOpts {
   apiKey: string;

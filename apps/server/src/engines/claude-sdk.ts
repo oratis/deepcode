@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createEngineToolRunner, type AgentEngine } from '@deepcode/core/runtime';
 import {
+  isBuiltinProvider,
   PROVIDERS,
   TokenBudget,
-  modelInfo,
   resolveProviderConnection,
   validateEndpoint,
   type DeepCodeSettings,
@@ -122,10 +122,12 @@ export class ClaudeSdkEngine implements AgentEngine {
     );
     if (connection.id === 'deepseek')
       throw new Error('Claude SDK is experimental for Kimi/GLM. Select native for DeepSeek.');
-    if (connection.profile?.baseURL && !connection.profile.anthropicURL)
+    if (!isBuiltinProvider(connection.id))
+      throw new Error(`Claude SDK does not support ${connection.id}. Select engine=native for it.`);
+    if (connection.profile.baseURL && !connection.profile.anthropicURL)
       throw new Error('A custom profile requires an explicit anthropicURL for Claude SDK.');
     const endpoint = validateEndpoint(
-      connection.profile?.anthropicURL ?? PROVIDERS[connection.id].anthropicURL!,
+      connection.profile.anthropicURL ?? PROVIDERS[connection.id].anthropicURL!,
     );
     let sdk: Sdk;
     try {
@@ -263,10 +265,7 @@ export class ClaudeSdkEngine implements AgentEngine {
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
         CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(
-          Math.min(
-            options.maxTokens ?? 8192,
-            connection.profile?.maxOutput ?? modelInfo(options.model)?.maxOutput ?? 8192,
-          ),
+          Math.min(options.maxTokens ?? 8192, connection.maxOutput),
         ),
       };
       const sdkOptions: Options = {
@@ -428,13 +427,4 @@ export class ClaudeSdkEngine implements AgentEngine {
     options.onEvent?.({ type: 'turn_complete', stopReason, message: history.at(-1) });
     return { history, turnsUsed, usage, stopReason };
   }
-}
-
-export function configuredEngine(
-  settings: DeepCodeSettings,
-  store: CredentialsStore,
-): AgentEngine | undefined {
-  if (settings.engine === undefined || settings.engine === 'native') return undefined;
-  if (settings.engine !== 'claude-sdk') throw new Error('Unknown Agent engine');
-  return new ClaudeSdkEngine({ settings, store });
 }

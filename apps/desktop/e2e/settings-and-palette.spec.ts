@@ -183,3 +183,44 @@ test.describe('language', () => {
     });
   });
 });
+
+test('a provider of your own is added, used and removed', async ({ page }) => {
+  await open(page);
+  await openSettings(page, 'Models');
+  const form = page.getByRole('form', { name: 'Add a provider' });
+  const add = form.getByRole('button', { name: 'Add' });
+  await expect(add).toBeDisabled();
+  await form.getByLabel('Name').fill('Our lab');
+  await form.getByLabel('Base URL').fill('http://lab.invalid/v1');
+  await form.getByLabel('Models').fill('coder, coder-large');
+  await form.getByLabel('API key').fill('k-test');
+  await add.click();
+  await expect(form.getByRole('alert')).toContainText('must use HTTPS');
+  await form.getByLabel('Base URL').fill('https://lab.invalid/v1');
+  await add.click();
+  await expect(form.getByRole('status')).toContainText('Our lab was added');
+  expect(await fixture(page, 'settingsFile')).toMatchObject({
+    providers: {
+      'our-lab': {
+        name: 'Our lab',
+        baseURL: 'https://lab.invalid/v1',
+        models: ['coder', 'coder-large'],
+      },
+    },
+  });
+  // The key goes to the backend, not into the settings.
+  expect(JSON.stringify(await fixture(page, 'settingsFile'))).not.toContain('k-test');
+  const card = page.getByRole('form', { name: 'Our lab API key' });
+  await expect(card.getByRole('button', { name: 'Remove key' })).toBeVisible();
+  await expect(page.locator('.provider-about').first()).toHaveText(
+    'https://lab.invalid/v1coder, coder-large',
+  );
+
+  await page.locator('.set-nav').getByRole('button', { name: 'General' }).click();
+  await page.getByLabel('Model', { exact: true }).selectOption('coder-large');
+  await page.locator('.set-nav').getByRole('button', { name: 'Models' }).click();
+  await card.getByRole('button', { name: 'Remove provider' }).click();
+  await expect(card).toHaveCount(0);
+  expect(await fixture(page, 'settingsFile')).toMatchObject({ providers: {} });
+  expect(await fixture<Record<string, unknown>>(page, 'settingsFile')).not.toHaveProperty('model');
+});

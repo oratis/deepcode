@@ -15,4 +15,4 @@ export { WorkspaceRequests, type WorkspaceService } from './workspace-requests.j
 export { capabilitiesFor } from './capabilities.js';
 export { workspacePrompt } from './workspace-tools.js';
 
-export { configuredEngine, ClaudeSdkEngine } from './engines/claude-sdk.js';
+export { ClaudeSdkEngine } from './engines/claude-sdk.js';

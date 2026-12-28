@@ -1,12 +1,25 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { RunAgentOptions, RunAgentResult } from '../agent.js';
+import { runAgent, type RunAgentOptions, type RunAgentResult } from '../agent.js';
 
 /** A user turn has exactly one loop owner. Engines share the host's policy and tools. */
 export interface AgentEngine {
   readonly name: 'native' | 'claude-sdk';
+  /** Reads what the user says while a turn runs. */
+  readonly steering?: boolean;
   run(options: RunAgentOptions): Promise<RunAgentResult>;
 }
+
+/** DeepCode's own loop, in every runtime. */
+export const NATIVE_ENGINE: AgentEngine = { name: 'native', steering: true, run: runAgent };
+
+/** The one that the settings name, of those that the program has. */
+export function chooseEngine(engines: readonly AgentEngine[], wanted = 'native'): AgentEngine {
+  const found = [NATIVE_ENGINE, ...engines].find(({ name }) => name === wanted);
+  if (!found) throw new Error(`Settings: there is no engine "${wanted}" here. Use native.`);
+  return found;
+}
+
 export async function bindSessionEngine(options: RunAgentOptions, engine: AgentEngine['name']) {
   if (!options.session) return;
   const { id, manager } = options.session;

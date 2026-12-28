@@ -13,8 +13,8 @@
 
 import { t, type Phrase } from '../lib/i18n.js';
 import { useEffect, useRef, type JSX } from 'react';
-import { contextWindowFor } from '@deepcode/core/dist/providers/model-metadata.js';
 import { modeLabel } from '../lib/choices.js';
+import { models } from '../lib/models.js';
 import { projectName } from '../lib/project.js';
 import { cachedShare, costText } from '../lib/spend.js';
 import type { InspectorData, InspectorSection } from '../types/inspector.js';
@@ -48,7 +48,7 @@ export function InspectorPanel({
 }: InspectorPanelProps): JSX.Element {
   const { contextTokens: usedTokens, spent, model, mode, recentFiles, todos } = data;
 
-  const contextWindow = contextWindowFor(model);
+  const contextWindow = models().contextWindow(model);
   const fillPct = Math.min(100, (usedTokens / contextWindow) * 100);
 
   const pending = todos.filter((t) => t.status !== 'completed').length;

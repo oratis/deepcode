@@ -13,7 +13,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { StoredMessage } from '../types.js';
-import { modelParameters } from './catalog.js';
+import { ModelCatalog } from './catalog.js';
 import { DeepSeekProvider } from './deepseek.js';
 
 async function resolveTestKey(): Promise<string | null> {
@@ -107,7 +107,7 @@ live('DeepSeekProvider — live API', () => {
             },
           ],
           messages,
-          ...modelParameters(model, 'low'),
+          ...new ModelCatalog().parameters(model, 'low'),
         });
       // An answer without thinking, as another model or a compaction leaves it.
       const history: StoredMessage[] = [

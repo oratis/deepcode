@@ -7,8 +7,16 @@ use serde_json::{Map, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Providers whose key is stored on its own. DeepSeek's is the top-level one.
-const OTHER_PROVIDERS: [&str; 2] = ["kimi", "glm"];
+/// A provider whose key is stored on its own, as `validProviderId` in the core
+/// has it. DeepSeek's key is the top-level one.
+fn is_other_provider(id: &str) -> bool {
+    id != "deepseek"
+        && (1..=32).contains(&id.len())
+        && id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
 
 /// The DeepSeek connection, as the renderer sends it.
 #[derive(Default, Deserialize)]
@@ -64,13 +72,14 @@ fn status_of(file: &File, in_keychain: impl FnOnce() -> bool) -> CredentialStatu
         base_url: text(file, "baseURL")
             .or(text(file, "base_url"))
             .map(str::to_string),
-        providers: OTHER_PROVIDERS
-            .iter()
-            .filter(|id| {
-                let entry = providers.and_then(|all| all.get(**id)?.as_object());
-                entry.is_some_and(|entry| text(entry, "apiKey").is_some())
+        providers: providers
+            .into_iter()
+            .flatten()
+            .filter(|(id, entry)| {
+                let entry = entry.as_object();
+                is_other_provider(id) && entry.is_some_and(|e| text(e, "apiKey").is_some())
             })
-            .map(|id| id.to_string())
+            .map(|(id, _)| id.clone())
             .collect(),
     }
 }
@@ -143,7 +152,7 @@ pub fn write_provider_key(provider: &str, key: Option<&str>) -> Result<(), Strin
 }
 
 fn write_provider_key_to(path: &Path, provider: &str, key: Option<&str>) -> Result<(), String> {
-    if !OTHER_PROVIDERS.contains(&provider) {
+    if !is_other_provider(provider) {
         return Err(format!("Unknown provider: {provider}"));
     }
     let key = key.map(checked_key).transpose()?;
@@ -284,7 +293,17 @@ mod contract_tests {
     #[test]
     fn refuses_unknown_providers_and_broken_keys() {
         let file = TempFile::new("refuse");
-        for provider in ["deepseek", "", "__proto__", "openai"] {
+        let long = "a".repeat(33);
+        for provider in [
+            "deepseek",
+            "",
+            "__proto__",
+            "My lab",
+            "-a",
+            "1a",
+            "a.b",
+            &long,
+        ] {
             assert!(write_provider_key_to(&file.0, provider, Some("k")).is_err());
         }
         for key in ["", "  ", "a b", "a\nb", "a\u{0}b"] {
@@ -333,6 +352,18 @@ mod contract_tests {
             serde_json::to_value(status).unwrap(),
             serde_json::json!({ "hasKey": true, "baseUrl": "https://h/v1", "providers": ["glm"] })
         );
+    }
+
+    #[test]
+    fn keeps_the_key_of_a_provider_of_the_user() {
+        let file = TempFile::new("own");
+        write_provider_key_to(&file.0, "our-lab2", Some("k")).unwrap();
+        let mut stored = read_from(&file.0).unwrap();
+        assert_eq!(status_of(&stored, || false).providers, ["our-lab2"]);
+        // Written by hand, and of no use to anybody.
+        stored["providers"]["Not a name"] = serde_json::json!({ "apiKey": "k" });
+        stored["providers"]["empty"] = serde_json::json!({ "apiKey": " " });
+        assert_eq!(status_of(&stored, || false).providers, ["our-lab2"]);
     }
 
     #[test]

@@ -2,37 +2,24 @@ import type { DeepCodeSettings } from '../config/types.js';
 import { CredentialsStore, resolveCredentials } from '../credentials/index.js';
 import { DeepSeekProvider } from './deepseek.js';
 import {
+  isBuiltinProvider,
+  isLoopback,
+  ModelCatalog,
   PROVIDERS,
-  providerForModel,
+  providerErrors,
+  validateEndpoint,
   validModelId,
-  modelParameters,
-  modelInfo,
-  type ProviderId,
 } from './catalog.js';
 import type { Provider, ProviderRunOpts } from './types.js';
 import type { Effort } from '../types.js';
 
 export function defaultModel(settings: DeepCodeSettings): string {
-  const id = settings.provider ?? 'deepseek';
-  if (!Object.hasOwn(PROVIDERS, id)) throw new Error('Unknown provider');
-  return settings.model ?? settings.providers?.[id]?.model ?? PROVIDERS[id].model;
+  const { defaultModel, provider } = new ModelCatalog(settings);
+  if (!defaultModel) throw new Error(unknown(provider));
+  return defaultModel;
 }
-export function validateEndpoint(value: string): string {
-  const url = new URL(value);
-  if (
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    (url.protocol !== 'https:' &&
-      !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
-  ) {
-    throw new Error(
-      'Provider endpoint must use HTTPS (HTTP is allowed only on loopback), without credentials, query or fragment',
-    );
-  }
-  return value.replace(/\/$/, '');
-}
+const unknown = (id: string): string =>
+  `Unknown provider "${id}". Describe it in settings.providers.${id}, with a baseURL and a model.`;
 export interface ConnectionOptions {
   settings: DeepCodeSettings;
   store: CredentialsStore;
@@ -45,62 +32,68 @@ export async function resolveProviderConnection(
 ) {
   if (!validModelId(model)) throw new Error('Invalid model ID');
   const { settings, store, env } = options;
-  const id: ProviderId = providerForModel(model, settings.provider);
-  if (!Object.hasOwn(PROVIDERS, id)) throw new Error('Unknown provider');
-  const profile = settings.providers?.[id];
-  const apiKeyEnv = profile?.apiKeyEnv ?? PROVIDERS[id].apiKeyEnv;
-  if (!/^[A-Z_][A-Z0-9_]*$/.test(apiKeyEnv))
+  const catalog = new ModelCatalog(settings);
+  const id = catalog.providerOf(model);
+  const preset = isBuiltinProvider(id) ? PROVIDERS[id] : undefined;
+  const profile = catalog.profile(id);
+  if (!preset && !profile.baseURL) throw new Error(unknown(id));
+  const apiKeyEnv = profile.apiKeyEnv ?? preset?.apiKeyEnv;
+  if (apiKeyEnv !== undefined && !/^[A-Z_][A-Z0-9_]*$/.test(apiKeyEnv))
     throw new Error('Invalid API key environment variable name');
-  for (const limit of [profile?.contextWindow, profile?.maxOutput]) {
-    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
+  for (const limit of [catalog.contextWindow(model), catalog.maxOutput(model)]) {
+    if (!Number.isSafeInteger(limit) || limit < 1)
       throw new Error('Model limits must be positive integers');
   }
-  const credentials = await resolveCredentials({
-    store,
-    env,
-    apiKeyEnv,
-    useStore: id === 'deepseek',
-    apiKeyHelper: id === 'deepseek' ? settings.apiKeyHelper : undefined,
-    signal,
-  });
+  // Without a name for the variable there is none to read, least of all DeepSeek's.
+  const credentials = apiKeyEnv
+    ? await resolveCredentials({
+        store,
+        env,
+        apiKeyEnv,
+        useStore: id === 'deepseek',
+        apiKeyHelper: id === 'deepseek' ? settings.apiKeyHelper : undefined,
+        signal,
+      })
+    : {};
+  const baseURL = validateEndpoint(
+    profile.baseURL ??
+      (id === 'deepseek' ? (credentials.baseURL ?? settings.baseURL) : undefined) ??
+      preset!.baseURL,
+  );
   const apiKey =
     credentials.apiKey ||
     credentials.authToken ||
-    (id === 'deepseek' ? undefined : await store.loadProviderKey(id));
-  if (!apiKey)
+    (id === 'deepseek' ? undefined : await store.loadProviderKey(id)) ||
+    // A server on this computer rarely has one, and does not look at this.
+    (!preset && !apiKeyEnv && isLoopback(baseURL) ? 'none' : undefined);
+  if (!apiKey) {
+    const saved =
+      id === 'deepseek'
+        ? 'run deepcode to onboard'
+        : 'save a key in the desktop app under Settings → Models';
     throw new Error(
-      `No ${id} credentials. Set ${apiKeyEnv} or ${
-        id === 'deepseek'
-          ? 'run deepcode to onboard'
-          : 'save a key in the desktop app under Settings → Models'
-      }.`,
+      `No ${id} credentials. Set ${apiKeyEnv ?? `providers.${id}.apiKeyEnv in the settings`} or ${saved}.`,
     );
-  const baseURL = validateEndpoint(
-    profile?.baseURL ??
-      (id === 'deepseek' ? (credentials.baseURL ?? settings.baseURL) : undefined) ??
-      PROVIDERS[id].baseURL,
-  );
-  return { id, model, apiKey, baseURL, profile };
+  }
+  return { id, model, apiKey, baseURL, profile, maxOutput: catalog.maxOutput(model) };
 }
 
 /** Resolves every call independently: switching models never reuses another provider's key. */
 export class ConfiguredProvider implements Provider {
   readonly name = 'configured';
   readonly defaultModel: string;
+  readonly catalog: ModelCatalog;
   constructor(private readonly options: ConnectionOptions & { fetch?: typeof globalThis.fetch }) {
+    const [wrong] = providerErrors(options.settings as Record<string, unknown>);
+    if (wrong) throw new Error(wrong);
     this.defaultModel = defaultModel(options.settings);
+    this.catalog = new ModelCatalog(options.settings);
   }
   parameters(model: string, effort?: Effort) {
-    const id = providerForModel(model, this.options.settings.provider);
-    return modelParameters(model, effort, this.options.settings.providers?.[id], id);
+    return this.catalog.parameters(model, effort);
   }
   contextWindow(model: string) {
-    const id = providerForModel(model, this.options.settings.provider);
-    return (
-      this.options.settings.providers?.[id]?.contextWindow ??
-      modelInfo(model)?.contextWindow ??
-      32_000
-    );
+    return this.catalog.contextWindow(model);
   }
   async runTurn(opts: ProviderRunOpts) {
     const connection = await resolveProviderConnection(this.options, opts.model, opts.signal);
@@ -110,7 +103,7 @@ export class ConfiguredProvider implements Provider {
         apiKey: connection.apiKey,
         baseURL: connection.baseURL,
         provider: connection.id,
-        maxOutput: connection.profile?.maxOutput,
+        maxOutput: connection.maxOutput,
         fetch,
         // The provider's own timer would run on while a person is being asked.
         timeout: payments && 2 ** 31 - 1,

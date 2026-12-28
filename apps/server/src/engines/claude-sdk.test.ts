@@ -18,10 +18,11 @@ import {
   HookDispatcher,
   type StoredMessage,
 } from '@deepcode/core';
+import { chooseEngine, NATIVE_ENGINE } from '@deepcode/core/runtime';
 import { CredentialsStore } from '@deepcode/core/credentials';
 import { recoverToolResults } from '@deepcode/core/sessions';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ClaudeSdkEngine, configuredEngine } from './claude-sdk.js';
+import { ClaudeSdkEngine } from './claude-sdk.js';
 
 describe('Claude SDK engine boundary', () => {
   let cwd: string;
@@ -130,8 +131,11 @@ describe('Claude SDK engine boundary', () => {
     systemReminders: false,
   };
   it('keeps native as the explicit rollback and never loads SDK by default', () => {
-    expect(configuredEngine({}, store)).toBeUndefined();
-    expect(configuredEngine({ engine: 'native' }, store)).toBeUndefined();
+    const engines = [engine()];
+    expect(chooseEngine(engines)).toBe(NATIVE_ENGINE);
+    expect(chooseEngine(engines, 'native')).toBe(NATIVE_ENGINE);
+    expect(chooseEngine(engines, 'claude-sdk')).toBe(engines[0]);
+    expect(() => chooseEngine([], 'claude-sdk')).toThrow('no engine "claude-sdk" here');
   });
   it.each(['setup', 'close'] as const)('cleans up when SDK %s fails', async (stage) => {
     failSetup = stage === 'setup';

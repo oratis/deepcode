@@ -3,9 +3,11 @@
 
 import { describe, expect, it } from 'vitest';
 import type { StoredMessage } from '../types.js';
-import { DEEPSEEK_EFFORT_PARAMS, modelParameters } from './catalog.js';
+import { DEEPSEEK_EFFORT_PARAMS, ModelCatalog } from './catalog.js';
 import { DeepSeekProvider } from './deepseek.js';
 import type { ProviderRunOpts } from './types.js';
+
+const catalog = new ModelCatalog();
 
 type Body = Record<string, unknown> & { messages: Array<Record<string, unknown>> };
 
@@ -61,7 +63,7 @@ describe('a request to DeepSeek', () => {
     ['deepseek-flash', 'deepseek-flash'],
     ['deepseek-v4-pro', 'deepseek-v4-pro'],
   ])('sends %s as %s with thinking', async (model, sent) => {
-    const body = await bodyOf({ model, ...modelParameters(model, 'max') });
+    const body = await bodyOf({ model, ...catalog.parameters(model, 'max') });
     expect(body).toMatchObject({
       model: sent,
       thinking: { type: 'enabled' },
@@ -133,21 +135,24 @@ describe('a request to another server', () => {
   );
 });
 
-describe('modelParameters', () => {
+describe('the parameters of a model', () => {
   it('gives a thinking model its own limits and effort', () => {
-    expect(modelParameters('deepseek-flash', 'medium')).toEqual({
+    expect(catalog.parameters('deepseek-flash', 'medium')).toEqual({
       maxTokens: 32_768,
       reasoning: 'high',
     });
-    expect(modelParameters('deepseek-v4-pro', 'low').reasoning).toBe('low');
-    expect(modelParameters('deepseek-reasoner', 'max').maxTokens).toBe(65_536);
-    expect(modelParameters('deepseek-flash', 'max', { maxOutput: 8192 }).maxTokens).toBe(8192);
+    expect(catalog.parameters('deepseek-v4-pro', 'low').reasoning).toBe('low');
+    expect(catalog.parameters('deepseek-reasoner', 'max').maxTokens).toBe(65_536);
+    expect(
+      new ModelCatalog({ providers: { deepseek: { maxOutput: 8192 } } }).parameters(
+        'deepseek-flash',
+        'max',
+      ).maxTokens,
+    ).toBe(8192);
   });
 
   it('leaves the default model and unknown ones as they were', () => {
     for (const model of ['deepseek-chat', 'my-own'])
-      expect(modelParameters(model, 'high', undefined, 'deepseek')).toEqual(
-        DEEPSEEK_EFFORT_PARAMS.high,
-      );
+      expect(catalog.parameters(model, 'high')).toEqual(DEEPSEEK_EFFORT_PARAMS.high);
   });
 });

@@ -13,7 +13,6 @@ export {
   DEEPSEEK_MODELS,
   DEFAULT_CONTEXT_WINDOW,
   EFFORT_PARAMS,
-  contextWindowFor,
 } from './deepseek.js';
 export type { DeepSeekProviderOpts } from './deepseek.js';
 export { estimateCost } from './pricing.js';

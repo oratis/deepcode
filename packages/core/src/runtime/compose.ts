@@ -45,7 +45,7 @@ import {
 import { BUILTIN_TOOLS, ToolRegistry, type ToolHandler } from '../tools/index.js';
 import type { Effort, Mode } from '../types.js';
 import type { RuntimeDiagnostic } from './diagnostic.js';
-import type { AgentEngine } from './engine.js';
+import { chooseEngine, type AgentEngine } from './engine.js';
 import { RuntimeHost } from './host.js';
 import { RuntimeMcp } from './mcp.js';
 import { ToolExecutionBinding } from './tool-execution.js';
@@ -65,8 +65,8 @@ export interface RuntimeOptions {
   /** From `loadWorkspaceConfig`. */
   config: WorkspaceConfig;
   provider: Provider;
-  /** Default: DeepCode's own loop. */
-  engine?: AgentEngine;
+  /** What the program has besides DeepCode's own loop. The settings name the one to use. */
+  engines?: readonly AgentEngine[];
   mode: Mode;
   /** Default: those of the settings. */
   permissions?: PermissionRules;
@@ -187,6 +187,7 @@ export async function openRuntime(options: RuntimeOptions): Promise<Runtime> {
     cwd,
   );
 
+  const engine = chooseEngine(options.engines ?? [], settings.engine);
   const parts = [
     part('extensions', [], async () => {
       const none = { dirs: [], mcpServers: {}, run: false };
@@ -315,7 +316,7 @@ export async function openRuntime(options: RuntimeOptions): Promise<Runtime> {
           ],
           profileStateDirectory: join(data, 'runtime-generations'),
           toolExecutionBinding: binding,
-          engine: options.engine,
+          engine,
           provider: options.provider,
           mode: options.mode,
           permissions: options.permissions ?? settings.permissions,

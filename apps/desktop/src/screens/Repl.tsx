@@ -15,7 +15,6 @@ import {
   type KeyBinding,
   type VimMode,
 } from '@deepcode/core/dist/keybindings/vim.js';
-import { contextWindowFor } from '@deepcode/core/dist/providers/model-metadata.js';
 import type { WorkspaceRecord } from '@deepcode/protocol';
 import { getWorkspaceDiff } from '../lib/protocol-agent.js';
 import { IconBranch } from '../components/icons.js';
@@ -53,6 +52,7 @@ import { useConversation } from '../lib/use-sessions.js';
 import { useShells } from '../lib/use-host.js';
 import { isUsable, workspaceNotice } from '../lib/workspaces.js';
 import { effortOptions, modeLabel, modeOptions, modelOptions } from '../lib/choices.js';
+import { models } from '../lib/models.js';
 import { cachedShare, costText } from '../lib/spend.js';
 import { lastAssistantIndex, type Msg } from '../lib/repl-stream.js';
 import {
@@ -179,7 +179,7 @@ export function ReplScreen({
           ...((EFFORTS as string[]).includes(s.effortLevel ?? '')
             ? { effort: s.effortLevel as Effort }
             : {}),
-          ...(s.model ? { model: s.model } : {}),
+          ...(models().defaultModel ? { model: models().defaultModel } : {}),
           ...((MODES as string[]).includes(defaultMode ?? '')
             ? { mode: defaultMode as AgentMode }
             : {}),
@@ -384,7 +384,7 @@ export function ReplScreen({
         return;
       }
       case 'context': {
-        const window = contextWindowFor(model);
+        const window = models().contextWindow(model);
         const used = contextTokens;
         const pct = window > 0 ? Math.round((used / window) * 100) : 0;
         say(
@@ -494,7 +494,7 @@ export function ReplScreen({
   const activeAssistantIdx = lastAssistantIndex(messages);
 
   // ── Context bar fill ──
-  const contextWindow = contextWindowFor(model);
+  const contextWindow = models().contextWindow(model);
   const usedTokens = contextTokens;
   const fillPct = Math.min(100, (usedTokens / contextWindow) * 100);
 

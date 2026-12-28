@@ -4,7 +4,7 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { configuredEngine } from '@deepcode/app-server';
+import { ClaudeSdkEngine } from '@deepcode/app-server';
 import {
   BUILTIN_TOOLS,
   ConfiguredProvider,
@@ -89,7 +89,7 @@ export async function configureRuntime(flags: RuntimeFlags, profileId: RuntimePr
     const { allowedTools, disallowedTools } = flags;
     const runtime = await openRuntime({
       ...{ cwd, home, config, provider, mode, limits, promptEnd, ...more },
-      engine: configuredEngine(settings, store),
+      engines: [new ClaudeSdkEngine({ settings, store })],
       sandbox: flags.sandbox,
       prompt: flags.systemPromptOverride,
       tools: allowedTools && BUILTIN_TOOLS.filter(({ name }) => allowedTools.includes(name)),

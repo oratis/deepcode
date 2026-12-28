@@ -1,5 +1,6 @@
 import { t, type Phrase } from './i18n.js';
-import { MODEL_CATALOG, validModelId } from '@deepcode/core/dist/providers/catalog.js';
+import { models } from './models.js';
+import { validModelId } from '@deepcode/core/dist/providers/catalog.js';
 // Slash commands the desktop can actually serve.
 //
 // The CLI's 38 commands run against a SessionContext full of node:fs, a
@@ -26,7 +27,6 @@ export interface SlashCommand {
   summary: Phrase;
 }
 
-export const MODELS = MODEL_CATALOG.map((model) => model.id);
 export const MODES: AgentMode[] = [
   'default',
   'acceptEdits',
@@ -126,7 +126,11 @@ export function parseSlash(input: string): SlashAction | null {
         ? { kind: 'set-model', value: arg }
         : {
             kind: 'error',
-            message: t('Usage: {usage}', { usage: `/model ${MODELS.join(' | ')}` }),
+            message: t('Usage: {usage}', {
+              usage: `/model ${models()
+                .models.map(({ id }) => id)
+                .join(' | ')}`,
+            }),
           };
     case '/mode':
       return (MODES as string[]).includes(arg)

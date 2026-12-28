@@ -22,7 +22,7 @@ import {
 } from '@deepcode/core/runtime';
 import { SessionManager } from '@deepcode/core/sessions';
 
-import { configuredEngine } from './engines/claude-sdk.js';
+import { ClaudeSdkEngine } from './engines/claude-sdk.js';
 import { RuntimeHostExecutor } from './runtime-executor.js';
 import { withWorkspaceVariables, workspacePrompt } from './workspace-tools.js';
 
@@ -84,7 +84,7 @@ export function createDefaultTurnExecutor(
         : BUILTIN_TOOLS;
       const runtime = await openRuntime({
         ...{ cwd, directory: home, config, provider },
-        engine: configuredEngine(settings, store),
+        engines: [new ClaudeSdkEngine({ settings, store })],
         mode: context.modeExplicit ? mode : (settings.permissions?.defaultMode ?? mode),
         tools:
           context.reviewAction?.kind === 'revert' ? [...tools, RestoreReviewActionTool] : tools,

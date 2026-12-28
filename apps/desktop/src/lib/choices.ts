@@ -1,9 +1,10 @@
 // Models, efforts and modes as the composer and the settings offer them.
 // Functions, because the words depend on the language of the moment.
 
-import { MODEL_CATALOG, modelParameters } from '@deepcode/core/dist/providers/catalog.js';
+import { isBuiltinProvider, isLoopback } from '@deepcode/core/dist/providers/catalog.js';
 import type { DropdownOption } from '../components/Dropdown.js';
 import { t } from './i18n.js';
+import { models } from './models.js';
 import type { AgentMode, Effort } from './slash-commands.js';
 import type { CredentialStatus } from './tauri-api.js';
 
@@ -19,7 +20,7 @@ export function effortLabels(): Record<Effort, string> {
 
 export function effortOptions(model: string): DropdownOption<Effort>[] {
   return Object.entries(effortLabels()).map(([value, label]) => {
-    const { maxTokens } = modelParameters(model, value as Effort);
+    const { maxTokens } = models().parameters(model, value as Effort);
     return {
       value: value as Effort,
       label,
@@ -34,16 +35,29 @@ export function effortOptions(model: string): DropdownOption<Effort>[] {
 /** Says which models have no stored key. One from the environment may still work. */
 export function modelOptions(status: CredentialStatus | null): DropdownOption<string>[] {
   const stored = status && new Set([...status.providers, ...(status.hasKey ? ['deepseek'] : [])]);
-  return MODEL_CATALOG.map(({ id, provider, reasoning, contextWindow }) => ({
+  const catalog = models();
+  return catalog.models.map(({ id, provider, reasoning, contextWindow }) => ({
     value: id,
     label: id,
     meta: `${Math.round(contextWindow / 1000)}k`,
     description: [
-      provider,
-      reasoning ? t('Thinks first') : t('Answers at once'),
-      ...(stored && !stored.has(provider) ? [t('No stored key (Settings → Models)')] : []),
+      isBuiltinProvider(provider) ? provider : catalog.nameOf(provider),
+      // Of their own models only the user knows.
+      ...(isBuiltinProvider(provider)
+        ? [reasoning ? t('Thinks first') : t('Answers at once')]
+        : []),
+      ...(stored && !stored.has(provider) && needsKey(provider)
+        ? [t('No stored key (Settings → Models)')]
+        : []),
     ].join(' · '),
   }));
+}
+
+/** A server on this computer usually works without one. */
+export function needsKey(provider: string): boolean {
+  if (isBuiltinProvider(provider)) return true;
+  const { baseURL, apiKeyEnv } = models().profile(provider);
+  return !!apiKeyEnv || !baseURL || !isLoopback(baseURL);
 }
 
 export function modeOptions(): DropdownOption<AgentMode>[] {

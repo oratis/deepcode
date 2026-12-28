@@ -2,13 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { AppBootstrap } from './bootstrap.js';
 import type { RuntimeProfileId, ProfileLayer } from './profile.js';
 import { ToolExecutionService, type ToolExecutionBinding } from './tool-execution.js';
-import { bindSessionEngine, type AgentEngine } from './engine.js';
-import {
-  runAgent,
-  type ApprovalCallback,
-  type RunAgentOptions,
-  type RunAgentResult,
-} from '../agent.js';
+import { bindSessionEngine, NATIVE_ENGINE, type AgentEngine } from './engine.js';
+import { type ApprovalCallback, type RunAgentOptions, type RunAgentResult } from '../agent.js';
 import { limitErrors, type TurnLimits } from '../budget.js';
 import type {
   AutoModeConfig,
@@ -107,6 +102,7 @@ export class RuntimeHost {
   readonly bootstrap: AppBootstrap;
   readonly mode: Mode;
   readonly permissions: PermissionRules;
+  private readonly engine: AgentEngine;
   /** Populated on first run; per-cwd because a turn may name its own. */
   private readonly contracts = new Map<string, LoadedFileContract>();
   private readonly ledgers = new Map<string, LedgerSink>();
@@ -128,6 +124,7 @@ export class RuntimeHost {
     };
     const policy = resolveRuntimePolicy(this.options);
     this.mode = policy.mode;
+    this.engine = options.engine ?? NATIVE_ENGINE;
     this.permissions = policy.permissions;
   }
 
@@ -270,7 +267,7 @@ export class RuntimeHost {
       {
         type: 'model.selected',
         turnId: session.turnId,
-        payload: { model: turn.model, engine: this.options.engine?.name ?? 'native' },
+        payload: { model: turn.model, engine: this.engine.name },
       },
     ]);
     try {
@@ -310,19 +307,13 @@ export class RuntimeHost {
       payments: this.options.payments,
       limits: this.options.limits,
     };
-    await bindSessionEngine(options, this.options.engine?.name ?? 'native');
-    if (this.options.engine) options.inbox?.close();
+    await bindSessionEngine(options, this.engine.name);
+    if (!this.engine.steering) options.inbox?.close();
     const execution = new ToolExecutionService(options);
     const unbind = this.options.toolExecutionBinding?.bind(execution);
     try {
       return await execution.withScope(() =>
-        this.options.engine
-          ? this.options.engine.run({
-              ...options,
-              signal: execution.signal,
-              toolExecution: execution,
-            })
-          : runAgent({ ...options, signal: execution.signal, toolExecution: execution }),
+        this.engine.run({ ...options, signal: execution.signal, toolExecution: execution }),
       );
     } finally {
       unbind?.();

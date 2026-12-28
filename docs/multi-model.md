@@ -66,7 +66,36 @@ deepcode --model glm-4.7 -p "概括这个项目" --mode plan
 
 不同区域、国际端点或 Coding Plan 必须显式配置该产品对应的 URL 和密钥环境变量名，不能混用套餐凭证。OpenAI 与 Anthropic 端点分别配置，不自动改写 URL。端点须 HTTPS；仅本机 loopback 测试可 HTTP。不可信项目的 `engine/provider/providers/model/baseURL` 会被 trust gate 移除，保留用户级配置。
 
-桌面、VS Code/LSP 的 app-server 使用同一后端 resolver。桌面模型菜单读取共享预设，也允许 `/model` 输入自定义 ID；自定义 profile 的 UI 上下文标签暂不反映后端覆盖值。从访达启动的桌面应用通常没有 shell 的环境变量，请用 Settings → Models。密钥交给 Rust 后端写入，renderer 之后只能知道“有没有”，读不回内容。
+桌面、VS Code/LSP 的 app-server 使用同一后端 resolver。桌面模型菜单、上下文比例与后端使用同一份目录，包括 `providers` 里的覆盖值；也允许用 `/model` 输入其他 ID。从访达启动的桌面应用通常没有 shell 的环境变量，请用 Settings → Models。密钥交给 Rust 后端写入，renderer 之后只能知道“有没有”，读不回内容。
+
+## 自己的服务商
+
+任何兼容 OpenAI Chat Completions 的服务都可以加进来，例如公司网关、OpenRouter，或本机的 Ollama、LM Studio。桌面端在 Settings → Models 里填写；也可以写进用户设置：
+
+```json
+{
+  "providers": {
+    "ollama": {
+      "name": "Ollama",
+      "baseURL": "http://localhost:11434/v1",
+      "models": ["qwen3-coder"]
+    },
+    "gateway": {
+      "baseURL": "https://llm.example.com/v1",
+      "apiKeyEnv": "GATEWAY_API_KEY",
+      "contextWindow": 128000,
+      "models": ["team-coder", { "id": "kimi-k2.5", "contextWindow": 256000, "maxOutput": 16384 }]
+    }
+  }
+}
+```
+
+- 名称用小写字母、数字和连字符。`models` 或 `model` 至少写一个。
+- 列在某个服务商下的模型就向它要，不看前缀：上例中的 `kimi-k2.5` 会发给公司网关。没有列出的名称仍按前缀和顶层 `provider` 决定。
+- 密钥取自 `apiKeyEnv` 指定的环境变量，或桌面端为它保存的密钥，绝不使用 DeepSeek 的。本机地址可以没有密钥。其他地址必须是 HTTPS。
+- 没有写明时，上下文按 32,000、每次输出按 8,192 计算。请按模型的实际能力填写 `contextWindow` 和 `maxOutput`，否则长对话会过早压缩。
+- 请求只带公认的字段。模型必须支持工具调用；效果取决于模型，DeepCode 没有逐一验证。
+- `/model` 列出所有服务商的模型，费用显示为不可估算。
 
 ## Claude Agent SDK 实验引擎
 

@@ -546,6 +546,10 @@
   display: grid;
   gap: 10px;
 }
+p.provider-about {
+  margin: 0 0 10px;
+  font-size: 12px;
+}
 .provider-key-actions {
   display: flex;
   flex-wrap: wrap;

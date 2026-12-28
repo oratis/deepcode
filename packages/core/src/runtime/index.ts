@@ -20,7 +20,7 @@ export {
 } from './capabilities.js';
 
 export { createEngineToolRunner } from './tool-runner.js';
-export type { AgentEngine } from './engine.js';
+export { NATIVE_ENGINE, chooseEngine, type AgentEngine } from './engine.js';
 
 export {
   ToolExecutionService,
