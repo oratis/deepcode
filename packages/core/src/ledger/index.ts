@@ -49,8 +49,14 @@ export interface LedgerRecord {
   tool?: string;
   /** What the run was trying to achieve — the user's request, abridged. */
   intent?: string;
-  /** Workspace-relative paths. Empty when the effect cannot be pinned to files. */
+  /** Workspace-relative paths of the files that changed. */
   paths: string[];
+  /** How many there were, if `paths` doesn't have room for all. */
+  pathCount?: number;
+  /** Names the snapshots that undo this record. Absent on older ones. */
+  change?: string;
+  /** Why it isn't known what a command changed. */
+  unknown?: string;
   /**
    * Workspace-relative paths this turn read before making this change.
    *
@@ -155,6 +161,7 @@ export class FileLedger implements LedgerSink {
     let line = JSON.stringify(full);
     if (Buffer.byteLength(line) > MAX_LINE_BYTES) {
       // Prefer a shorter honest record over a dropped one.
+      if (full.paths.length > 20) full.pathCount = full.paths.length;
       full.paths = full.paths.slice(0, 20);
       full.summary = truncate(full.summary, 200);
       line = JSON.stringify(full);
@@ -272,7 +279,12 @@ export function renderLedgerMarkdown(kind: LedgerKind, records: LedgerRecord[]):
     lines.push('');
     lines.push(`- **actor**: ${r.actor}${r.tool ? ` (${r.tool})` : ''}`);
     if (r.intent) lines.push(`- **intent**: ${r.intent}`);
-    if (r.paths.length > 0) lines.push(`- **paths**: ${r.paths.map((p) => `\`${p}\``).join(', ')}`);
+    if (r.paths.length > 0) {
+      const more = (r.pathCount ?? 0) - r.paths.length;
+      const paths = r.paths.map((p) => `\`${p}\``).join(', ');
+      lines.push(`- **paths**: ${paths}${more > 0 ? ` and ${more} more` : ''}`);
+    }
+    if (r.unknown) lines.push(`- **not known what changed**: ${r.unknown}`);
     lines.push(`- **summary**: ${r.summary}`);
     if (r.rollbackHint) {
       const hint = r.rollbackHint;

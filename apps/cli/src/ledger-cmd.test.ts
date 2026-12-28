@@ -1,4 +1,10 @@
-import { FileLedger, captureSnapshot } from '@deepcode/core';
+import {
+  FileLedger,
+  SessionManager,
+  ToolExecutionService,
+  ToolRegistry,
+  readProjectLedger,
+} from '@deepcode/core';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -134,40 +140,38 @@ describe('deepcode ledger rollback', () => {
   let home: string;
   let sessionsRoot: string;
   let ledger: FileLedger;
-  const sessionId = 'thread-cli';
+  let sessionId: string | undefined;
 
   beforeEach(async () => {
+    sessionId = undefined;
     cwd = await mkdtemp(join(tmpdir(), 'dc-rb-cwd-'));
     home = await mkdtemp(join(tmpdir(), 'dc-rb-home-'));
     sessionsRoot = await mkdtemp(join(tmpdir(), 'dc-rb-sessions-'));
     ledger = new FileLedger({ cwd, home });
   });
   afterEach(async () => {
-    for (const dir of [cwd, home, sessionsRoot]) await rm(dir, { recursive: true, force: true });
+    for (const dir of [cwd, home, sessionsRoot, `${sessionsRoot}-v2`])
+      await rm(dir, { recursive: true, force: true });
   });
 
-  /** A recorded edit with a real snapshot behind it. */
-  async function recordedEdit(): Promise<{ id: string; file: string }> {
+  /**
+   * An edit by the Write tool, recorded the way every host does it. The command
+   * once looked for the snapshots where no session puts them any more.
+   */
+  async function recordedEdit(content = 'changed\n'): Promise<{ id: string; file: string }> {
     const file = join(cwd, 'a.ts');
-    await writeFile(file, 'original\n');
-    await captureSnapshot({
-      sessionsRoot,
-      sessionId,
-      cwd,
-      filePath: file,
-      reason: 'pre-Edit',
-      seq: 1,
+    if (!sessionId) await writeFile(file, 'original\n');
+    const manager = new SessionManager({ root: sessionsRoot });
+    sessionId ??= (await manager.create(cwd)).id;
+    const tools = new ToolExecutionService({
+      tools: new ToolRegistry(),
+      ...{ cwd, ledger, mode: 'bypassPermissions' },
+      session: { manager, id: sessionId },
     });
-    await writeFile(file, 'changed\n');
-    const written = await ledger.append('changes', {
-      actor: 'agent',
-      tool: 'Edit',
-      threadId: sessionId,
-      paths: ['a.ts'],
-      summary: 'edited a.ts',
-      rollbackHint: { kind: 'snapshot', ref: '1' },
-    });
-    return { id: written!.id, file };
+    await tools.run('Read', { file_path: file }, 'read');
+    await tools.run('Write', { file_path: file, content }, 'write');
+    await tools.close();
+    return { id: (await readProjectLedger(cwd, 'changes', home)).at(-1)!.id, file };
   }
 
   it('restores the file and records the rollback on the governance timeline', async () => {
@@ -187,6 +191,40 @@ describe('deepcode ledger rollback', () => {
     const out2 = capture();
     await runLedgerCommand(['list', '--kind', 'governance'], { cwd, home, output: out2.stream });
     expect(out2.text()).toContain('rolled back');
+
+    // And one that can't be undone is half of one.
+    const [undo] = await readProjectLedger(cwd, 'governance', home);
+    const confirm = async () => 'accept' as const;
+    const deps = { cwd, home, sessionsRoot, output: capture().stream, confirm };
+    expect(await runLedgerCommand(['rollback', undo!.id], deps)).toBe(0);
+    expect(await readFile(file, 'utf8')).toBe('changed\n');
+  });
+
+  it('leaves a file alone that was changed since, and says which', async () => {
+    const { id, file } = await recordedEdit();
+    await writeFile(file, 'by hand\n');
+    const err = capture();
+    const confirm = async () => 'accept' as const;
+    const deps = { cwd, home, sessionsRoot, errOutput: err.stream, confirm };
+    expect(await runLedgerCommand(['rollback', id], deps)).toBe(1);
+    expect(err.text()).toContain('a.ts: it has changed since');
+    expect(await readFile(file, 'utf8')).toBe('by hand\n');
+  });
+
+  it('undoes later changes too with --and-later, and knows no other flags', async () => {
+    const { id, file } = await recordedEdit();
+    await recordedEdit('changed again\n');
+    const err = capture();
+    const deps = {
+      ...{ cwd, home, sessionsRoot, output: capture().stream, errOutput: err.stream },
+      confirm: async () => 'accept' as const,
+    };
+    expect(await runLedgerCommand(['rollback', id], deps)).toBe(1);
+    expect(err.text()).toContain('DeepCode changed it again later');
+    expect(await runLedgerCommand(['rollback', id, '--force'], deps)).toBe(2);
+    expect(await readFile(file, 'utf8')).toBe('changed again\n');
+    expect(await runLedgerCommand(['rollback', id, '--and-later'], deps)).toBe(0);
+    expect(await readFile(file, 'utf8')).toBe('original\n');
   });
 
   it('changes nothing when the user declines', async () => {
@@ -216,7 +254,7 @@ describe('deepcode ledger rollback', () => {
         return 'reject';
       },
     });
-    expect(shown).toContain('snapshot');
+    expect(shown).toContain('compared with what DeepCode left there');
     expect(shown).toContain('a.ts');
   });
 

@@ -12,7 +12,9 @@
 | H02     | 原型已完成；本机打包与性能门禁通过 | 官方 Cordis 4.1.0、最小 kernel、生命周期测试、browser/CJS/sidecar/VSIX 原型                   |
 | H03     | 已实现统一准入与 profile 基线      | 真实入口接入 AppBootstrap、固定安全根、严格 schema、只收紧 patch、空闲重载及 last-good 检查点 |
 | H04     | 已实现 journal 与兼容适配基线      | v2 单写、双读、跨进程租约、durable 边界、只读导入、故障恢复与桌面数据接口                     |
-| H05–H14 | 待推进                             | 领域插件迁移、完整 context/request、jobs、客户端与默认 backend 切换继续按方案验收             |
+| H05–H07 | 待推进                             | 领域插件迁移、完整 context/request 继续按方案验收                                             |
+| H08     | 部分实现：变更账本与冲突安全回滚   | 命令和子代理的改动逐文件记录，回滚不覆盖他人修改；jobs、预算和 scheduler 防护待推进           |
+| H09–H14 | 待推进                             | 客户端与默认 backend 切换继续按方案验收                                                       |
 
 H01/H02 的 Linux 内核测试与 Linux 打包结果待 CI；CI 已添加同一原型门禁。本机为 macOS arm64，未启动 Docker daemon，也没有把 Linux 参数构造当作内核隔离实测。没有修改 Rust、用户会话文件或执行真实模型付费请求。
 
@@ -39,7 +41,7 @@ H01/H02 的 Linux 内核测试与 Linux 打包结果待 CI；CI 已添加同一�
 - `ToolExecutionBinding` 没有启动期/turn 间隙权限；每次 RPC 使用实际 turn 的 mode、contract、sandbox、signal。并发 turn 无法从旧 RPC 协议识别所属会话时，拒绝歧义请求，不猜测权限所有者。session-aware RPC 在后续 profile/extension 工作包补齐。
 - native、SDK、CLI/server 插件桥和 `mcp serve` 使用同一拒绝/执行/结算实现。subagent 也经 `runAgent` 创建同类服务，继承父级工具上限、模式、contract、审批、sandbox、deadline、spill 与 ledger。
 - 审批取消后，即使 UI 迟到返回 allow，也不能开始写入。工具超时先 abort，再最多等待 2 秒清理；不响应取消的可信进程内 handler 会使 scope 返回 `cleanup_incomplete` 并永久撤销，不能报告成功或继续执行。JavaScript 本身不能强制杀死任意进程内代码。
-- snapshots/spill/ledger 使用该入口实际提供的 session/store/sink。没有 session 的 MCP 或 subagent 不伪造持久会话/rollback 引用；独立 subagent/job 会话归属仍属于 H04/H08。既有 ledger 写失败的 best-effort 语义尚未升级为 durable journal。
+- snapshots/spill/ledger 使用该入口实际提供的 session/store/sink。没有 session 的 MCP 不伪造持久会话/rollback 引用；subagent 的改动记到启动它的会话（见文末 H08），独立 job 的会话归属仍属于 H08。既有 ledger 写失败的 best-effort 语义尚未升级为 durable journal。
 - hook MCP 使用 active scope，不保留上一 turn 的权限。递归 hook/tool 调用有拒绝路径，避免等待自己的串行队列。
 
 ### 插件进程与兼容变化
@@ -244,3 +246,20 @@ v0.5.1 独立复核无 P1/P2；Node 22 本机全仓 **2017 passed / 23 skipped**
 最终本地产物已通过新公钥验签、旧公钥拒绝、归档篡改拒绝、签名篡改拒绝；更新 tar 解包后 App 版本/内嵌公钥、签名、公证票据、Gatekeeper 和真实 native 审批/取消/恢复均通过。Mac App 与 DMG 均获 Apple Accepted。桌面端 158 项测试通过，其中新增 3 项更新就绪回归；另有实际脚本的 AppleDouble 归档回归，确保票据文件保留且不生成 `._` 条目。证据见 [v0.5.3 验证记录](research/harness-v053-validation.json)。
 
 独立 agent 对最终发行资产的 10 项只读复验全部通过，并确认 DMG 内 app 与更新 tar 解包后的 app 逐文件哈希完全一致。
+
+## H08（部分）：变更账本与冲突安全回滚（2026-12-26）
+
+决策见 [ADR 0008](adr/0008-exact-change-records.md)，用法见 [变更账本](change-ledger.md)。
+
+H08 的四项验收证据里，这次只完成最后一项：
+
+| 验收项            | 状态                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| 冲突安全回滚      | 已实现。单次调用、若干轮、某一点之后的全部，都逐文件比较后才写；有冲突默认什么也不做 |
+| 跨 turn shell     | 待推进。shell 里每条命令的改动已经记录，进程本身仍不跨进程重启                       |
+| 父子取消与预算    | 待推进。子代理的改动已归到父会话                                                     |
+| 双 scheduler 防护 | 待推进                                                                               |
+
+同时修复了 0.6.1 的两个缺陷：命令前的 Git 检查点会在沙箱外运行仓库配置的程序；`deepcode ledger rollback` 找不到新会话的快照。
+
+桌面端的回退随后完成：协议方法 `rewind/plan|apply|undo`，以及每条消息上的“回退”按钮和 `/rewind`。决策见 [ADR 0009](adr/0009-desktop-rewind.md)。VS Code 里没有入口。

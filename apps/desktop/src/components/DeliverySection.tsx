@@ -4,7 +4,7 @@
 // Nothing here happens without a form that shows exactly what is about to
 // happen, and the request says the same as the form did.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react';
+import { useState, useSyncExternalStore, type JSX } from 'react';
 import type {
   ChangesGitHubResult,
   ChangesRemote,
@@ -17,6 +17,7 @@ import { reasonOf } from '../lib/errors.js';
 import { t, type Phrase } from '../lib/i18n.js';
 import { checkMessage } from '../lib/review-comments.js';
 import { openUrl } from '../lib/tauri-api.js';
+import { ActionForm } from './ActionForm.js';
 
 interface DeliverySectionProps {
   delivery: Delivery;
@@ -247,74 +248,6 @@ export function DeliverySection({
 }
 
 const PULL_REQUEST = { open: 'open', closed: 'closed', merged: 'merged' } as const;
-
-/** The frame of all three: runs `action` once, and says why it did not work. */
-function ActionForm({
-  label,
-  submit,
-  working,
-  disabled,
-  action,
-  onClose,
-  children,
-}: {
-  label: string;
-  submit: string;
-  working: string;
-  disabled: boolean;
-  action: () => Promise<void>;
-  onClose: () => void;
-  children: ReactNode;
-}): JSX.Element {
-  const [running, setRunning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const shown = useRef(true);
-  useEffect(() => {
-    shown.current = true;
-    return () => {
-      shown.current = false;
-    };
-  }, []);
-  async function run(): Promise<void> {
-    setRunning(true);
-    setError(null);
-    try {
-      await action();
-    } catch (cause) {
-      if (shown.current) setError(reasonOf(cause));
-    } finally {
-      if (shown.current) setRunning(false);
-    }
-  }
-  return (
-    <form
-      className="ch-form"
-      aria-label={label}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!running && !disabled) void run();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.nativeEvent.isComposing && !running) onClose();
-      }}
-    >
-      <fieldset disabled={running}>{children}</fieldset>
-      {error && (
-        <p className="ch-note error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="ch-actions">
-        <button type="submit" className="ch-btn primary" disabled={running || disabled}>
-          {running ? working : submit}
-        </button>
-        <button type="button" className="ch-btn" disabled={running} onClick={onClose}>
-          {t('Cancel')}
-        </button>
-      </div>
-    </form>
-  );
-}
 
 function CommitForm({
   status,

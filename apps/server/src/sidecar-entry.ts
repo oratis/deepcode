@@ -4,6 +4,7 @@ import { ChangeManager, runtimePayments, WorkspaceManager } from '@deepcode/core
 
 import { AttentionQueue } from './attention.js';
 import { ChangeRequests } from './change-requests.js';
+import { RewindRequests } from './rewind-requests.js';
 import { runAppServer } from './run.js';
 import { usageSummary } from './usage-summary.js';
 import { WorkspaceRequests } from './workspace-requests.js';
@@ -18,6 +19,7 @@ runAppServer({
   forceFileCredentials: true,
   workspaces: new WorkspaceRequests(new WorkspaceManager(home)),
   changes: new ChangeRequests(new ChangeManager(home)),
+  rewind: RewindRequests,
   attention: AttentionQueue,
   usage: usageSummary,
   payments: runtimePayments,

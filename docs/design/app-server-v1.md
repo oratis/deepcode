@@ -62,6 +62,9 @@ by expecting partial deltas to replay.
 | `changes/github`       | `threadId`, `remote`            | the branch's pull request, where one can go, and its checks         |
 | `changes/pull-request` | see below                       | number and address of the new pull request                          |
 | `changes/check-log`    | see below                       | the part of a check's output that says why it failed                |
+| `rewind/plan`          | `threadId`, `turnId`            | what going back to before that turn would change                    |
+| `rewind/apply`         | see below                       | the shorter thread and the files that were put back                 |
+| `rewind/undo`          | see below                       | the thread as it was, or the files that are in the way              |
 
 `turn/start` returns before model work finishes. The server emits transient deltas while the turn
 runs, then persists new provider-history messages as completed items before emitting exactly one
@@ -100,6 +103,29 @@ parameter for that. `refused` in `changes/status` says beforehand what will not 
 `skippedHooks` names the hooks a user might expect to run. See
 [ADR 0007](../adr/0007-review-and-delivery.md) and the
 [security model](../security-model.md#commits-pushes-and-pull-requests).
+
+### Going back to before a message
+
+`rewind/*` takes the turn of a message and all later ones out of a thread, puts the files back as they
+were before that turn, or both. `initialize` declares `rewind` only when the host passed the feature
+in; today that is the desktop app. As with `changes/*`, no tool of the agent leads here, and a client
+must show the plan and ask the user first.
+
+`rewind/plan` answers with `turns`, `files` (each with an `action`, and a `conflict` if it will be left
+as it is), `conversation: false` if another engine keeps the history, and what stays: `gaps`, `moved`
+and `inherited`. `rewind/apply` takes `threadId`, `turnId`, `turns` and `files`. `turns` is all turns of
+the plan, or empty to leave the conversation alone; `files` is all files without a conflict, or empty
+to leave the files alone. If either is no longer what the plan would say, nothing is done.
+
+Afterwards the thread carries `rewound`, which names the rewind by its time `at`, and `removedTurns`:
+the turns that were taken out, without their items. Count them for usage and don't show them.
+`rewind/undo` takes `threadId`, `at` and `skipConflicts`, and works until another turn is added. If
+files changed in the meantime it does nothing and answers with `conflicts`, unless `skipConflicts` is
+true.
+
+All three are refused while a turn runs in the thread. Files are also left alone while one runs for
+another thread in the same folder, or in one above or below it. See
+[ADR 0009](../adr/0009-desktop-rewind.md).
 
 ### Workspaces and the needs-me queue
 
@@ -158,7 +184,9 @@ reserved metadata.
 `review/revert` resolves only a completed Apply action. Its turn exposes only the
 `RestoreReviewAction` mutation tool; unadvertised Edit/Write/Bash calls are rejected by the agent
 loop even if a provider attempts them. Snapshot pairs carry the source turn id, and restoration is
-an all-files compare-and-swap against the Apply post-images before any pre-image is written.
+an all-files compare-and-swap against the Apply post-images before any pre-image is written. Files
+that the turn changed with commands are restored as well. If it isn't known what a command changed,
+nothing is restored ([ADR 0008](../adr/0008-exact-change-records.md)).
 
 ## Storage and security
 

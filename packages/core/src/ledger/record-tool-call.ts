@@ -6,6 +6,7 @@
 // running a turn.
 
 import { normalizeContractPath } from '../config/file-contract.js';
+import type { RecordedChange } from '../changes/recorder.js';
 import type { LedgerKind, NewLedgerRecord, RollbackHint } from './index.js';
 
 /**
@@ -20,10 +21,11 @@ const RECORDABLE: Record<string, { field?: string; kind: LedgerKind }> = {
   Write: { field: 'file_path', kind: 'changes' },
   Edit: { field: 'file_path', kind: 'changes' },
   NotebookEdit: { field: 'notebook_path', kind: 'changes' },
-  // Bash has no declarable path. It is still recorded, because "the agent ran
-  // this command" is exactly what someone auditing a run needs to see; the
-  // pre-Bash git checkpoint is what makes it reversible.
+  // A command declares no path; which files it changed is found out by looking.
+  // It is recorded even if that was none, because "the agent ran this command" is
+  // exactly what someone auditing a run needs to see.
   Bash: { kind: 'changes' },
+  ShellRun: { kind: 'changes' },
 };
 
 /**
@@ -58,8 +60,8 @@ export interface ToolCallRecordInput {
   threadId?: string;
   turnId?: string;
   actor?: string;
-  /** Snapshot/checkpoint sequence captured before the call, if any. */
-  snapshotSeq?: number;
+  /** What the call changed, if that was recorded. */
+  change?: RecordedChange;
   /**
    * Absolute paths this turn read before this call. Normalized and deduped
    * here; the caller only has to observe.
@@ -67,14 +69,13 @@ export interface ToolCallRecordInput {
   readPaths?: string[];
 }
 
-/** Build the record for a completed tool call, or null if the tool isn't recordable. */
-export function buildToolCallRecord(input: ToolCallRecordInput): NewLedgerRecord | null {
-  const spec = RECORDABLE[input.tool];
-  if (!spec) return null;
-
-  const paths: string[] = [];
-  if (spec.field) {
-    const raw = input.input[spec.field];
+/** Build the record for a tool call. The caller decides whether it belongs in the ledger. */
+export function buildToolCallRecord(input: ToolCallRecordInput): NewLedgerRecord {
+  const { change } = input;
+  const field = RECORDABLE[input.tool]?.field;
+  const paths = (change?.paths ?? []).map((path) => normalizeContractPath(input.cwd, path) ?? path);
+  if (field && !paths.length) {
+    const raw = input.input[field];
     if (typeof raw === 'string' && raw) {
       // Workspace-relative so a ledger stays readable after the repo moves.
       paths.push(normalizeContractPath(input.cwd, raw) ?? raw);
@@ -102,12 +103,14 @@ export function buildToolCallRecord(input: ToolCallRecordInput): NewLedgerRecord
     paths,
     ...(derivedFrom.length > 0 ? { derivedFrom } : {}),
     summary: summarize(input.tool, input.input, paths),
-    ...(rollbackFor(input) ? { rollbackHint: rollbackFor(input)! } : {}),
+    ...(change?.paths.length ? { change: change.id } : {}),
+    ...(change?.unknown !== undefined ? { unknown: change.unknown } : {}),
+    ...(change && rollbackFor(change)),
   };
 }
 
 function summarize(tool: string, args: Record<string, unknown>, paths: string[]): string {
-  if (tool === 'Bash') {
+  if (tool === 'Bash' || tool === 'ShellRun') {
     const command = typeof args.command === 'string' ? args.command : '(no command)';
     return `ran: ${command}`;
   }
@@ -121,22 +124,22 @@ function summarize(tool: string, args: Record<string, unknown>, paths: string[])
     const mode = typeof args.edit_mode === 'string' ? args.edit_mode : 'replace';
     return `${mode} notebook cell in ${target}`;
   }
-  return `${tool} on ${target}`;
+  return `${tool} changed ${paths.length === 1 ? target : `${paths.length} files`}`;
 }
 
 /**
  * How to undo this call.
  *
- * Snapshots and git checkpoints are already taken around mutating calls; the
- * ledger only makes them addressable and pairs them with intent. Without a
- * sequence number there is nothing honest to point at, so the record carries no
- * hint rather than a guess.
+ * Without recorded changes there is nothing honest to point at, so the record
+ * carries no hint rather than a guess.
  */
-function rollbackFor(input: ToolCallRecordInput): RollbackHint | undefined {
-  if (input.snapshotSeq === undefined) return undefined;
+function rollbackFor({ seq, paths }: RecordedChange): { rollbackHint?: RollbackHint } {
+  if (seq === undefined || !paths.length) return {};
   return {
-    kind: input.tool === 'Bash' ? 'git' : 'snapshot',
-    ref: String(input.snapshotSeq),
-    command: `deepcode ledger rollback <id>`,
+    rollbackHint: {
+      kind: 'snapshot',
+      ref: String(seq),
+      command: `deepcode ledger rollback <id>`,
+    },
   };
 }

@@ -9,6 +9,7 @@ import type {
   Provider,
   SessionManager,
   SessionMeta,
+  Snapshot,
   StoredMessage,
   ShellRegistry,
   TaskManager,
@@ -30,8 +31,8 @@ import {
   type Effort,
 } from '@deepcode/core';
 import { execFile } from 'node:child_process';
-import { readFile, stat } from 'node:fs/promises';
-import { isAbsolute, resolve } from 'node:path';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -695,51 +696,54 @@ export const PluginsCommand: SlashCommand = {
 export const RewindCommand: SlashCommand = {
   name: '/rewind',
   description:
-    'List file snapshots and roll back (5 ops): /rewind [<seq> code|conversation|both|summarize-from|summarize-up-to]',
+    'Go back to before a change: /rewind [<seq> code|file|conversation|both|summarize-from|summarize-up-to] [--skip-conflicts]',
   async run(args, ctx) {
-    const { listSnapshots, restoreSnapshot, compact } = await import('@deepcode/core');
-    const sessionsRoot = ctx.sessions.resourceRoot;
-    const snaps = await listSnapshots({ sessionsRoot, sessionId: ctx.sessionId });
+    const { compact } = await import('@deepcode/core');
+    const snaps = await ctx.sessions.snapshots(ctx.sessionId);
 
     if (snaps.length === 0) {
       return [
         'No snapshots in this session yet.',
-        'Snapshots are captured automatically before Edit / Write (per file) and Bash (git checkpoint) tool calls.',
+        'Snapshots are captured automatically around every change to a file, by an edit or a command.',
       ];
     }
 
-    // No args → list snapshots in reverse chrono so the latest is at top.
+    // No args → list changes in reverse chrono so the latest is at top.
     if (args.length === 0) {
-      const lines = [`Snapshots (${snaps.length}):`, ''];
-      const top = [...snaps].reverse().slice(0, 20);
-      for (const s of top) {
-        const when = s.capturedAt.slice(11, 19); // HH:MM:SS
-        const file = trimMiddle(s.filePath, 50);
-        lines.push(`  #${String(s.seq).padStart(3)}  ${when}  ${s.reason.padEnd(10)} ${file}`);
-      }
-      if (snaps.length > 20) lines.push(`  ... and ${snaps.length - 20} older`);
+      const real = await realpath(ctx.cwd).catch(() => ctx.cwd);
+      const changes = listChanges(snaps, [ctx.cwd, real]);
+      const lines = [`Changes (${changes.length}):`, ''];
+      lines.push(...changes.slice(-20).reverse());
+      if (changes.length > 20) lines.push(`  ... and ${changes.length - 20} older`);
       lines.push('');
-      lines.push('Rewind: /rewind <seq> <action>');
+      lines.push('Rewind to before a change: /rewind <seq> <action>');
       lines.push('Actions:');
-      lines.push('  code             — restore the file from this snapshot');
-      lines.push('  conversation     — trim history to before this snapshot');
+      lines.push('  code             — undo this change to the files, and every later one');
+      lines.push('  file             — the same, but only for the file of this change');
+      lines.push('  conversation     — trim history to before this change');
       lines.push('  both             — code + conversation');
       lines.push('  summarize-from   — keep history up to here; summarize the rest');
       lines.push('  summarize-up-to  — summarize history up to here; keep the rest');
+      lines.push(
+        'Files that you changed since are never overwritten. If there are any, nothing is',
+      );
+      lines.push('undone, unless you add --skip-conflicts to leave out just those.');
       return lines;
     }
 
-    const seqArg = Number.parseInt(args[0] ?? '', 10);
+    const skipConflicts = args.includes('--skip-conflicts');
+    const [seqText = '', actionText = 'code'] = args.filter((arg) => arg !== '--skip-conflicts');
+    const seqArg = Number.parseInt(seqText, 10);
     if (!Number.isFinite(seqArg)) {
-      return [`Bad seq "${args[0]}". Run /rewind to list snapshots.`];
+      return [`Bad seq "${seqText}". Run /rewind to list the changes.`];
     }
     const target = snaps.find((s) => s.seq === seqArg);
     if (!target) {
-      return [`No snapshot with seq #${seqArg}. Valid: ${snaps.map((s) => s.seq).join(', ')}`];
+      return [`No snapshot with seq #${seqArg}. Run /rewind to list the changes.`];
     }
 
-    const action = (args[1] ?? 'code').toLowerCase();
-    if (ctx.settings.engine === 'claude-sdk' && action !== 'code')
+    const action = actionText.toLowerCase();
+    if (ctx.settings.engine === 'claude-sdk' && action !== 'code' && action !== 'file')
       return [
         'Claude SDK owns its conversation history. Use /clear to start a new session; file-only rewind remains available.',
       ];
@@ -747,10 +751,12 @@ export const RewindCommand: SlashCommand = {
     const currentHistory = ctx.history ?? [];
 
     switch (action) {
-      case 'code': {
-        const restored = await restoreSnapshot(target);
-        return [restoreCodeMessage(target, restored)];
-      }
+      case 'code':
+        return (await rewindFiles(ctx, target.seq, { skipConflicts })).lines;
+      case 'file':
+        if (target.kind === 'command' || target.kind === 'git')
+          return [`#${target.seq} is a command. Use \`code\` to undo what it changed.`];
+        return (await rewindFiles(ctx, target.seq, { skipConflicts, file: target.filePath })).lines;
       case 'conversation': {
         const kept = trimHistoryBefore(currentHistory, cutoffMs);
         ctx.newHistory = kept;
@@ -759,11 +765,13 @@ export const RewindCommand: SlashCommand = {
         ];
       }
       case 'both': {
-        const restored = await restoreSnapshot(target);
+        const files = await rewindFiles(ctx, target.seq, { skipConflicts });
+        // Half of it would leave the conversation and the files telling different stories.
+        if (!files.done) return [...files.lines, 'The conversation was left as it is, too.'];
         const kept = trimHistoryBefore(currentHistory, cutoffMs);
         ctx.newHistory = kept;
         return [
-          restoreCodeMessage(target, restored),
+          ...files.lines,
           `✓ Rewound conversation (kept ${kept.length} of ${currentHistory.length} messages).`,
         ];
       }
@@ -808,7 +816,7 @@ export const RewindCommand: SlashCommand = {
       default:
         return [
           `Unknown action "${action}".`,
-          'Valid: code | conversation | both | summarize-from | summarize-up-to',
+          'Valid: code | file | conversation | both | summarize-from | summarize-up-to',
         ];
     }
   },
@@ -828,7 +836,27 @@ function trimHistoryBefore(history: StoredMessage[], cutoffMs: number): StoredMe
       out.push(msg);
     }
   }
-  return out;
+  return withoutOpenCalls(out);
+}
+
+/**
+ * A change is recorded in the middle of a step: the model has asked for the tool,
+ * and its result is cut away. Providers refuse a conversation that ends like this.
+ */
+function withoutOpenCalls(history: StoredMessage[]): StoredMessage[] {
+  const answered = new Set(
+    history.flatMap(({ content }) =>
+      content.flatMap((block) => (block.type === 'tool_result' ? [block.tool_use_id] : [])),
+    ),
+  );
+  const last = history.at(-1);
+  if (last?.role !== 'assistant') return history;
+  const content = last.content.filter(
+    (block) => block.type !== 'tool_use' || answered.has(block.id),
+  );
+  if (content.length === last.content.length) return history;
+  const said = content.some((block) => block.type === 'text' || block.type === 'tool_use');
+  return [...history.slice(0, -1), ...(said ? [{ ...last, content }] : [])];
 }
 
 function trimMiddle(s: string, maxLen: number): string {
@@ -837,20 +865,89 @@ function trimMiddle(s: string, maxLen: number): string {
   return s.slice(0, keep) + '…' + s.slice(s.length - keep);
 }
 
-/** Human-readable result line for a `/rewind … code` restore. */
-function restoreCodeMessage(
-  target: { kind?: string; filePath: string; seq: number },
-  restored: string[],
-): string {
-  if (target.kind === 'git') {
-    if (restored.length === 0) {
-      return `✓ Checkpoint #${target.seq}: nothing to revert (no tracked changes since).`;
+/** One line per change, oldest first, each with the number to go back to. */
+function listChanges(snaps: Snapshot[], folders: string[]): string[] {
+  const inCwd = (path: string) =>
+    folders
+      .map((folder) => relative(folder, path))
+      .find((from) => from && !from.startsWith('..') && !isAbsolute(from)) ?? path;
+  const filesOf = new Map<string, string[]>();
+  for (const { change, kind, reason, filePath } of snaps)
+    if (change && !kind && reason.startsWith('pre-'))
+      filesOf.set(change, [...(filesOf.get(change) ?? []), inCwd(filePath)]);
+  const listed = new Set<string>();
+  return snaps.flatMap((s) => {
+    const { change, kind } = s;
+    if (s.reason.startsWith('post-') || (change && listed.has(change))) return [];
+    if (change) listed.add(change);
+    let what: string;
+    if (kind === 'git') what = '(a checkpoint of an older version; it can no longer be restored)';
+    else if (s.unknown !== undefined) what = `(not known what changed: ${s.unknown})`;
+    else {
+      const files = change ? (filesOf.get(change) ?? []) : [inCwd(s.filePath)];
+      const shown = files.slice(0, 3).map((file) => trimMiddle(file, 50));
+      what = files.length ? shown.join(', ') : '(no files)';
+      if (files.length > 3) what += ` and ${files.length - 3} more`;
     }
-    const shown = restored.slice(0, 4).join(', ');
-    const more = restored.length > 4 ? ` (+${restored.length - 4} more)` : '';
-    return `✓ Reverted ${restored.length} file(s) to git checkpoint #${target.seq}: ${shown}${more}`;
-  }
-  return `✓ Restored ${target.filePath} from snapshot #${target.seq}`;
+    const when = s.capturedAt.slice(11, 19); // HH:MM:SS
+    return [`  #${String(s.seq).padStart(3)}  ${when}  ${s.reason.slice(4).padEnd(10)} ${what}`];
+  });
+}
+
+/** Undo what this session did to the files since a snapshot. */
+async function rewindFiles(
+  ctx: SessionContext,
+  seq: number,
+  { skipConflicts, file }: { skipConflicts: boolean; file?: string },
+): Promise<{ done: boolean; lines: string[] }> {
+  const { planRollbackOf } = await import('@deepcode/core');
+  const plan = await planRollbackOf({
+    manager: ctx.sessions,
+    sessionId: ctx.sessionId,
+    cwd: ctx.cwd,
+    select: { since: seq },
+    ...(file && { file }),
+  });
+  const conflicts = plan.files.filter(({ conflict }) => conflict !== undefined);
+  const left = conflicts.map(({ path, conflict }) => `  ${path}: ${conflict}`);
+  const notes: string[] = [];
+  if (plan.gaps.length)
+    notes.push(
+      `It isn't known what ${plan.gaps.length} of the commands changed (${plan.gaps[0]}). That is not undone.`,
+    );
+  if (plan.moved)
+    notes.push('A command also made a commit or changed the branch. That is not undone.');
+  if (conflicts.length && !skipConflicts)
+    return {
+      done: false,
+      lines: [
+        `Nothing was undone. ${conflicts.length} of ${plan.files.length} file(s) can't be put back:`,
+        ...left,
+        `To undo the rest, run /rewind ${seq} ${file ? 'file' : 'code'} --skip-conflicts`,
+      ],
+    };
+  if (conflicts.length === plan.files.length)
+    return {
+      done: !conflicts.length,
+      lines: [
+        ...(conflicts.length
+          ? ['Nothing was undone:', ...left]
+          : [`✓ The files are already as they were before #${seq}.`]),
+        ...notes,
+      ],
+    };
+  const { files, seq: undo } = await plan.apply({ skipConflicts });
+  const shown = files.slice(0, 4).join(', ');
+  const more = files.length > 4 ? ` (+${files.length - 4} more)` : '';
+  return {
+    done: true,
+    lines: [
+      `✓ Restored ${files.length} file(s) to before #${seq}: ${shown}${more}`,
+      ...(left.length ? ['Left alone:', ...left] : []),
+      ...notes,
+      `To undo this: /rewind ${undo} code`,
+    ],
+  };
 }
 
 export const HooksCommand: SlashCommand = {

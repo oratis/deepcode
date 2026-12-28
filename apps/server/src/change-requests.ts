@@ -122,7 +122,7 @@ function chosenFiles(value: unknown): ChangesCommitParams['files'] {
 }
 
 /** A turn in a folder above or below this one works on the same files. */
-async function anyOverlaps(folders: readonly string[], cwd: string): Promise<boolean> {
+export async function anyOverlaps(folders: readonly string[], cwd: string): Promise<boolean> {
   const real = (path: string) => realpath(path).catch(() => resolve(path));
   const here = (await real(cwd)) + sep;
   for (const folder of folders) {

@@ -41,6 +41,9 @@ const protocolMethods = {
   'changes/github': true,
   'changes/pull-request': true,
   'changes/check-log': true,
+  'rewind/plan': true,
+  'rewind/apply': true,
+  'rewind/undo': true,
 } satisfies Record<ProtocolMethod, true>;
 
 export function encodeProtocolMessage(

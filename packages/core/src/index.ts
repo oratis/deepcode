@@ -95,9 +95,7 @@ export {
   SessionCorruptionError,
   SessionWriterConflictError,
   captureSnapshot,
-  captureGitCheckpoint,
   listSnapshots,
-  restoreSnapshot,
   searchSessions,
   inWorkspace,
   excerptAround,
@@ -541,6 +539,18 @@ export {
   type StartingPoint,
   type UncommittedFile,
 } from './changes/index.js';
+
+// Undo exactly what recorded changes did, and nothing else (ADR 0008)
+export {
+  planRollbackOf,
+  RollbackConflictError,
+  type ApplyRollbackOptions,
+  type RollbackFile,
+  type RollbackOptions,
+  type RollbackPlan,
+  type RollbackResult,
+  type RollbackSelection,
+} from './changes/rollback.js';
 
 // Scrubbed environment for spawning `git` against an explicit cwd (strips
 // inherited GIT_* so a leaked GIT_DIR can't redirect the call).

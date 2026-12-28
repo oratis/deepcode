@@ -87,6 +87,10 @@ describe('parseSlash', () => {
     expect(r && 'message' in r && r.message).toContain('/nope');
   });
 
+  it('knows /rewind', () => {
+    expect(parseSlash('/rewind')).toEqual({ kind: 'rewind' });
+  });
+
   it('tolerates surrounding whitespace and case', () => {
     expect(parseSlash('  /MODE  plan  ')).toEqual({ kind: 'set-mode', value: 'plan' });
   });
@@ -100,6 +104,8 @@ describe('helpText', () => {
 
   it('says where the host-only commands live rather than pretending they exist', () => {
     expect(helpText()).toContain('CLI-only');
+    expect(helpText().split('CLI-only')[0]).toMatch(/\/rewind +Go back/);
+    expect(helpText()).not.toMatch(/run on the host.*\/rewind/);
   });
 });
 

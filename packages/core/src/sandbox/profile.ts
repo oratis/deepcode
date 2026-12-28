@@ -283,6 +283,11 @@ export function buildLinuxBwrapArgs(
       args.push('--ro-bind', opts.resolvConfPath, opts.resolvConfDest ?? '/etc/resolv.conf');
   }
 
+  // bwrap goes to the directory it was started in, by its real path. If `cwd` was
+  // reached through a link that one isn't mounted, and the command would run in
+  // the home directory or in `/`.
+  args.push('--chdir', cwd);
+
   // Default: unshare pid + ipc + uts
   args.push('--unshare-pid', '--unshare-ipc', '--unshare-uts');
 

@@ -3,7 +3,7 @@
 //
 // The same thing has the same name everywhere: session 会话, turn 一轮,
 // workspace 工作区, working tree 未提交的改动, approval 批准, hook 钩子,
-// effort 思考强度, sandbox 沙箱.
+// effort 思考强度, sandbox 沙箱, rewind 回退.
 
 export const zh = {
   // Used on several screens
@@ -611,8 +611,8 @@ export const zh = {
   'Unknown command {command}. Type /help for the list.':
     '未知命令 {command}。输入 /help 查看列表。',
   'Commands available in the desktop app:': '桌面应用里可用的命令：',
-  'Commands that run on the host (/init, /compact, /rewind, /export, /todos …)\nare CLI-only for now — run `deepcode` in this folder to use them.':
-    '在主机上运行的命令（/init、/compact、/rewind、/export、/todos 等）\n目前只能在命令行里用：在这个文件夹里运行 `deepcode`。',
+  'Commands that run on the host (/init, /compact, /export, /todos …)\nare CLI-only for now — run `deepcode` in this folder to use them.':
+    '在主机上运行的命令（/init、/compact、/export、/todos 等）\n目前只能在命令行里用：在这个文件夹里运行 `deepcode`。',
   'Not a Git repository — nothing to diff.': '不是 Git 仓库，没有可比较的内容。',
   'Working tree clean.': '没有未提交的改动。',
   '1 changed file': '1 个文件有改动',
@@ -920,4 +920,65 @@ export const zh = {
     '在 {site} 获取。Key 保存在本机的 ~/.deepcode/credentials.json 里，只在调用 api.deepseek.com 时发送。',
   'Custom base URL (optional, for proxies)': '自定义接口地址（可选，用于代理）',
   'Continue →': '继续 →',
+
+  // Going back to before a message
+  Rewind: '回退',
+  'Rewinding…': '正在回退…',
+  Rewound: '已回退',
+  Undo: '撤销',
+  'Undoing…': '正在撤销…',
+  'Undo without them': '跳过这些文件，撤销其余的',
+  'Go back to before this message': '回到这条消息之前',
+  'Go back to before your last message': '回到你的上一条消息之前',
+  'Looking at what changed since…': '正在查看之后改了什么…',
+  'Take this turn out of the conversation': '把这一轮移出对话',
+  'Take the last {count} turns out of the conversation': '把最近 {count} 轮移出对话',
+  'Another engine keeps the history of this session, so it stays as it is.':
+    '这个会话的历史由另一个引擎保存，所以对话保持不变。',
+  'No files to put back': '没有需要还原的文件',
+  'Put 1 file back as it was': '把 1 个文件还原',
+  'Put {count} files back as they were': '把 {count} 个文件还原',
+  'gets its old content': '恢复原来的内容',
+  'is deleted': '删除',
+  'comes back': '重新建回',
+  'These stay as they are:': '这些文件保持不变：',
+  'It isn’t known what some commands changed, so that stays: {reasons}':
+    '有些命令改了什么没有记录下来，那些改动会保留：{reasons}',
+  'Commits and branch changes made since then stay.': '之后的提交和分支变动会保留。',
+  'What was changed before this session was forked stays. Rewind the original session for that.':
+    '分叉之前的文件改动会保留；要还原它们，请到原会话里回退。',
+  'The conversation still says that these changes were made.': '对话里仍会说这些改动已经做过。',
+  'turns taken out: {count}': '移出 {count} 轮对话',
+  'files put back: {count}': '还原 {count} 个文件',
+  'Nothing was undone, because of these files:': '因为这些文件，什么都没有撤销：',
+  'The app-server is too old to rewind.': 'app-server 版本太旧，不支持回退。',
+  'There is no message to go back to.': '没有可以回退的消息。',
+  // Said by the server
+  'The conversation has changed since. Nothing was done.': '对话在这期间变了，什么都没有做。',
+  'The files have changed since. Nothing was done.': '文件在这期间变了，什么都没有做。',
+  "The session has gone on since, so this can't be undone.": '会话已经继续，不能再撤销。',
+  'Another session is running a turn in this folder and may be changing files. Wait until it ends, or stop it.':
+    '另一个会话正在这个文件夹里运行，可能在改文件。请等它结束，或先停止它。',
+  'A turn is running in this session. Wait until it ends, or stop it.':
+    '这个会话正在运行。请等这一轮结束，或先停止它。',
+  'it has changed since': '之后又被改过',
+  'DeepCode changed it again later': '之后 DeepCode 又改过',
+  'something else changed it in between': '中途被别的程序改过',
+  'another command was running at the same time, and either may have changed it':
+    '当时还有另一条命令在运行，分不清是谁改的',
+  'DeepCode was stopped while changing it': 'DeepCode 改到一半时被停止了',
+  "it isn't known what became of it": '不清楚它后来变成了什么',
+  'its old content was not kept': '原来的内容没有保存',
+  'it is outside this folder': '不在这个文件夹里',
+  "it can't be read": '无法读取',
+  'it is larger than 16 MB': '超过 16 MB',
+  'it was larger than 16 MB': '当时超过 16 MB',
+  'it is not a regular file': '不是普通文件',
+  'it was still being written': '当时还在写入',
+  'it is a Git repository of its own': '它自己是一个 Git 仓库',
+  'it was in the middle of a merge': '当时正在合并',
+  'it changed more than 64 MB of files': '改动的文件超过 64 MB',
+  'this folder is not in a Git repository': '这个文件夹不在 Git 仓库里',
+  'looking at this folder took too long': '检查这个文件夹花了太长时间',
+  'an older version of DeepCode did not record the files': '旧版 DeepCode 没有记录文件',
 };

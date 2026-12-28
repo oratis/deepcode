@@ -4,6 +4,7 @@
 import {
   FileLedger,
   LEDGER_KINDS,
+  SessionManager,
   applyWithCeremony,
   defaultSessionsDir,
   findLedgerRecord,
@@ -28,7 +29,7 @@ export interface LedgerCmdDeps {
   output?: Writable;
   errOutput?: Writable;
   json?: boolean;
-  /** Where sessions (and therefore snapshots) live; overridden in tests. */
+  /** Where sessions live, their snapshots included; overridden in tests. */
   sessionsRoot?: string;
   /** Input for the rollback confirmation prompt. */
   input?: Readable;
@@ -99,7 +100,7 @@ async function list(args: string[], deps: LedgerCmdDeps, out: Writable): Promise
     return 0;
   }
   for (const { kind: k, record } of shown) {
-    const where = record.paths.length > 0 ? record.paths.join(', ') : '—';
+    const where = pathsOf(record);
     out.write(
       `${record.id}  ${record.timestamp}  ${k === 'governance' ? '[gov] ' : ''}${record.summary}\n`,
     );
@@ -111,6 +112,13 @@ async function list(args: string[], deps: LedgerCmdDeps, out: Writable): Promise
     out.write(`\n(${collected.length - shown.length} older records not shown; use --limit)\n`);
   }
   return 0;
+}
+
+function pathsOf({ paths, pathCount = 0, unknown }: LedgerRecord): string {
+  if (unknown) return `not known (${unknown})`;
+  if (!paths.length) return '—';
+  const more = pathCount - paths.length;
+  return `${paths.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
 }
 
 async function show(
@@ -139,7 +147,7 @@ async function show(
   out.write(`  when     : ${r.timestamp}\n`);
   out.write(`  actor    : ${r.actor}${r.tool ? ` (${r.tool})` : ''}\n`);
   if (r.intent) out.write(`  intent   : ${r.intent}\n`);
-  out.write(`  paths    : ${r.paths.length > 0 ? r.paths.join(', ') : '—'}\n`);
+  out.write(`  paths    : ${pathsOf(r)}\n`);
   // Only shown when there is something to show. A "derived from: —" line on
   // every Bash record would train people to stop reading the field.
   if (r.derivedFrom && r.derivedFrom.length > 0) {
@@ -185,8 +193,8 @@ async function exportCmd(
 }
 
 /**
- * Undo one recorded change, through the full ceremony: explain, preview,
- * confirm, restore, then record the rollback itself.
+ * Undo recorded changes through the full ceremony: explain, preview, confirm,
+ * restore, then record the rollback itself.
  */
 async function rollback(
   args: string[],
@@ -194,9 +202,12 @@ async function rollback(
   out: Writable,
   err: Writable,
 ): Promise<number> {
-  const id = args[0];
-  if (!id) {
-    err.write('Usage: deepcode ledger rollback <id>\n');
+  const [id, ...more] = args.filter((arg) => !arg.startsWith('--'));
+  const flags = new Set(args.filter((arg) => arg.startsWith('--')));
+  const andLater = flags.delete('--and-later');
+  const skipConflicts = flags.delete('--skip-conflicts');
+  if (!id || more.length || flags.size) {
+    err.write('Usage: deepcode ledger rollback <id> [--and-later] [--skip-conflicts]\n');
     return 2;
   }
   const home = deps.home ?? homedir();
@@ -208,11 +219,17 @@ async function rollback(
 
   const planned = await planRollback({
     record: found.record,
-    sessionsRoot: deps.sessionsRoot ?? defaultSessionsDir(),
+    manager: new SessionManager({ root: deps.sessionsRoot ?? defaultSessionsDir() }),
     cwd: deps.cwd,
+    andLater,
+    skipConflicts,
   });
   if (planned.status === 'unavailable') {
     err.write(`Cannot roll back ${id}: ${planned.reason}.\n`);
+    const conflicts = (planned.files ?? []).filter(({ conflict }) => conflict !== undefined);
+    for (const { path, conflict } of conflicts) err.write(`  ${path}: ${conflict}\n`);
+    if (conflicts.length && conflicts.length < planned.files!.length)
+      err.write('Add --skip-conflicts to roll back the other files.\n');
     return 1;
   }
 
@@ -221,16 +238,22 @@ async function rollback(
 
   switch (outcome.status) {
     case 'applied': {
-      const restored = outcome.result ?? [];
+      const { files: restored, change, seq } = outcome.result!;
       out.write(`Rolled back ${id}: ${restored.length} file(s) restored.\n`);
       // The rollback is itself a change, and belongs on the governance
       // timeline — an audit trail with an unlogged undo is not an audit trail.
       await new FileLedger({ cwd: deps.cwd, home }).append('governance', {
         actor: 'user',
-        intent: `roll back ${id}`,
+        threadId: found.record.threadId,
+        intent: `roll back ${id}${andLater ? ' and everything after it' : ''}`,
         paths: restored,
         summary: `rolled back ${id}: ${found.record.summary}`,
-        rollbackHint: { kind: 'manual', ref: 'use git to undo this rollback' },
+        change,
+        rollbackHint: {
+          kind: 'snapshot',
+          ref: String(seq),
+          command: 'deepcode ledger rollback <id>',
+        },
       });
       return 0;
     }
@@ -272,7 +295,8 @@ function usage(out: Writable): void {
       '  list [--kind changes|governance] [--limit N]   Recent records (default)',
       '  show <id>                                      One record in full',
       '  export [--kind K] [--out <path>]               Markdown digest',
-      '  rollback <id>                                  Undo one recorded change',
+      '  rollback <id> [--and-later]                    Undo one recorded change, or also',
+      '                [--skip-conflicts]               what the session changed later',
       '',
       `Stored under ${dirname(ledgerPath('<project>', 'changes', '<home>'))}`,
       '',

@@ -129,8 +129,21 @@ export interface Conversation {
   readonly turnIds: string[];
   /** Joined mid-turn: what the turn said before that is not in the transcript. */
   readonly partial: boolean;
+  /** The server is going back to before a message, or undoing that. */
+  readonly rewinding: boolean;
+  readonly rewound: RewoundHere | null;
   /** How a turn ended while another conversation was on screen. */
   readonly unseen: 'finished' | 'failed' | null;
+}
+
+/** The last rewind, as long as it can be undone. */
+export interface RewoundHere {
+  /** Names it. */
+  readonly at: string;
+  readonly turns: number;
+  readonly files: number;
+  /** What left the transcript. Absent if the conversation was opened after the rewind. */
+  readonly removed?: Msg[];
 }
 
 /** The action name of a payment approval, from `@deepcode/core`. */
@@ -186,6 +199,8 @@ export function emptyConversation(key: string, cwd: string): Conversation {
     reviewActions: [],
     turnIds: [],
     partial: false,
+    rewinding: false,
+    rewound: null,
     unseen: null,
   };
 }
@@ -207,6 +222,7 @@ export function reduceConversation(state: Conversation, event: AgentEvt): Conver
         busy: true,
         activeTurnId: event.turnId,
         turnIds: withTurn(state.turnIds, event.turnId),
+        rewound: null,
         unseen: null,
       };
     case 'text_delta':
@@ -285,8 +301,6 @@ function finishTurn(state: Conversation, event: AgentEvt): Conversation {
 function startTool(state: Conversation, event: AgentEvt): Conversation {
   const name = event.name ?? '?';
   const input = event.input ?? {};
-  const file = input.file_path;
-  const todos = (input as { todos?: unknown }).todos;
   return {
     ...state,
     messages: appendToolUse(state.messages, {
@@ -296,13 +310,38 @@ function startTool(state: Conversation, event: AgentEvt): Conversation {
       target: pickTarget(input),
       status: 'running',
     }),
-    // Inspector: Recent files — dedupe, most-recent-first, capped.
+    ...inspected(state, name, input),
+  };
+}
+
+/** What the inspector shows, after one more tool call. */
+function inspected(
+  { recentFiles, todos }: Pick<Conversation, 'recentFiles' | 'todos'>,
+  name: string,
+  input: Record<string, unknown>,
+): Pick<Conversation, 'recentFiles' | 'todos'> {
+  const file = input.file_path;
+  return {
+    // Dedupe, most-recent-first, capped.
     recentFiles:
       FILE_WRITE_TOOLS.has(name) && typeof file === 'string'
-        ? [file, ...state.recentFiles.filter((f) => f !== file)].slice(0, MAX_RECENT_FILES)
-        : state.recentFiles,
-    // Inspector: Plan — TodoWrite carries the full list in its input.
-    todos: name === 'TodoWrite' && Array.isArray(todos) ? (todos as TodoItem[]) : state.todos,
+        ? [file, ...recentFiles.filter((f) => f !== file)].slice(0, MAX_RECENT_FILES)
+        : recentFiles,
+    // TodoWrite carries the full list in its input.
+    todos: name === 'TodoWrite' && Array.isArray(input.todos) ? (input.todos as TodoItem[]) : todos,
+  };
+}
+
+/** The transcript is another one now, and so are the tool calls in it. */
+export function withMessages(state: Conversation, messages: Msg[]): Conversation {
+  const tools = messages.flatMap((m) => (m.role === 'assistant' ? m.turn.tools : []));
+  return {
+    ...state,
+    messages,
+    ...tools.reduce((shown, { name, input }) => inspected(shown, name, input), {
+      recentFiles: [] as string[],
+      todos: [] as TodoItem[],
+    }),
   };
 }
 

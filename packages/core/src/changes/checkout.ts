@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { git, worktreeGitDirectory, type GitOptions } from '../workspaces/git.js';
+import { git, gitBytes, worktreeGitDirectory, type GitOptions } from '../workspaces/git.js';
 import { containing } from '../workspaces/presence.js';
 import { WorkspaceRegistry } from '../workspaces/registry.js';
 import { WorkspaceError, type WorkspaceRow } from '../workspaces/types.js';
@@ -36,6 +36,8 @@ export interface Checkout {
   /** Filters the repository defines itself. They are off for every call. */
   filters: string[];
   run(args: string[], options?: GitOptions): Promise<string>;
+  /** `run` for output that is not text. */
+  bytes(args: string[], options?: GitOptions): Promise<Buffer>;
   /** `run` for questions whose non-zero exit means "no": then the answer is ''. */
   ask(args: string[]): Promise<string>;
 }
@@ -76,8 +78,8 @@ export async function openCheckout(
     ...['clean', 'smudge', 'process'].flatMap((part) => ['-c', `filter.${name}.${part}=`]),
     ...['-c', `filter.${name}.required=false`],
   ]);
-  const run = (args: string[], options: GitOptions = {}) =>
-    git(root, [...off, ...at, ...args], {
+  const bytes = (args: string[], options: GitOptions = {}) =>
+    gitBytes(root, [...off, ...at, ...args], {
       signal,
       ...options,
       // Git before 2.45 only knows the second one.
@@ -89,12 +91,15 @@ export async function openCheckout(
         { cause: error },
       );
     });
+  const run = async (args: string[], options?: GitOptions) =>
+    (await bytes(args, options)).toString('utf8');
   return {
     root,
     workspace,
     config,
     filters,
     run,
+    bytes,
     ask: (args) =>
       run(args).then(
         (output) => output.trim(),

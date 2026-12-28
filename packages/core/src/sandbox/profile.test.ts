@@ -119,8 +119,13 @@ describe('buildLinuxBwrapArgs', () => {
       '/my/project',
     );
     expect(args).not.toContain('--bind');
-    const last = args.lastIndexOf('/my/project');
+    const last = args.lastIndexOf('/my/project', args.indexOf('--chdir'));
     expect(args[last - 2]).toBe('--ro-bind-try');
+  });
+
+  it('starts in cwd by the name that is mounted', () => {
+    const args = buildLinuxBwrapArgs({ enabled: true }, '/link/to/project');
+    expect(args[args.indexOf('--chdir') + 1]).toBe('/link/to/project');
   });
 
   it('still binds cwd read-write under workspace-write', () => {

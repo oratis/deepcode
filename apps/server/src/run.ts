@@ -5,9 +5,11 @@ import type { Readable, Writable } from 'node:stream';
 import type { ProtocolNotification } from '@deepcode/protocol';
 import { enterWorkspace, workspaceVariables } from '@deepcode/core';
 import { diagnoseSettings, DirectoryTrustStore, loadSettings } from '@deepcode/core/config';
+import { SessionManager } from '@deepcode/core/sessions';
 
 import type { AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
+import type { RewindRequests } from './rewind-requests.js';
 import type { usageSummary } from './usage-summary.js';
 import { capabilitiesFor } from './capabilities.js';
 import { createDefaultTurnExecutor, type PaymentsFactory } from './default-runtime.js';
@@ -33,6 +35,8 @@ export interface RunAppServerOptions {
   workspaces?: WorkspaceRequests;
   /** Serve `changes/*`. Editors have their own way to commit and push. */
   changes?: ChangeRequests;
+  /** Pass `RewindRequests` to serve `rewind/*`. */
+  rewind?: typeof RewindRequests;
   /** Pass `AttentionQueue` to serve `attention/*`. Editors have no screen for it either. */
   attention?: typeof AttentionQueue;
   /** Pass `usageSummary` to serve `usage/summary`. */
@@ -51,10 +55,8 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
       directory: options.home,
       trustStatus: await trustStore.statusFor(cwd),
     });
-  const store = new CanonicalThreadStore(
-    join(options.home, 'threads-v1'),
-    join(options.home, 'sessions'),
-  );
+  const sessions = join(options.home, 'sessions');
+  const store = new CanonicalThreadStore(join(options.home, 'threads-v1'), sessions);
   const summarize = options.usage;
   const server = new AppServer({
     executor:
@@ -80,6 +82,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
     workspaceDiff: (cwd, scope) => collectWorkspaceDiff(cwd, { ...scope, home: options.home }),
     workspaces: options.workspaces,
     changes: options.changes,
+    rewind: options.rewind && new options.rewind(store, new SessionManager({ root: sessions })),
     attention: options.attention,
     usage: summarize && (async () => summarize(await store.recorded())),
     enterWorkspace: (cwd) => enterWorkspace(options.home, cwd),

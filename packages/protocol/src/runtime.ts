@@ -94,6 +94,7 @@ export interface ProtocolRuntimeOptions {
   attention?: boolean;
   usage?: boolean;
   changes?: boolean;
+  rewind?: boolean;
 }
 
 /** Title for a thread list row: its first user message, truncated. */
@@ -161,6 +162,7 @@ export class ProtocolRuntime {
         ...(this.options.attention ? { attention: true } : {}),
         ...(this.options.usage ? { usage: true } : {}),
         ...(this.options.changes ? { changes: true } : {}),
+        ...(this.options.rewind ? { rewind: true } : {}),
         threadManagement:
           typeof this.options.store.list === 'function' &&
           typeof this.options.store.archive === 'function',

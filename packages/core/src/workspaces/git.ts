@@ -24,7 +24,12 @@ export interface GitOptions {
  * `status.showUntrackedFiles=no` in a user's config, `git worktree remove`
  * considers a worktree full of new files clean and deletes them.
  */
-export function git(cwd: string, args: string[], options: GitOptions = {}): Promise<string> {
+export async function git(cwd: string, args: string[], options?: GitOptions): Promise<string> {
+  return (await gitBytes(cwd, args, options)).toString('utf8');
+}
+
+/** `git` for output that is not text. */
+export function gitBytes(cwd: string, args: string[], options: GitOptions = {}): Promise<Buffer> {
   const { signal, limit = Infinity } = options;
   // Git checks files out in a child process, so cancelling has to reach both.
   const group = signal !== undefined && process.platform !== 'win32';
@@ -76,8 +81,7 @@ export function git(cwd: string, args: string[], options: GitOptions = {}): Prom
     child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
     const finish = (failure?: string, cause?: Error) => {
       signal?.removeEventListener('abort', cancel);
-      if (failure === undefined)
-        resolve(Buffer.concat(out).subarray(0, Math.min(size, limit)).toString('utf8'));
+      if (failure === undefined) resolve(Buffer.concat(out).subarray(0, Math.min(size, limit)));
       else reject(new WorkspaceError(failure.slice(0, 600), { cause }));
     };
     child.on('error', (error) => finish(error.message, error));

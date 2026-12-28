@@ -6,6 +6,7 @@
 //   /preview-app.html                     a server without the optional features
 //   /preview-app.html?scenario=parallel   three workspaces and a needs-me queue
 //   /preview-app.html?capabilities=changes  a branch to commit, push and open
+//   /preview-app.html?capabilities=rewind   messages to go back to before
 //   …&capabilities=attention              only some of them (`none` for neither)
 //   …&update=0.7.0                        a newer version is there to install
 
@@ -31,6 +32,7 @@ import {
   previewWorkspace,
 } from './preview-parallel.js';
 import { PreviewChanges } from './preview-changes.js';
+import { PreviewRewind } from './preview-rewind.js';
 import { applyTheme } from './lib/appearance.js';
 import { applyLanguage } from './lib/i18n.js';
 import { loadPreferences } from './lib/preferences.js';
@@ -172,12 +174,15 @@ const MOCK_MESSAGES = [
 const query = new URLSearchParams(window.location.search);
 const parallel = query.get('scenario') === 'parallel';
 const offered =
-  query.get('capabilities')?.split(',') ?? (parallel ? ['workspaces', 'attention', 'changes'] : []);
+  query.get('capabilities')?.split(',') ??
+  (parallel ? ['workspaces', 'attention', 'changes', 'rewind'] : []);
 const capabilities = {
   workspaces: offered.includes('workspaces'),
   attention: offered.includes('attention'),
   changes: offered.includes('changes'),
+  rewind: offered.includes('rewind'),
 };
+const rewind = new PreviewRewind();
 const changes = new PreviewChanges(query.get('checks') ?? '');
 
 const PROJECT = '/Users/oratis/Projects/DeepCode/test';
@@ -201,6 +206,8 @@ interface FixtureThread {
   title: string;
   updatedAt: string;
   turns: TurnSnapshot[];
+  removedTurns?: TurnSnapshot[];
+  rewound?: ThreadSnapshot['rewound'];
 }
 type PendingRequest = Extract<
   ProtocolEvent,
@@ -412,8 +419,8 @@ async function finishInterrupt(threadId = latestThreadId): Promise<void> {
 const THREAD_WITH_ITEMS = MOCK_SESSIONS[1]!.id;
 
 function threadSnapshot(id: string): ThreadSnapshot {
-  const { cwd, turns, updatedAt } = threadRecord(id);
-  return { id, cwd, createdAt: updatedAt, updatedAt, turns: structuredClone(turns) };
+  const { updatedAt, title: _, ...thread } = threadRecord(id);
+  return { id, createdAt: updatedAt, updatedAt, ...structuredClone(thread) };
 }
 
 function threadWithItems(id: string): TurnSnapshot {
@@ -596,6 +603,14 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       const answer = changes.answer(request);
       if (answer instanceof Error) await refuse('invalid_request', answer.message);
       else await respond(answer);
+      break;
+    }
+    case 'rewind/plan':
+    case 'rewind/apply':
+    case 'rewind/undo': {
+      const answer = rewind.answer(request.method, request.params, threadRecord(threadId));
+      if (answer instanceof Error) await refuse('invalid_request', answer.message);
+      else await respond({ ...answer, thread: threadSnapshot(threadId) });
       break;
     }
     case 'review/apply': {
@@ -1009,6 +1024,7 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
     },
     /** The agent, or anybody else, writes to a file. */
     editFile(path: string) {
+      rewind.edited.add(path);
       changes.edit(path);
     },
     /** A queue notice that arrived late, for a list already replaced. */

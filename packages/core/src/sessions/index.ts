@@ -17,13 +17,7 @@ export {
   type SessionFormat,
   type SessionReadResult,
 } from './storage.js';
-export {
-  captureSnapshot,
-  captureGitCheckpoint,
-  listSnapshots,
-  restoreSnapshot,
-  type Snapshot,
-} from './snapshots.js';
+export { captureSnapshot, listSnapshots, type Snapshot } from './snapshots.js';
 export {
   searchSessions,
   inWorkspace,

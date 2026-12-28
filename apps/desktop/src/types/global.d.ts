@@ -10,7 +10,11 @@ import type {
   WorkspaceRecord,
   WorkspaceStatusResult,
 } from '@deepcode/protocol';
-import type { OptionalCapabilities, ThreadActivity } from '../lib/protocol-agent.js';
+import type {
+  DesktopProtocolAgent,
+  OptionalCapabilities,
+  ThreadActivity,
+} from '../lib/protocol-agent.js';
 
 export interface SessionListEntry {
   id: string;
@@ -72,6 +76,8 @@ export interface DeepCodeAPI {
     archive: (args: { id: string }) => Promise<void>;
     /** Start a new thread from a copy of this one. Both use the same folder. */
     fork: (args: { id: string }) => Promise<{ id: string }>;
+    /** Go back to before a message. Only when `capabilities().rewind`. */
+    rewind: DesktopProtocolAgent['rewind'];
     /** Irreversibly drop a thread and everything it owns. */
     delete: (args: { id: string }) => Promise<void>;
   };

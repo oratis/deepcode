@@ -92,9 +92,18 @@ const loaded = await sessions.load(meta.id); // { meta, messages }
 const list = await sessions.list(); // sorted by updatedAt desc
 
 // Snapshots (pre/post Edit-Write, drives §3.15.9 rewind)
-await sessions.snapshot({ sessionId: meta.id, cwd, filePath: 'a.ts', reason: 'pre-Edit', seq: 1 });
+await sessions.snapshot({ sessionId: meta.id, cwd, filePath: 'a.ts', reason: 'pre-Edit' });
 const snaps = await sessions.snapshots(meta.id);
-await restoreSnapshot(snaps[0]!);
+
+// Undo this change and every later one; `select` also takes one change or some turns
+const plan = await planRollbackOf({
+  manager: sessions,
+  sessionId: meta.id,
+  cwd,
+  select: { since: snaps[0]!.seq },
+});
+plan.files; // what would happen to each file, and why some are left alone
+await plan.apply(); // throws RollbackConflictError, and changes nothing, if any is
 ```
 
 Storage layout:

@@ -7,6 +7,7 @@ import { fileWriteDenial } from '../sandbox/file-policy.js';
 import { applySpillPolicy } from '../spill/index.js';
 import { createLocalSpillStore } from '../spill/local.js';
 import { buildToolCallRecord, ledgerKindForTool, readPathFor } from '../ledger/record-tool-call.js';
+import { ChangeRecorder, type OpenChange, type RecordedChange } from '../changes/recorder.js';
 import { deadlineMessage, resolveToolDeadlineMs } from '../guard/tool-deadline.js';
 import {
   PAYMENT_ACTION,
@@ -35,6 +36,8 @@ export type ToolExecutionOptions = Pick<
   | 'signal'
   | 'session'
   | 'enableSnapshots'
+  | 'changeOwner'
+  | 'actor'
   | 'spillStore'
   | 'spillThresholdChars'
   | 'toolDeadlines'
@@ -63,6 +66,8 @@ const activeService = new AsyncLocalStorage<{
   signal: AbortSignal;
 }>();
 const CLEANUP_MS = 2_000;
+/** For noting what a stopped command changed. Whoever stopped it is waiting. */
+const STOPPED_MS = 1_500;
 /**
  * Session budgets for model requests that a person said yes to, and until when.
  * In memory only, so they end with the process at the latest.
@@ -140,6 +145,7 @@ export class ToolExecutionService {
   >();
   private readonly pending = new Set<Promise<unknown>>();
   private readonly reads = new Set<string>();
+  private readonly changes: ChangeRecorder | undefined;
   private readonly concurrentReads = new Set<Promise<unknown>>();
   private gateQueue: Promise<unknown> = Promise.resolve();
   private writeQueue: Promise<unknown> = Promise.resolve();
@@ -168,6 +174,9 @@ export class ToolExecutionService {
       sessionSearchScope: options.sessionSearchScope,
       turnId: options.session?.turnId,
     };
+    const owner = options.session ?? options.changeOwner;
+    if (owner && options.enableSnapshots !== false)
+      this.changes = new ChangeRecorder(options.cwd, owner);
     // Late-bound to the active service, not a previous turn's context/policy.
     options.hooks?.setMcpToolDispatcher(async (handler) => {
       const current = activeService.getStore();
@@ -534,83 +543,94 @@ export class ToolExecutionService {
       this.check(signal);
       if (denial) throw new Error(denial);
     };
-    let result: ToolResult;
-    let preSeq: number | undefined;
-    const session = options.session;
-    const targetPath = name === 'NotebookEdit' ? input.notebook_path : input.file_path;
-    const filePath = typeof targetPath === 'string' ? targetPath : undefined;
-    const mutation = ['Write', 'Edit', 'NotebookEdit'].includes(name);
-    const snapshot = async (reason: string) => {
-      if (!session || options.enableSnapshots === false) return undefined;
-      if (!(mutation && filePath) && !(name === 'Bash' && reason === 'pre-Bash')) return undefined;
-      const snapshots = await session.manager.snapshots(session.id);
-      this.check(signal);
-      const seq = snapshots.reduce((max, s) => Math.max(max, s.seq), 0) + 1;
-      const args = { sessionId: session.id, cwd: options.cwd, reason, seq, turnId: session.turnId };
-      const saved =
-        mutation && filePath
-          ? await session.manager.snapshot({ ...args, filePath })
-          : await session.manager.gitCheckpoint(args);
-      return saved ? seq : undefined;
+    let change: OpenChange | undefined;
+    // Whatever becomes of the call, what it changed is noted, once.
+    const settle = async (limitMs?: number): Promise<RecordedChange | undefined> => {
+      const open = change;
+      change = undefined;
+      return open?.finish(limitMs);
     };
     await this.journal('tool.intent', id, { name, input });
     try {
-      await checkPath();
-      preSeq = await snapshot(`pre-${name}`);
-      await checkPath();
-      result = await this.withDeadline(call, handler, signal);
-    } catch (error) {
+      let result: ToolResult;
+      try {
+        await checkPath();
+        change = await this.changes?.start(name, input, signal);
+        this.check(signal);
+        await checkPath();
+        result = await this.withDeadline(call, handler, signal);
+      } catch (error) {
+        this.check(signal);
+        result = { content: `Error: ${(error as Error).message}`, isError: true };
+      }
       this.check(signal);
-      result = { content: `Error: ${(error as Error).message}`, isError: true };
-    }
-    this.check(signal);
-    result = await applySpillPolicy(result, {
-      source: { toolName: name, callId: id, label: 'result' },
-      store:
-        options.spillStore ??
-        (this.context.sessionDir ? createLocalSpillStore(this.context.sessionDir) : undefined),
-      thresholdChars: options.spillThresholdChars,
-    });
-    this.check(signal);
-    await options.hooks?.dispatch({
-      event: 'PostToolUse',
-      cwd: options.cwd,
-      signal,
-      triggeredAt: new Date().toISOString(),
-      payload: {
-        tool: name,
-        input,
-        result_content: result.content.slice(0, 1000),
-        is_error: result.isError ?? false,
-      },
-    });
-    this.check(signal);
-    if (!result.isError) {
-      await snapshot(`post-${name}`);
+      result = await applySpillPolicy(result, {
+        source: { toolName: name, callId: id, label: 'result' },
+        store:
+          options.spillStore ??
+          (this.context.sessionDir ? createLocalSpillStore(this.context.sessionDir) : undefined),
+        thresholdChars: options.spillThresholdChars,
+      });
       this.check(signal);
-      const path = readPathFor(name, input);
-      if (path) this.reads.add(path);
-      const kind = ledgerKindForTool(name);
-      const record =
-        kind &&
-        buildToolCallRecord({
+      await options.hooks?.dispatch({
+        event: 'PostToolUse',
+        cwd: options.cwd,
+        signal,
+        triggeredAt: new Date().toISOString(),
+        payload: {
           tool: name,
           input,
-          cwd: options.cwd,
-          intent: options.userMessage,
-          threadId: session?.id,
-          turnId: session?.turnId,
-          snapshotSeq: preSeq,
-          readPaths: [...this.reads],
-        });
-      if (kind && record && options.ledger)
-        await options.ledger.append(kind, record).catch(() => undefined);
+          result_content: result.content.slice(0, 1000),
+          is_error: result.isError ?? false,
+        },
+      });
+      this.check(signal);
+      // The tool did its work; a full disk must not turn that into a failure.
+      const recorded = await settle().catch(() => undefined);
+      if (!result.isError) {
+        const path = readPathFor(name, input);
+        if (path) this.reads.add(path);
+      }
+      await this.recordChange(call, recorded, !result.isError);
+      this.check(signal);
+      await this.journal('tool.result', id, { name, result });
+      this.check(signal);
+      onEvent?.({ type: 'tool_result', id, result });
+      return result;
+    } finally {
+      // Only on the way out with an error: the turn was stopped, most of the time.
+      if (change && this.failure) await change.abandon('it could not be stopped').catch(() => {});
+      else if (change) {
+        const recorded = await settle(STOPPED_MS).catch(() => undefined);
+        await this.recordChange(call, recorded, false);
+      }
     }
-    this.check(signal);
-    await this.journal('tool.result', id, { name, result });
-    this.check(signal);
-    onEvent?.({ type: 'tool_result', id, result });
-    return result;
+  }
+
+  /**
+   * The ledger lists what changed. A call that failed or was stopped is there only
+   * if it did change something; one that worked, if it was meant to.
+   */
+  private async recordChange(
+    { name, input }: PreparedToolCall,
+    change: RecordedChange | undefined,
+    worked: boolean,
+  ): Promise<void> {
+    const { ledger, cwd, userMessage, actor } = this.options;
+    if (!ledger || !(change?.paths.length || (worked && ledgerKindForTool(name)))) return;
+    const owner = this.options.session ?? this.options.changeOwner;
+    const record = buildToolCallRecord({
+      tool: name,
+      input,
+      cwd,
+      actor,
+      intent: userMessage,
+      threadId: owner?.id,
+      turnId: owner?.turnId,
+      change,
+      readPaths: [...this.reads],
+    });
+    await ledger.append('changes', record).catch(() => undefined);
   }
 
   private async journal(

@@ -38,6 +38,7 @@ import {
 import { ApprovalPrompt, QuestionPrompt } from '../components/InteractionPrompt.js';
 import { MessageContent } from '../components/MessageContent.js';
 import { MessageQueue } from '../components/MessageQueue.js';
+import { RewoundNotice, UserMessage, type RewindControls } from '../components/Rewind.js';
 import { ToolCard } from '../components/ToolCard.js';
 import { ToolBody } from '../components/ToolBody.js';
 import { presentToolCall } from '@deepcode/core/dist/tools/presentation.js';
@@ -69,6 +70,8 @@ interface ReplScreenProps {
   projectPath: string;
   /** Set when the conversation runs in a workspace. */
   workspace?: WorkspaceRecord;
+  /** The server can go back to before a message. */
+  canRewind?: boolean;
   /** Put the cursor in the composer on arrival. */
   focusComposer?: boolean;
   /** Route to a settings-family screen — `/settings`, `/mcp`, `/about`, … */
@@ -91,6 +94,7 @@ export function ReplScreen({
   conversationKey: key,
   projectPath,
   workspace,
+  canRewind = false,
   focusComposer = false,
   onNavigate,
   onClear,
@@ -99,6 +103,8 @@ export function ReplScreen({
   const conversation = useConversation(store, key);
   const { messages, busy, cancelling, activeTurnId, contextTokens, spent, model, mode, effort } =
     conversation;
+  const { rewinding, rewound } = conversation;
+  const [rewindTo, setRewindTo] = useState<string | null>(null);
   const interaction = currentInteraction(conversation);
   const interactionBusy = interaction?.responding ?? false;
   const input = conversation.draft;
@@ -198,6 +204,11 @@ export function ReplScreen({
       }),
     [store, key],
   );
+
+  // A form left open would come back, out of date, when the turn ends.
+  useEffect(() => {
+    if (busy) setRewindTo(null);
+  }, [busy]);
 
   // ── Effort persist ──
   async function handleEffortChange(next: Effort): Promise<void> {
@@ -383,6 +394,13 @@ export function ReplScreen({
           say(t('Could not read the working tree: {reason}', { reason: reasonOf(err) }), 'error');
         }
         return;
+      case 'rewind': {
+        const last = [...messages].reverse().find((m) => m.role === 'user' && m.turnId);
+        if (!canRewind) say(t('The app-server is too old to rewind.'), 'error');
+        else if (last?.role !== 'user') say(t('There is no message to go back to.'), 'error');
+        else setRewindTo(last.turnId!);
+        return;
+      }
       case 'navigate':
         onNavigate(action.screen);
         return;
@@ -411,9 +429,9 @@ export function ReplScreen({
 
     // Slash commands run here, not in the model. Echo the command so the
     // transcript shows what was asked for — except /clear, which leaves this
-    // transcript for a new one.
+    // transcript for a new one, and /rewind, which shortens it.
     const command = parseSlash(text);
-    if (command && controlsLocked && command.kind.startsWith('set-')) {
+    if (command && controlsLocked && /^set-|^rewind$/.test(command.kind)) {
       say(
         t('{command} works once this turn has ended.', { command: text.split(' ')[0]! }),
         'error',
@@ -422,7 +440,7 @@ export function ReplScreen({
     }
     if (command) {
       setInput('');
-      if (command.kind !== 'clear') store.echo(key, text);
+      if (command.kind !== 'clear' && command.kind !== 'rewind') store.echo(key, text);
       await runSlash(command);
       return;
     }
@@ -436,10 +454,25 @@ export function ReplScreen({
   // Lock all the toolbar controls (mode / model / effort) once a turn
   // is in flight or pending approval — changing them mid-turn would
   // contradict the system prompt already sent.
-  const controlsLocked = busy || interaction !== null || unavailable;
+  const controlsLocked = busy || interaction !== null || rewinding || unavailable;
 
   // Writing goes on meanwhile: what is sent then waits for the turn to end.
-  const waits = busy || interaction !== null;
+  const waits = busy || interaction !== null || rewinding;
+
+  const rewind: RewindControls | undefined =
+    canRewind && !busy && interaction === null && !unavailable
+      ? {
+          turnId: rewindTo,
+          open: setRewindTo,
+          plan: (turnId) => store.planRewind(key, turnId),
+          rewind: async (request) => {
+            followOutput.current = true;
+            await store.rewind(key, request);
+            setRewindTo(null);
+            composerRef.current?.focus();
+          },
+        }
+      : undefined;
 
   const slashMatches = slashDismissed || unavailable ? [] : filterCommands(input);
   const slashActive = Math.min(slashIndex, Math.max(0, slashMatches.length - 1));
@@ -524,7 +557,19 @@ export function ReplScreen({
             </div>
           </div>
         )}
-        {messages.map((m, i) => renderMessage(m, i, i === activeAssistantIdx, onOpenFile))}
+        {messages.map((m, i) => renderMessage(m, i, i === activeAssistantIdx, rewind, onOpenFile))}
+        {rewind && rewound && (
+          <RewoundNotice
+            key={rewound.at}
+            rewound={rewound}
+            onUndo={async (options) => {
+              followOutput.current = true;
+              const conflicts = await store.undoRewind(key, options);
+              if (conflicts.length === 0) composerRef.current?.focus();
+              return conflicts;
+            }}
+          />
+        )}
 
         {busy && conversation.partial && (
           <p className="turn-joined">
@@ -830,18 +875,11 @@ function renderMessage(
   m: Msg,
   i: number,
   isActive: boolean,
+  rewind: RewindControls | undefined,
   onOpenFile?: (path: string) => void,
 ): JSX.Element | null {
   if (m.role === 'user') {
-    return (
-      <div className="msg user" key={i}>
-        <div className="avatar">{t('YO')}</div>
-        <div className="body">
-          <div className="author">{t('You')}</div>
-          <div className="content">{m.text}</div>
-        </div>
-      </div>
-    );
+    return <UserMessage key={i} text={m.text} turnId={m.turnId} controls={rewind} />;
   }
   if (m.role === 'system') {
     // One-liners are a thin centred hint. Command output (/help, /diff, /cost)

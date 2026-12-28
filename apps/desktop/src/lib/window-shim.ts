@@ -24,6 +24,7 @@ import {
   listProtocolThreads,
   listWorkspaces,
   protocolThreadActivity,
+  requestRewind,
   resumeProtocolThread,
   startProtocolTurn,
 } from './protocol-agent.js';
@@ -117,6 +118,7 @@ export function installTauriShim(): void {
       async fork({ id }) {
         return { id: await forkProtocolThread(id) };
       },
+      rewind: requestRewind,
       async delete({ id }) {
         if (await deleteProtocolThread(id)) return;
         await sessionDelete(id);

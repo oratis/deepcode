@@ -18,6 +18,7 @@ const NONE: OptionalCapabilities = {
   workspaces: false,
   attention: false,
   changes: false,
+  rewind: false,
 };
 
 export function useCapabilities(): OptionalCapabilities {

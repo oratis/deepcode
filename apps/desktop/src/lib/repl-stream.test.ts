@@ -364,6 +364,19 @@ describe('threadToMsgs', () => {
     ]);
   });
 
+  it('knows which turn a message began, even in a turn with several', () => {
+    const says = (text: string) => ({ type: 'user_message', payload: { text } });
+    const turns = [
+      { id: 'legacy', items: [says('one'), says('two')] },
+      { id: 'next', items: [says('three')] },
+    ];
+    expect(threadToMsgs({ turns })).toEqual([
+      { role: 'user', text: 'one', turnId: 'legacy' },
+      { role: 'user', text: 'two' },
+      { role: 'user', text: 'three', turnId: 'next' },
+    ]);
+  });
+
   it('attaches a tool result to the assistant turn that issued the call', () => {
     const msgs = threadToMsgs(
       turn([

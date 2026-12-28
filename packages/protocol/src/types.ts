@@ -1,3 +1,5 @@
+import type { Rewound } from './rewind.js';
+
 export const PROTOCOL_VERSION = 1 as const;
 
 export type TurnStatus = 'in_progress' | 'completed' | 'interrupted' | 'failed';
@@ -65,6 +67,9 @@ export interface ThreadSnapshot {
   createdAt: string;
   updatedAt: string;
   turns: TurnSnapshot[];
+  /** Turns that a rewind took out, without their items. They were paid for all the same. */
+  removedTurns?: TurnSnapshot[];
+  rewound?: Rewound;
 }
 
 export type DurableProtocolEvent =
@@ -238,6 +243,8 @@ export interface InitializeResult {
     usage?: boolean;
     /** `changes/*` is served, and `workspace/diff` knows `base: 'start'`. */
     changes?: boolean;
+    /** `rewind/*` is served. */
+    rewind?: boolean;
   };
 }
 
@@ -519,7 +526,10 @@ export type ProtocolMethod =
   | 'changes/push'
   | 'changes/github'
   | 'changes/pull-request'
-  | 'changes/check-log';
+  | 'changes/check-log'
+  | 'rewind/plan'
+  | 'rewind/apply'
+  | 'rewind/undo';
 
 export interface ProtocolRequest {
   id: string | number;

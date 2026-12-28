@@ -19,9 +19,12 @@ import { SessionJournal, type JournalEvent, type JournalInput } from './journal.
 import { importLegacySession } from './importer.js';
 import { assertSessionId } from './lease.js';
 import {
-  captureGitCheckpoint,
   captureSnapshot,
   listSnapshots,
+  recordCommand,
+  recordFiles,
+  snapshotsDirFor,
+  type FileChange,
   type Snapshot,
 } from './snapshots.js';
 
@@ -274,49 +277,84 @@ export class SessionManager {
     cwd: string;
     filePath: string;
     reason: string;
-    seq: number;
+    seq?: number;
     turnId?: string;
-  }): Promise<Snapshot | null> {
-    return this.withWriter(args.sessionId, async () => {
-      const snapshot = await captureSnapshot({ ...args, sessionsRoot: this.resourceRoot });
-      if (snapshot)
-        await this.record(args.sessionId, [
-          {
-            type: 'artifact.registered',
-            turnId: args.turnId,
-            payload: { kind: 'snapshot', ...snapshot },
-          },
-        ]);
-      return snapshot;
+    change?: string;
+  }): Promise<Snapshot> {
+    return this.register(args.sessionId, () =>
+      captureSnapshot({ ...args, sessionsRoot: this.resourceRoot }),
+    );
+  }
+
+  /** Record which files a command changed, or why that isn't known. */
+  async recordCommand(args: {
+    sessionId: string;
+    cwd: string;
+    tool: string;
+    startedAtMs: number;
+    files: FileChange[];
+    unknown?: string;
+    moved?: boolean;
+    turnId?: string;
+    change: string;
+  }): Promise<Snapshot> {
+    return this.register(args.sessionId, () =>
+      recordCommand({ ...args, sessionsRoot: this.resourceRoot }),
+    );
+  }
+
+  /** Record what a rollback put back, so that it can be undone in turn. */
+  async recordRollback(args: {
+    sessionId: string;
+    reason: string;
+    files: FileChange[];
+    turnId?: string;
+    change: string;
+  }): Promise<Snapshot> {
+    return this.register(args.sessionId, async () => {
+      const snapshots = await recordFiles({ ...args, sessionsRoot: this.resourceRoot });
+      return snapshots[0]!;
     });
   }
 
-  /** Capture a git working-tree checkpoint (used before Bash commands). */
-  async gitCheckpoint(args: {
-    sessionId: string;
-    cwd: string;
-    reason: string;
-    seq: number;
-    turnId?: string;
-  }): Promise<Snapshot | null> {
-    return this.withWriter(args.sessionId, async () => {
-      const snapshot = await captureGitCheckpoint({ ...args, sessionsRoot: this.resourceRoot });
-      if (snapshot)
-        await this.record(args.sessionId, [
-          {
-            type: 'artifact.registered',
-            turnId: args.turnId,
-            payload: { kind: 'snapshot', ...snapshot },
-          },
-        ]);
-      return snapshot;
-    });
+  /** Name the first snapshot of a change in the turn's journal. The manifest has them all. */
+  private async register(sessionId: string, take: () => Promise<Snapshot>): Promise<Snapshot> {
+    const snapshot = await take();
+    // A background task works outside of any turn, and next to one that has the
+    // journal to itself. Neither may fail because of the other.
+    if (this.journal(sessionId).held())
+      await this.record(sessionId, [
+        {
+          type: 'artifact.registered',
+          turnId: snapshot.turnId,
+          payload: { ...snapshot, kind: 'snapshot' },
+        },
+      ]);
+    return snapshot;
+  }
+
+  private async snapshotsRoot(sessionId: string): Promise<string> {
+    return (await this.journal(sessionId).read()) ? this.resourceRoot : this.root;
   }
 
   async snapshots(sessionId: string): Promise<Snapshot[]> {
-    const root = (await this.journal(sessionId).read()) ? this.resourceRoot : this.root;
-    return listSnapshots({ sessionsRoot: root, sessionId });
+    assertSessionId(sessionId);
+    return listSnapshots({ sessionsRoot: await this.snapshotsRoot(sessionId), sessionId });
   }
+
+  /** Where the content of a session's snapshots is. */
+  async snapshotsDirectory(sessionId: string): Promise<string> {
+    assertSessionId(sessionId);
+    return snapshotsDirFor(await this.snapshotsRoot(sessionId), sessionId);
+  }
+
+  /** The turns of a session, in the order they began. */
+  async turns(sessionId: string): Promise<string[]> {
+    const events = (await this.journal(sessionId).read()) ?? [];
+    const started = events.filter(({ type }) => type === 'turn.started');
+    return [...new Set(started.flatMap(({ turnId }) => (turnId ? [turnId] : [])))];
+  }
+
   async fileSnapshots(sessionId: string, filePath: string) {
     assertSessionId(sessionId);
     const root = (await this.journal(sessionId).read()) ? this.resourceRoot : this.root;
@@ -332,7 +370,8 @@ export class SessionManager {
     const requested = await realpath(filePath).catch(() => resolve(filePath));
     for (const row of rows) {
       if (
-        row.kind === 'git' ||
+        !row.blobPath ||
+        row.link ||
         (await realpath(row.filePath).catch(() => resolve(row.filePath))) !== requested
       )
         continue;
