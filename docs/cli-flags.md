@@ -13,6 +13,7 @@ deepcode doctor                         # diagnostic checks
 deepcode upgrade                        # CLI self-update
 deepcode workspace <cmd>                # parallel workspaces, see workspaces.md
 deepcode web [--port <n>]               # your sessions in a browser, see web.md
+deepcode acp                            # an agent for editors, see acp.md
 ```
 
 ## Action triggers
@@ -27,6 +28,7 @@ deepcode web [--port <n>]               # your sessions in a browser, see web.md
 | `payments status`        | x402 payment settings, limits and use ([guide](web3-payments.md))   | ✅        |
 | `payments history [n]`   | The latest payments; both take `--json`                             | ✅        |
 | `web [--port <n>]`       | Your sessions in a browser, until Ctrl+C ([guide](web.md))          | ✅        |
+| `acp`                    | Agent Client Protocol over stdio, for editors ([guide](acp.md))     | ✅        |
 | `-p`, `--print <prompt>` | Headless one-shot                                                   | M8        |
 
 ## Session shaping

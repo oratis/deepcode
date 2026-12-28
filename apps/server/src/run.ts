@@ -50,6 +50,8 @@ export interface AppServerParts {
   payments?: PaymentsFactory;
   /** The folder with the skills that ship with DeepCode, if this host has it. */
   builtinSkills?: string;
+  /** Tools that the client has no way to serve. Read for each turn. */
+  deniedTools?: () => string[];
 }
 
 export interface RunAppServerOptions extends AppServerParts {
@@ -75,7 +77,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
 export function createAppServer(
   options: AppServerParts,
   send: (event: ProtocolEvent) => void,
-): { server: AppServer; flush: () => Promise<void> } {
+): { server: AppServer; mcp: SessionMcp; flush: () => Promise<void> } {
   const trustStore = new DirectoryTrustStore({ directory: options.home });
   const logger = new StructuredLogger({ directory: join(options.home, 'logs') });
   const diagnosticsFor = async (cwd: string) =>
@@ -108,6 +110,8 @@ export function createAppServer(
         builtinSkills: options.builtinSkills,
         shells: shells && ((threadId) => shells.of(threadId)),
         mcp: (threadId, cwd) => mcp.of(threadId, cwd),
+        mcpServers: (threadId) => mcp.offered(threadId),
+        deniedTools: options.deniedTools,
       }),
     store,
     configDiagnostics: diagnosticsFor,
@@ -142,5 +146,5 @@ export function createAppServer(
     },
     onEvent: publish,
   });
-  return { server, flush: () => logger.flush() };
+  return { server, mcp, flush: () => logger.flush() };
 }

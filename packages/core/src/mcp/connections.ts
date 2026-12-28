@@ -396,12 +396,16 @@ export interface McpSelection {
   plugins: string[];
 }
 
-/** The servers that settings and plugins together ask for. */
+/**
+ * The servers that settings, plugins and the client of the session together ask
+ * for. The settings can switch off any of them.
+ */
 export function selectMcpServers(
   settings: DeepCodeSettings,
   fromPlugins: Record<string, McpServerConfig> = {},
+  ofSession: Record<string, McpServerConfig> = {},
 ): McpSelection {
-  const own = settings.mcpServers ?? {};
+  const own = { ...settings.mcpServers, ...ofSession };
   const only = settings.enabledMcpjsonServers;
   const all = Object.entries({ ...fromPlugins, ...own });
   const isOff = (name: string): boolean =>

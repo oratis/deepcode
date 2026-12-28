@@ -70,6 +70,7 @@ deepcode --mode plan
 | [docs/combo.md](docs/combo.md)                                           | `/combo` —— 把做完的 thread 蒸馏成 skill                    |
 | [docs/workspaces.md](docs/workspaces.md)                                 | 并行工作区：一个任务一个 worktree（`deepcode workspace`）   |
 | [docs/web.md](docs/web.md)                                               | 在本机浏览器里使用会话、处理审批（`deepcode web`）          |
+| [docs/acp.md](docs/acp.md)                                               | 在 Zed、JetBrains 等编辑器里使用 DeepCode（`deepcode acp`） |
 | [docs/web3-payments.md](docs/web3-payments.md)                           | 用稳定币支付 HTTP 402 付费资源，支持 OKX Wallet（默认关闭） |
 | [docs/triggers.md](docs/triggers.md)                                     | 定时任务触发源：cron / ICS 日历 / 文件变更                  |
 | [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)                               | 5 分钟 launch 视频逐段录制脚本                              |
