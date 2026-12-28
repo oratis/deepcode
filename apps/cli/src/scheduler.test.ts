@@ -186,6 +186,24 @@ describe('runCronCommand', () => {
     expect(out.text()).toContain('/proj');
   });
 
+  it('list says what makes a job run, and which one cannot', async () => {
+    const job = { prompt: 'p', cwd: '/proj', enabled: true, createdAt: '2026-03-01T00:00:00Z' };
+    const jobs = [
+      { ...job, id: 'a', trigger: { kind: 'file', paths: ['schema.json', 'b\u001b[2J'] } },
+      { ...job, id: 'b', trigger: { kind: 'ics', path: 'team.ics', match: 'release' } },
+      { ...job, id: 'c', trigger: { kind: 'file', paths: [] } },
+    ];
+    await fs.mkdir(join(home, '.deepcode'));
+    await fs.writeFile(join(home, '.deepcode', 'cron.json'), JSON.stringify({ jobs }));
+    const out = sink();
+    expect(await runCronCommand(['list'], { home, output: out.stream })).toBe(0);
+    expect(out.text()).toContain('a  [changes to schema.json, b\\u{1b}[2J]  /proj');
+    expect(out.text()).toContain('b  [calendar team.ics matching "release"]  /proj');
+    await runCronCommand(['status'], { home, output: out.stream });
+    expect(out.text()).toContain('  c: cannot run, file trigger needs at least one path\n');
+    expect(out.text()).toContain('c  [never]  /proj\n    ⚠ cannot run: file trigger needs');
+  });
+
   it('install writes a plist with verbatim node+script program args', async () => {
     const out = sink();
     const code = await runCronCommand(['install'], {

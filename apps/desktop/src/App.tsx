@@ -3,7 +3,7 @@
 // Milestone: 0.1.2 — adds project-folder flow + inspector wiring + session refresh.
 
 import { t, useLanguage } from './lib/i18n.js';
-import { models } from './lib/models.js';
+import { models, needsDeepSeekKey } from './lib/models.js';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react';
 import {
   isBlocking,
@@ -28,7 +28,7 @@ import { UpdateBanner } from './components/UpdateBanner.js';
 import { registerShortcut } from './lib/keyboard.js';
 import { noticeFor, type GoalEnd } from './lib/notices.js';
 import { loadPreferences } from './lib/preferences.js';
-import { setWaitingCount, showNotice } from './lib/tauri-api.js';
+import { loadSettingsFile, setWaitingCount, showNotice } from './lib/tauri-api.js';
 import type { AgentEvt } from './lib/conversation.js';
 import { setActiveSessionId } from './lib/mac-session.js';
 import { loadProjectPath, saveProjectPath } from './lib/project.js';
@@ -68,7 +68,10 @@ type Panel = 'attention' | 'changes' | 'files' | 'goal' | 'inspector' | 'jobs';
 
 export function App(): JSX.Element {
   useLanguage();
+  /** Or none is needed. */
   const [hasKey, setHasKey] = useState<boolean | null>(null);
+  /** The user left the welcome page for a provider other than DeepSeek. */
+  const choosingProvider = useRef(false);
   const [projectPath, setProjectPath] = useState<string | null | undefined>(undefined);
   const projectPathRef = useRef(projectPath);
   projectPathRef.current = projectPath;
@@ -136,12 +139,21 @@ export function App(): JSX.Element {
   // Right side is an activity bar (48 px rail) that's always present; at most
   // one panel opens to its left at a time (VS Code model). The file panel keeps
   // its tabs while another one, or none, is open.
-  const [panel, setPanel] = useState<Panel | null>(null);
+  const [chosenPanel, setPanel] = useState<Panel | null>(null);
+  // Settings need the width, and a panel is about the conversation: it waits there.
+  const panel = SETTINGS_FAMILY.includes(screen) ? null : chosenPanel;
+  const leaveSettings = useCallback(
+    () => setScreen((now) => (SETTINGS_FAMILY.includes(now) ? 'repl' : now)),
+    [],
+  );
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Below this width (workspace.css) a panel lies over the conversation.
   const panelCovers = useMedia('(max-width: 1180px)');
   // Right-side file panel (§3.11): opens to the left of the rail.
-  const fp = useFilePanel(() => setPanel('files'));
+  const fp = useFilePanel(() => {
+    setPanel('files');
+    leaveSettings();
+  }, projectPath);
   // Changes panel (§ review): findings + working-tree diff, same right slot.
   const activeThread = useCallback(() => store.active()?.threadId ?? null, [store]);
   const conversation = useConversationSummary(store, activeKey);
@@ -231,8 +243,11 @@ export function App(): JSX.Element {
   const filesVisible = fp.isOpen && panel === 'files';
   const changesOpen = panel === 'changes';
   const toggle = useCallback(
-    (which: Panel) => setPanel((open) => (open === which ? null : which)),
-    [],
+    (which: Panel) => {
+      setPanel(panel === which ? null : which);
+      leaveSettings();
+    },
+    [panel, leaveSettings],
   );
   const toggleFiles = useCallback(() => {
     if (fp.isOpen) toggle('files');
@@ -390,9 +405,11 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     setLoadError(null);
-    void Promise.all([window.deepcode.creds.load(), loadProjectPath()])
-      .then(([credentials, path]) => {
-        setHasKey(credentials.hasKey);
+    // What is wrong with the file is for the settings screen to say.
+    const settings = loadSettingsFile().catch(() => ({}));
+    void Promise.all([window.deepcode.creds.load(), loadProjectPath(), settings])
+      .then(([credentials, path, settings]) => {
+        setHasKey(credentials.hasKey || !needsDeepSeekKey(settings));
         if (path) store.startDraft({ cwd: path });
         setProjectPath(path ?? null);
       })
@@ -431,6 +448,8 @@ export function App(): JSX.Element {
   async function handlePickProject(path: string): Promise<void> {
     await saveProjectPath(path);
     showDraft(path);
+    if (choosingProvider.current) setScreen('models');
+    choosingProvider.current = false;
   }
 
   if (loadError)
@@ -468,7 +487,16 @@ export function App(): JSX.Element {
 
   // Pre-onboarding: standalone hero — no shell.
   if (!hasKey) {
-    return <OnboardingScreen onComplete={() => setHasKey(true)} />;
+    return (
+      <OnboardingScreen
+        onComplete={() => setHasKey(true)}
+        onOther={() => {
+          choosingProvider.current = true;
+          setScreen('models');
+          setHasKey(true);
+        }}
+      />
+    );
   }
 
   // No project picked yet → folder picker overlay

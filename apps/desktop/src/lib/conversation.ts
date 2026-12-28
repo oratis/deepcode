@@ -21,6 +21,7 @@ import {
   appendToolUse,
   attachToolResult,
   finalizeStreaming,
+  interruptedLine,
   pickTarget,
   type Msg,
 } from './repl-stream.js';
@@ -316,6 +317,7 @@ function finishTurn(state: Conversation, event: AgentEvt): Conversation {
   // An ending for a turn this conversation has moved on from changes nothing.
   if (state.activeTurnId !== null && state.activeTurnId !== event.turnId) return state;
   const interrupted = event.stopReason === 'aborted';
+  const messages = finalizeStreaming(state.messages, interrupted);
   return {
     ...state,
     busy: false,
@@ -327,7 +329,7 @@ function finishTurn(state: Conversation, event: AgentEvt): Conversation {
     // What was queued counted on this turn doing its work.
     queuePaused: state.queuePaused || (state.queue.length > 0 && event.stopReason !== 'end_turn'),
     outcome: interrupted ? 'Interrupted' : event.stopReason === 'error' ? 'Failed' : 'Completed',
-    messages: finalizeStreaming(state.messages, interrupted),
+    messages: interrupted && state.busy ? [...messages, interruptedLine()] : messages,
     turnIds: withTurn(state.turnIds, event.turnId),
   };
 }

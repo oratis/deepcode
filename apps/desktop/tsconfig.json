@@ -15,9 +15,5 @@
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist", "dist-types", "src-tauri"],
-  "references": [
-    { "path": "../../packages/core" },
-    { "path": "../../packages/protocol" },
-    { "path": "../../packages/shared-ui" }
-  ]
+  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/protocol" }]
 }

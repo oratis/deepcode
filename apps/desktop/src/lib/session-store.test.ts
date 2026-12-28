@@ -295,7 +295,10 @@ describe('conversations side by side', () => {
     await store.stop(a.key);
     expect(server.sent('turn/interrupt')).toEqual([{ threadId: 'A', turnId: a.turnId }]);
     server.end('A', 'interrupted');
+    server.end('A', 'interrupted');
     expect(store.byThread('A')).toMatchObject({ busy: false, outcome: 'Interrupted' });
+    const said = store.byThread('A')!.messages.filter(({ role }) => role === 'system');
+    expect(said).toEqual([{ role: 'system', text: 'Interrupted' }]);
     expect(store.byThread('B')).toMatchObject({ busy: true, activeTurnId: b.turnId });
   });
 

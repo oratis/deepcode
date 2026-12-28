@@ -448,7 +448,7 @@ Selfware §6.3 的四步，映射到 DeepCode：
 供 `ledger rollback` / `plugin install` / `contract change` / `combo write` 共用。
 
 DeepCode 已有的更强项要保留：plugin 的 ed25519 签名 + 吊销列表
-（[`plugins/marketplace.ts`](../packages/core/src/plugins/marketplace.ts)）比 Selfware 的
+（`plugins/marketplace.ts`，从未接通，后来[删去](adr/0028-one-path.md#补充写了一半的功能)）比 Selfware 的
 `signature_required: false` 严格得多，**不降级**。值得从 Selfware 补的只有一个字段：
 制品元数据里的 **`provenance`（派生链，可含父哈希）** —— 用于回答"这个 plugin 是从哪个版本派生的"。
 

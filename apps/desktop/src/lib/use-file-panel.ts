@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { pickFile, sessionSnapshots, toolRead, type SessionSnapshot } from './tauri-api.js';
+import { t } from './i18n.js';
 import { getActiveSessionId } from './mac-session.js';
 import { registerShortcut } from './keyboard.js';
 import { filePanelReducer, initialFilePanelState } from './file-panel-reducer.js';
@@ -47,7 +48,7 @@ export interface UseFilePanel {
 }
 
 /** `onOpen`: a file was opened, however that came about, and wants to be seen. */
-export function useFilePanel(onOpen: () => void): UseFilePanel {
+export function useFilePanel(onOpen: () => void, folder?: string | null): UseFilePanel {
   const [state, dispatch] = useReducer(filePanelReducer, loadWidth(), initialFilePanelState);
   // Per-path snapshot cache (with blob contents) so selectHistory can recompute
   // a diff without re-hitting Tauri. Refreshed on every open().
@@ -100,12 +101,12 @@ export function useFilePanel(onOpen: () => void): UseFilePanel {
 
   const openViaPicker = useCallback(async (): Promise<void> => {
     try {
-      const p = await pickFile();
+      const p = await pickFile({ title: t('Open a file'), defaultPath: folder ?? undefined });
       if (p) await open(p);
     } catch {
       /* picker cancelled */
     }
-  }, [open]);
+  }, [open, folder]);
 
   const close = useCallback((index: number) => dispatch({ type: 'close', index }), []);
   const select = useCallback((index: number) => dispatch({ type: 'select', index }), []);

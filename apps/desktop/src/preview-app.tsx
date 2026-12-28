@@ -4,6 +4,8 @@
 // Tauri backend or a rebuild. Not in the prod bundle (build input = index.html).
 //
 //   /preview-app.html                     a server without the optional features
+//   /preview-app.html?scenario=welcome    first start, without a key
+//   /preview-app.html?scenario=local      no key either, but a model on this computer
 //   /preview-app.html?scenario=parallel   three workspaces and a needs-me queue
 //   /preview-app.html?capabilities=changes  a branch to commit, push and open
 //   /preview-app.html?capabilities=rewind   messages to go back to before
@@ -186,7 +188,8 @@ const MOCK_MESSAGES = [
 ];
 
 const query = new URLSearchParams(window.location.search);
-const parallel = query.get('scenario') === 'parallel';
+const scenario = query.get('scenario');
+const parallel = scenario === 'parallel';
 const offered =
   query.get('capabilities')?.split(',') ??
   (parallel
@@ -262,7 +265,12 @@ let windowTheme = '';
 let settingsFile: Record<string, unknown> = {
   projectPath: '/Users/oratis/Projects/DeepCode/test',
   statusLine: { type: 'command' },
+  ...(scenario === 'local' && {
+    model: 'local-1',
+    providers: { local: { baseURL: 'http://127.0.0.1:1234/v1', models: ['local-1'] } },
+  }),
 };
+let hasKey = scenario !== 'welcome' && scenario !== 'local';
 let updateInstalled = false;
 /** Providers other than DeepSeek that have a key. */
 const storedKeys = new Set(['kimi']);
@@ -1079,7 +1087,7 @@ mockIPC(
         return null;
       }
       case 'credential_status':
-        return { hasKey: true, baseUrl: 'https://api.deepseek.com/v1', providers: [...storedKeys] };
+        return { hasKey, baseUrl: 'https://api.deepseek.com/v1', providers: [...storedKeys] };
       case 'get_app_info':
         return { version: '0.1.6', platform: 'macos', home_dir: '/Users/oratis' };
       case 'get_settings_path':
@@ -1133,6 +1141,7 @@ mockIPC(
         settingsFile = structuredClone(payload.value as Record<string, unknown>);
         return null;
       case 'save_credentials':
+        hasKey = true;
         return null;
       case 'plugin:updater|check':
         return query.has('update')

@@ -38,6 +38,11 @@ neither of which is a time.
 
 A job without `"enabled": true` does not run.
 
+`deepcode cron list` shows for each job what makes it run. A job that cannot run,
+for instance because its trigger has no path, is marked with the reason, there
+and in `deepcode cron status`, and the scheduler writes it into its log once. The
+other jobs run as usual.
+
 `schedule` still works and still means cron. A job written before triggers
 existed needs no migration — a store nobody has to rewrite cannot be rewritten
 wrongly.

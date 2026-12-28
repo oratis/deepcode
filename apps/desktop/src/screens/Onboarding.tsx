@@ -8,9 +8,11 @@ import { openUrl } from '../lib/tauri-api.js';
 
 interface OnboardingProps {
   onComplete: () => void;
+  /** The user has another provider, or a model on this computer. */
+  onOther: () => void;
 }
 
-export function OnboardingScreen({ onComplete }: OnboardingProps): JSX.Element {
+export function OnboardingScreen({ onComplete, onOther }: OnboardingProps): JSX.Element {
   const [apiKey, setApiKey] = useState('');
   const [baseURL, setBaseURL] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -97,6 +99,9 @@ export function OnboardingScreen({ onComplete }: OnboardingProps): JSX.Element {
           {error && <div className="error">{error}</div>}
 
           <div className="actions">
+            <button type="button" className="btn" disabled={submitting} onClick={onOther}>
+              {t('Use another provider')}
+            </button>
             <button
               type="submit"
               className="btn btn-primary"

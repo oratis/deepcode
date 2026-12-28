@@ -13,8 +13,10 @@ import { stillRuns, thisProcess, withLock, type ProcessId } from '../process-loc
 import { replaceFile } from '../sessions/lease.js';
 import type { TriggerProfile } from './profile.js';
 import {
+  describeTrigger,
   isTriggerDue,
   resolveTrigger,
+  validateTrigger,
   type TriggerSource,
   type TriggerVerdict,
 } from './triggers.js';
@@ -56,6 +58,8 @@ export interface CronJob {
   lastFinishedAt?: string;
   lastResult?: 'completed' | 'failed' | 'interrupted';
   lastError?: string;
+  /** Why it cannot run, as the scheduler has said in its log. */
+  problem?: string;
   /** The run that is going on, and whose it is. */
   running?: ProcessId & { token: string; startedAt: string };
   enabled: boolean;
@@ -202,6 +206,12 @@ export function beginCronTick(now: Date, home: string = homedir()): Promise<Cron
         endRun(job, 'interrupted', now);
         notes.push(`${job.id}: the run of ${run.startedAt} was interrupted and is not repeated`);
       }
+      const problem = job.enabled ? jobProblem(job) : null;
+      // Once, not every minute until somebody looks.
+      if (problem && problem !== job.problem) notes.push(`${job.id}: cannot run, ${problem}`);
+      if (problem) job.problem = problem;
+      else delete job.problem;
+      if (problem) continue;
       // A file trigger compares with `lastRunAt`. Without a first one, the job
       // would stay silent forever while looking configured.
       if (job.enabled && !job.lastRunAt && resolveTrigger(job).kind === 'file') {
@@ -354,6 +364,19 @@ export function isCronDue(schedule: string, date: Date): boolean {
   return true;
 }
 
+/** Why a job never runs, or nothing if it can. */
+export function jobProblem(job: CronJob): string | null {
+  const source = resolveTrigger(job);
+  return (
+    validateTrigger(source) ?? (source.kind === 'cron' ? validateCronExpr(source.schedule) : null)
+  );
+}
+
+/** When a job runs, in a few words. */
+export function describeSchedule(job: CronJob): string {
+  return jobProblem(job) ? 'never' : describeTrigger(resolveTrigger(job));
+}
+
 export interface DueJob {
   job: CronJob;
   verdict: TriggerVerdict;
@@ -370,7 +393,7 @@ export interface DueJob {
 export async function dueJobsWithTriggers(jobs: CronJob[], now: Date): Promise<DueJob[]> {
   const out: DueJob[] = [];
   for (const job of jobs) {
-    if (!job.enabled) continue;
+    if (!job.enabled || jobProblem(job)) continue;
     const verdict = await isTriggerDue(
       resolveTrigger(job),
       {
@@ -388,10 +411,7 @@ export async function dueJobsWithTriggers(jobs: CronJob[], now: Date): Promise<D
 }
 
 export {
-  describeTrigger,
-  isTriggerDue,
   resolveTrigger,
-  validateTrigger,
   type TriggerContext,
   type TriggerSource,
   type TriggerVerdict,

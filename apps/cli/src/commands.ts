@@ -20,7 +20,9 @@ import {
   ModelCatalog,
   resolveSandboxMode,
   estimateCost,
+  openCheckout,
   redact,
+  visible,
   writeSettings,
   VERSION,
   type Credentials,
@@ -28,6 +30,7 @@ import {
 } from '@deepcode/core';
 import { execFile } from 'node:child_process';
 import { readFile, realpath, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -35,30 +38,12 @@ import type { SessionMcp } from './session-mcp.js';
 
 const execFileAsync = promisify(execFile);
 
-/** Environment for spawning git: strips inherited GIT_* (e.g. a GIT_DIR leaked
+/** Environment for spawning gh, which asks git: strips inherited GIT_* (e.g. a GIT_DIR leaked
  *  from a parent git hook) so the call targets `cwd`, not the hook's repo. */
 function gitEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const k of Object.keys(env)) if (k.startsWith('GIT_')) delete env[k];
   return env;
-}
-
-/** Run a git subcommand in `cwd`, never throwing. */
-async function runGit(
-  cwd: string,
-  args: string[],
-): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-  try {
-    const { stdout, stderr } = await execFileAsync('git', args, {
-      cwd,
-      env: gitEnv(),
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    return { ok: true, stdout, stderr };
-  } catch (err) {
-    const e = err as { stdout?: string; stderr?: string; message?: string };
-    return { ok: false, stdout: e.stdout ?? '', stderr: e.stderr ?? e.message ?? 'git failed' };
-  }
 }
 
 /** Run a `gh` (GitHub CLI) subcommand in `cwd`, never throwing. `code` is the
@@ -1109,33 +1094,29 @@ export const DiffCommand: SlashCommand = {
   name: '/diff',
   description: 'Show uncommitted changes in the working tree (git diff + untracked files).',
   async run(_args, ctx) {
-    const inside = await runGit(ctx.cwd, ['rev-parse', '--is-inside-work-tree']);
-    if (!inside.ok || inside.stdout.trim() !== 'true') {
-      return ['Not a git repository (or git is unavailable) — nothing to diff.'];
-    }
-    const status = await runGit(ctx.cwd, ['status', '--short']);
-    if (status.ok && status.stdout.trim() === '') {
-      return ['Working tree clean — no uncommitted changes.'];
-    }
-    const lines: string[] = ['Uncommitted changes:', ''];
-    if (status.stdout.trim()) {
-      lines.push(...status.stdout.trimEnd().split('\n'), '');
-    }
-    // `diff HEAD` covers staged + unstaged edits to tracked files. It fails in a
-    // repo with no commits yet (no HEAD) — that's fine, status/untracked still show.
-    const diff = await runGit(ctx.cwd, ['--no-pager', 'diff', 'HEAD']);
+    // As the app-server reads it: without the programs a repository can name.
+    const home = process.env.DEEPCODE_HOME ?? resolve(ctx.home ?? homedir(), '.deepcode');
+    const checkout = await openCheckout(home, ctx.cwd);
+    if (!checkout) return ['Not a git repository (or git is unavailable) — nothing to diff.'];
+    const read = async (args: string[]): Promise<string[]> =>
+      visible((await checkout.run(args)).replaceAll('\r\n', '\n').trimEnd()).split('\n');
+    const status = await read(['status', '--short']);
+    if (status.join('') === '') return ['Working tree clean — no uncommitted changes.'];
+    const lines: string[] = ['Uncommitted changes:', '', ...status, ''];
+    // `diff HEAD` covers staged + unstaged edits to tracked files. Without a
+    // commit there is no HEAD; what is new still shows.
+    const committed = await checkout.ask(['rev-parse', '--verify', '--quiet', 'HEAD']);
+    const diff = !committed
+      ? []
+      : await read(['diff', '--no-ext-diff', '--no-textconv', '--no-color', 'HEAD']);
     const MAX = 300;
-    if (diff.ok && diff.stdout.trim()) {
-      const diffLines = diff.stdout.split('\n');
-      lines.push(...diffLines.slice(0, MAX));
-      if (diffLines.length > MAX) {
-        lines.push(`… (${diffLines.length - MAX} more lines — run \`git diff\` for the full diff)`);
-      }
+    if (diff.join('')) lines.push(...diff.slice(0, MAX));
+    if (diff.length > MAX) {
+      lines.push(`… (${diff.length - MAX} more lines — run \`git diff\` for the full diff)`);
     }
-    const untracked = await runGit(ctx.cwd, ['ls-files', '--others', '--exclude-standard']);
-    if (untracked.ok && untracked.stdout.trim()) {
-      lines.push('', 'Untracked files:');
-      for (const f of untracked.stdout.trim().split('\n')) lines.push(`  ? ${f}`);
+    const untracked = await read(['ls-files', '--others', '--exclude-standard']);
+    if (untracked.join('')) {
+      lines.push('', 'Untracked files:', ...untracked.map((path) => `  ? ${path}`));
     }
     return lines;
   },

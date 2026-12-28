@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A status line in the CLI.** `statusLine` in your settings names a command whose first line is shown above each prompt; it gets the model, mode, effort and folder. The setting could be written before, but did nothing. One from a project's settings runs only in a folder you trust. See [the status line](docs/cli-flags.md#status-line).
+- `deepcode cron list` shows what makes a job run for calendar and file triggers too, instead of `[undefined]`, and marks a job that cannot run with the reason.
 - The change ledger, `/rewind` and **Revert** in a review know which files a command changed: created, changed and deleted ones, uncommitted files, and commands that failed or were stopped. This needs a Git repository. See [what is covered](docs/change-ledger.md#what-a-command-changed).
 - The changes of sub-agents are recorded and can be undone. The ledger names the sub-agent.
 - Desktop: **Rewind** on each of your messages goes back to before it, in the conversation, the files, or both, after a form that lists every file. Files that somebody else changed stay as they are. **Undo** brings it all back until you send the next message. `/rewind` does the same for the last one. See [going back in the desktop app](docs/change-ledger.md#in-the-desktop-app).
@@ -81,12 +83,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `/diff` in the CLI no longer runs programs that the repository's configuration names, such as `diff.external` or a text conversion, and shows control characters instead of sending them to your terminal.
 - **A sandboxed command could get a program run outside the sandbox by the next command.** Before each command DeepCode took a checkpoint with `git stash create`, and Git ran what the repository's configuration names, such as `core.fsmonitor`. A command can create a repository with such a configuration in a folder that has none.
 - **Opening the Changes panel, in the desktop app or VS Code, could run a program outside the sandbox.** In a folder that was not a Git repository, a sandboxed command could create one whose configuration names programs, and reading the diff ran them. They are off now, and so is fetching what a partial clone lacks. See [the security model](docs/security-model.md#commits-pushes-and-pull-requests).
 - Git's automatic maintenance no longer starts from DeepCode's own Git calls for workspaces. It can run a program too.
 
 ### Fixed
 
+- **VS Code: the chat view opens.** It stayed empty, with "There is no data provider registered that can provide view data", in 0.4.0 and 0.6.1 too.
+- **Desktop: you can start with a provider of your own, without a DeepSeek key.** The app stayed on its first page, which asks for one. The page now also leads to the other providers.
+- What the model had written before you stopped it, or before the connection failed, is no longer missing when you open the session again, and the model sees it too. The desktop app marks such a turn as interrupted.
+- Desktop: the settings are no longer squeezed out of sight by a panel that is open on the right.
+- Desktop: **Open a file** starts in the project's folder, not in Documents.
+- One scheduled job with a mistake in `cron.json` no longer keeps the others from running.
 - **Long sessions in the desktop app and editors got slower with every turn, and used more and more memory.** Everything said so far was written and read again several times in each turn: 20 turns could take 540 MB, and 120 turns more than six minutes of DeepCode's own time. A turn now costs about the same however long the session is. Sessions of 0.5 and later need no change, and those versions still open them.
 - **One damaged session kept the desktop app from listing any.** The others are listed now, and the damaged one is named with the reason.
 - A message sent right after the end of a turn could be refused with "already has an active writer".

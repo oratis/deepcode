@@ -103,15 +103,15 @@ it. Full guide: [workspaces.md](workspaces.md).
 
 ## Overrides
 
-| Flag                          | Effect                                            | Milestone                           |
-| ----------------------------- | ------------------------------------------------- | ----------------------------------- |
-| `--settings <path>`           | Override settings.json discovery                  | M2 parser ✅; loader integration M3 |
-| `--agents <dir>`              | Override sub-agents dir                           | M4                                  |
-| `--mcp-config <path>`         | Override MCP server config                        | M3                                  |
-| `--plugin-dir <dir>`          | Mount a local plugin dir                          | M5                                  |
-| `--plugin-url <gh:user/repo>` | Mount a remote plugin                             | M5                                  |
-| `--no-plugins`                | Disable all plugins for this run, also with `-p`  | ✅                                  |
-| `--strict`                    | Strict mode (official marketplace only, no hooks) | M5                                  |
+| Flag                          | Effect                                           | Milestone                           |
+| ----------------------------- | ------------------------------------------------ | ----------------------------------- |
+| `--settings <path>`           | Override settings.json discovery                 | M2 parser ✅; loader integration M3 |
+| `--agents <dir>`              | Override sub-agents dir                          | M4                                  |
+| `--mcp-config <path>`         | Override MCP server config                       | M3                                  |
+| `--plugin-dir <dir>`          | Mount a local plugin dir                         | M5                                  |
+| `--plugin-url <gh:user/repo>` | Mount a remote plugin                            | M5                                  |
+| `--no-plugins`                | Disable all plugins for this run, also with `-p` | ✅                                  |
+| `--strict`                    | Strict mode (no hooks)                           | M5                                  |
 
 ## Configuration discovery order
 
@@ -135,6 +135,39 @@ On macOS the CLI stores the key in the Keychain and removes the one in the file;
 writes the file. So the key saved last is the one used. Kimi and GLM use their environment variable,
 then their own entry under `providers` in the file. See [multi-model.md](multi-model.md).
 
+## Status line
+
+`statusLine` in your settings names a command whose first line of output the CLI
+shows above each prompt:
+
+```json
+{
+  "statusLine": { "type": "command", "command": "~/.deepcode/statusline.sh" }
+}
+```
+
+It runs in the session's folder and gets the session as JSON on its standard input:
+
+```json
+{
+  "session_id": "…",
+  "model": "deepseek-chat",
+  "cwd": "/repo",
+  "mode": "default",
+  "effort": "medium",
+  "version": "0.6.1",
+  "output_style": "concise"
+}
+```
+
+- It has two seconds. If it takes longer or fails, there is no line; what it started is stopped too.
+- Colors are left out, and so is everything after 200 characters.
+- What you type while it runs is not lost.
+- Like a hook, it runs outside the sandbox with your rights. One from a project's settings runs only
+  if you [trust the folder](security-model.md).
+
+The desktop app, VS Code and `deepcode -p` do not run it.
+
 ## Exit codes
 
 | Code | Meaning                                                                                      |
@@ -153,10 +186,10 @@ implementation and `docs/quickstart.md` were always the accurate pair.
 
 ## Environment variables
 
-| Variable                | Effect                                                                                    |
-| ----------------------- | ----------------------------------------------------------------------------------------- |
-| `DEEPSEEK_API_KEY`      | API key fallback (used if Keychain/file empty)                                            |
-| `DEEPSEEK_AUTH_TOKEN`   | Bearer token (takes precedence over API key)                                              |
-| `DEEPCODE_HOME`         | Data directory for the app-server and workspaces                                          |
-| `DEEPCODE_SESSIONS_DIR` | Override `~/.deepcode/sessions/`                                                          |
-| `DEEPCODE_EFFORT_LEVEL` | Default effort (overrides settings, beneath `--effort`), also for `-p` and the app-server |
+| Variable                | Effect                                                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `DEEPSEEK_API_KEY`      | API key fallback (used if Keychain/file empty)                                                                         |
+| `DEEPSEEK_AUTH_TOKEN`   | Bearer token (takes precedence over API key)                                                                           |
+| `DEEPCODE_HOME`         | Data directory for the app-server and workspaces. The CLI's settings, plugins and scheduled jobs stay in `~/.deepcode` |
+| `DEEPCODE_SESSIONS_DIR` | Override `~/.deepcode/sessions/`                                                                                       |
+| `DEEPCODE_EFFORT_LEVEL` | Default effort (overrides settings, beneath `--effort`), also for `-p` and the app-server                              |

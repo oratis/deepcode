@@ -147,12 +147,14 @@ export async function pickFolder(
 }
 
 /** Show native file-picker dialog (single file). Returns absolute path or null on cancel. */
-export async function pickFile(opts: { defaultPath?: string } = {}): Promise<string | null> {
+export async function pickFile(
+  opts: { defaultPath?: string; title?: string } = {},
+): Promise<string | null> {
   const { open } = await import('@tauri-apps/plugin-dialog');
   const result: unknown = await open({
     multiple: false,
     directory: false,
-    title: t('Attach a file'),
+    title: opts.title ?? t('Attach a file'),
     defaultPath: opts.defaultPath,
   });
   if (typeof result === 'string') return result;

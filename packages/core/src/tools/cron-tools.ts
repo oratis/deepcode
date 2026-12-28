@@ -7,6 +7,8 @@
 import {
   addCronJob,
   describeLastRun,
+  describeSchedule,
+  jobProblem,
   listCronJobs,
   removeCronJob,
   resolveUnattendedApproval,
@@ -114,7 +116,8 @@ export const CronListTool: ToolHandler = {
     if (jobs.length === 0) return { content: 'No scheduled jobs.', data: { jobs: [] } };
     const lines = jobs.map(
       (j) =>
-        `${j.id}  [${j.schedule}]${j.enabled ? '' : ' (disabled)'}  ` +
+        `${j.id}  [${describeSchedule(j)}]${j.enabled ? '' : ' (disabled)'}  ` +
+        (jobProblem(j) ? `cannot run: ${jobProblem(j)}  ` : '') +
         `approval=${resolveUnattendedApproval(j)}  ${j.prompt.slice(0, 60)}` +
         (describeLastRun(j) ? `  (last: ${describeLastRun(j)})` : ''),
     );

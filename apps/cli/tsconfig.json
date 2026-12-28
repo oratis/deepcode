@@ -9,9 +9,5 @@
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"],
-  "references": [
-    { "path": "../../packages/core" },
-    { "path": "../../packages/shared-ui" },
-    { "path": "../server" }
-  ]
+  "references": [{ "path": "../../packages/core" }, { "path": "../server" }]
 }

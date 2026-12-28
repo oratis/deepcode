@@ -409,6 +409,7 @@ export const zh = {
     '路径会保存到 ~/.deepcode/settings.json，下次启动不用再选。',
   'Choose a project folder for DeepCode': '为 DeepCode 选择项目文件夹',
   'Attach a file': '附加文件',
+  'Open a file': '打开文件',
 
   // Sidebar
   'Needs approval': '等待批准',
@@ -1193,6 +1194,7 @@ export const zh = {
     '在 {site} 获取。Key 保存在本机的 ~/.deepcode/credentials.json 里，只在调用 api.deepseek.com 时发送。',
   'Custom base URL (optional, for proxies)': '自定义接口地址（可选，用于代理）',
   'Continue →': '继续 →',
+  'Use another provider': '使用其他服务商',
 
   // Going back to before a message
   Rewind: '回退',

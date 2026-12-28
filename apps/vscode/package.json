@@ -116,6 +116,7 @@
     "views": {
       "deepcode": [
         {
+          "type": "webview",
           "id": "deepcode.chat",
           "name": "Chat"
         }

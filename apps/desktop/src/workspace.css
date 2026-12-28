@@ -126,6 +126,10 @@ textarea:focus-visible {
 .composer .send-btn.stop:hover:not(:disabled) {
   background: var(--stop);
 }
+/* The box around it shows the focus. */
+.composer textarea:focus-visible {
+  outline: none;
+}
 .composer textarea {
   min-height: 62px;
   font-size: 14px;
