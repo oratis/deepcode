@@ -33,7 +33,8 @@
     "targets": ["app"],
     "resources": {
       "../../../packages/core/skills": "skills",
-      "../../server/dist-sidecar/app-server.cjs": "app-server.cjs"
+      "../../server/dist-sidecar/app-server.cjs": "app-server.cjs",
+      "../../server/dist-sidecar/THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
     },
     "externalBin": ["binaries/deepcode-runtime"],
     "category": "public.app-category.developer-tools",

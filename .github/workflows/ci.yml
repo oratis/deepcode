@@ -103,6 +103,19 @@ jobs:
       - name: Kernel Node 22 / browser / sidecar / VSIX smoke
         run: pnpm spike:harness-kernel apps/vscode/dist/harness-kernel-report.json
 
+      # The latest release and the last one with the old session files, each in
+      # turn with this version on the same data.
+      - name: Upgrade and downgrade rehearsal
+        run: |
+          for tag in v0.6.1 v0.4.0; do
+            git fetch --no-tags --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
+            pnpm rehearse:upgrade "$tag" "apps/vscode/dist/rehearsal-$tag.json"
+          done
+
+      - name: A long session costs no more per turn than a new one
+        if: runner.os == 'Linux'
+        run: pnpm measure:runtime apps/vscode/dist/runtime-report.json
+
       - name: Upload release-gate diagnostics
         if: failure()
         uses: actions/upload-artifact@v7
@@ -111,6 +124,8 @@ jobs:
           path: |
             apps/vscode/dist/release-gate-report.json
             apps/vscode/dist/harness-kernel-report.json
+            apps/vscode/dist/rehearsal-*.json
+            apps/vscode/dist/runtime-report.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -170,6 +185,7 @@ jobs:
           touch "$runtime"
           mkdir -p apps/server/dist-sidecar
           touch apps/server/dist-sidecar/app-server.cjs
+          touch apps/server/dist-sidecar/THIRD_PARTY_NOTICES.md
       - name: Check and test Tauri backend
         run: |
           cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --locked

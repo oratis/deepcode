@@ -29,6 +29,7 @@ import {
   type UsageUpdatedEvent,
   type WorkspaceDiffParams,
   type WorkspaceDiffResult,
+  turnIdOf,
 } from '@deepcode/protocol';
 
 import type { Attempts, AttemptsPort } from './attempts.js';
@@ -160,6 +161,8 @@ interface ActiveTurn {
   task: Promise<void>;
   /** Gives back the place among those that run. Absent without one. */
   release?: () => void;
+  /** Clients know that it is over. What is left is to give the session back. */
+  ended?: true;
 }
 
 type PendingInteraction =
@@ -205,6 +208,10 @@ export class AppServer {
       newId: options.newId,
       newTraceId: this.newTraceId,
       onEvent: (event) => {
+        if (/^turn\.(?:completed|failed|interrupted)$/.test(event.type)) {
+          const turn = this.activeTurns.get(turnIdOf(event)!);
+          if (turn) turn.ended = true;
+        }
         options.onEvent?.(event);
         this.attention?.observe(event, () => this.now());
       },
@@ -241,6 +248,7 @@ export class AppServer {
       method: request.method,
     });
     try {
+      await this.givenBack(request.params?.threadId);
       const result = await this.dispatch(request, traceId);
       this.trace({
         event: 'protocol.request.completed',
@@ -275,6 +283,14 @@ export class AppServer {
         },
       };
     }
+  }
+
+  /** A client that heard of the end of a turn may go on with the session at once. */
+  private async givenBack(threadId: unknown): Promise<void> {
+    const ended = [...this.activeTurns.values()].filter(
+      (turn) => turn.ended && turn.threadId === threadId,
+    );
+    await Promise.allSettled(ended.map(({ task }) => task));
   }
 
   async waitForIdle(): Promise<void> {

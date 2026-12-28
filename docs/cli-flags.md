@@ -21,19 +21,21 @@ deepcode acp                            # an agent for editors, see acp.md
 
 ## Action triggers
 
-| Flag                     | Effect                                                                                               | Milestone |
-| ------------------------ | ---------------------------------------------------------------------------------------------------- | --------- |
-| `-h`, `--help`           | Print usage                                                                                          | M2 ✅     |
-| `-v`, `--version`        | Print version                                                                                        | M2 ✅     |
-| `doctor`                 | Health check (runtime, credentials, config provenance/trust/issues)                                  | M2 ✅     |
-| `upgrade`                | Print `npm i -g @oratis/deepcode@latest` hint                                                        | M2 ✅     |
-| `requests [<id>] [<n>]`  | What was sent to the model, `--json` ([guide](conversations.md))                                     | ✅        |
-| `payments status`        | x402 payment settings, limits and use ([guide](web3-payments.md))                                    | ✅        |
-| `payments history [n]`   | The latest payments; both take `--json`                                                              | ✅        |
-| `plugins <cmd>`          | `list`, `inspect`, `install`, `update`, `rollback`, `uninstall`, `new`, `test` ([guide](plugins.md)) | ✅        |
-| `web [--port <n>]`       | Your sessions in a browser, until Ctrl+C ([guide](web.md))                                           | ✅        |
-| `acp`                    | Agent Client Protocol over stdio, for editors ([guide](acp.md))                                      | ✅        |
-| `-p`, `--print <prompt>` | Headless one-shot                                                                                    | M8        |
+| Flag                     | Effect                                                                                                   | Milestone |
+| ------------------------ | -------------------------------------------------------------------------------------------------------- | --------- |
+| `-h`, `--help`           | Print usage                                                                                              | M2 ✅     |
+| `-v`, `--version`        | Print version                                                                                            | M2 ✅     |
+| `doctor`                 | Health check (runtime, credentials, config provenance/trust/issues)                                      | M2 ✅     |
+| `upgrade`                | Print `npm i -g @oratis/deepcode@latest` hint                                                            | M2 ✅     |
+| `requests [<id>] [<n>]`  | What was sent to the model, `--json` ([guide](conversations.md))                                         | ✅        |
+| `sessions [<id>]`        | Whether each session can be read and continued, `--json` ([guide](conversations.md#check-your-sessions)) | ✅        |
+| `sessions import <id>`   | Take one over from DeepCode 0.4 or earlier; `--dry-run` only shows what it would do                      | ✅        |
+| `payments status`        | x402 payment settings, limits and use ([guide](web3-payments.md))                                        | ✅        |
+| `payments history [n]`   | The latest payments; both take `--json`                                                                  | ✅        |
+| `plugins <cmd>`          | `list`, `inspect`, `install`, `update`, `rollback`, `uninstall`, `new`, `test` ([guide](plugins.md))     | ✅        |
+| `web [--port <n>]`       | Your sessions in a browser, until Ctrl+C ([guide](web.md))                                               | ✅        |
+| `acp`                    | Agent Client Protocol over stdio, for editors ([guide](acp.md))                                          | ✅        |
+| `-p`, `--print <prompt>` | Headless one-shot                                                                                        | M8        |
 
 ## Session shaping
 

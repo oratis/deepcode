@@ -340,6 +340,15 @@
   max-width: 440px;
   margin: 12px auto 18px;
 }
+.session-browser-unreadable {
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.session-browser-unreadable summary {
+  cursor: pointer;
+}
 .session-browser-hint {
   color: var(--text-3);
   text-align: center;

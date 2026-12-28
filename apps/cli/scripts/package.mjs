@@ -5,6 +5,13 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
+import {
+  billOfMaterials,
+  inputsOf,
+  noticesText,
+  npmPackages,
+} from '../../../scripts/third-party.mjs';
+
 const cliRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(cliRoot, '../..');
 const output = join(cliRoot, 'dist/npm');
@@ -41,8 +48,9 @@ const result = await build({
 });
 await chmod(join(staging, 'dist/cli.js'), 0o755);
 // The client only. It starts the CLI next to it, which has everything else.
-await build({
+const sdk = await build({
   absWorkingDir: root,
+  metafile: true,
   entryPoints: [join(root, 'apps/server/src/sdk.ts')],
   outfile: join(staging, 'dist/sdk.js'),
   bundle: true,
@@ -90,7 +98,15 @@ const manifest = {
   optionalDependencies: server.optionalDependencies,
 };
 await writeFile(join(staging, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
-await writeFile(join(staging, 'THIRD_PARTY_NOTICES.md'), await bundledNotices(result.metafile));
+const inside = await npmPackages(
+  [result, sdk].flatMap(({ metafile }) => inputsOf(metafile, root)),
+  await readFile(join(root, 'pnpm-lock.yaml'), 'utf8'),
+);
+await writeFile(join(staging, 'THIRD_PARTY_NOTICES.md'), noticesText(inside));
+await writeFile(
+  join(output, `deepcode-cli-${source.version}.cdx.json`),
+  JSON.stringify(billOfMaterials(source, inside), null, 2) + '\n',
+);
 const packed = JSON.parse(
   execFileSync(
     'npm',
@@ -145,35 +161,4 @@ async function sdkTypes() {
   await write(join(root, 'packages/core/dist/plugins/author.d.ts'), 'plugin.d.ts');
   for (const file of await readdir(protocol))
     if (file.endsWith('.d.ts')) await write(join(protocol, file), `protocol/${file}`);
-}
-
-async function bundledNotices(metafile) {
-  const packages = new Map();
-  for (const input of Object.keys(metafile.inputs)) {
-    if (!input.includes('node_modules/')) continue;
-    let directory = dirname(resolve(root, input));
-    while (directory !== dirname(directory)) {
-      try {
-        const pkg = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
-        if (pkg.name && pkg.version) {
-          packages.set(`${pkg.name}@${pkg.version}`, { directory, pkg });
-          break;
-        }
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-      }
-      directory = dirname(directory);
-    }
-  }
-  const notices = ['# Bundled third-party notices\n'];
-  for (const [name, { directory, pkg }] of [...packages].sort(([a], [b]) => a.localeCompare(b))) {
-    const files = (await readdir(directory)).filter((file) =>
-      /^(?:licen[cs]e|copying|notice)(?:[.-].*)?$/i.test(file),
-    );
-    if (!files.length) throw new Error(`No license notice found for bundled dependency ${name}`);
-    notices.push(`## ${name}\n\nLicense: ${pkg.license ?? 'see notice below'}\n`);
-    for (const file of files.sort())
-      notices.push(`### ${file}\n\n${await readFile(join(directory, file), 'utf8')}\n`);
-  }
-  return notices.join('\n');
 }

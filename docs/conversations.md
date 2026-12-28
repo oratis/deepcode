@@ -72,3 +72,29 @@ pass it on.
 
 Requests of sub-agents and for summaries are not on record, nor are those of the
 Claude Agent SDK engine. How it works: [ADR 0013](adr/0013-request-record.md).
+
+## Check your sessions
+
+```bash
+deepcode sessions                              # read all of them, and say how each is
+deepcode sessions check <session>              # only this one
+deepcode sessions import <session> --dry-run   # what an import would bring, and from where
+deepcode sessions import <session>             # do it, then read it back and compare
+```
+
+| It says                  | What that means                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `ready`                  | You can go on with it.                                                                                 |
+| `from an older DeepCode` | From 0.4 or earlier. It is taken over with your next message, or by `import`. The old files stay.      |
+| `can only be read`       | There is not enough of it to go on, and the line below says why. Start a new session.                  |
+| `CANNOT BE READ`         | Its files are damaged, or a newer DeepCode wrote them. Nothing is changed in them. The exit code is 1. |
+
+One session that cannot be read does not hide the others. The desktop app names it below
+the list under **All sessions**.
+
+Checking changes nothing. Nothing is imported when DeepCode starts, and no session is
+imported unless you go on with it or ask for it.
+
+You can go back to DeepCode 0.5.0 or later with the same sessions, and return. A version
+before 0.5 opens its own old files, without what was said since. How it works:
+[ADR 0027](adr/0027-compact-journal.md).

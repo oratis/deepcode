@@ -56,13 +56,19 @@ try {
   assert.equal(manifest.optionalDependencies['@anthropic-ai/claude-agent-sdk'], '0.3.310');
   const notices = await readFile(join(packageRoot, 'THIRD_PARTY_NOTICES.md'), 'utf8');
   for (const dependency of [
-    '@deepseek-ai/cordis@4.1.0',
-    '@deepseek-ai/cosmokit@1.9.0',
-    '@modelcontextprotocol/sdk@',
-    'openai@',
+    '- @deepseek-ai/cordis 4.1.0: MIT',
+    '- @deepseek-ai/cosmokit 1.9.0: MIT',
+    '- @modelcontextprotocol/sdk ',
+    '- openai ',
   ])
     assert(notices.includes(dependency), `Missing ${dependency} notice`);
   assert(notices.includes('Permission is hereby granted'));
+  const bill = JSON.parse(
+    await readFile(join(cliRoot, `dist/npm/deepcode-cli-${report.version}.cdx.json`), 'utf8'),
+  );
+  assert(bill.components.length > 15);
+  for (const { name, version } of bill.components)
+    assert(notices.includes(`\n- ${name} ${version}: `), `${name} has no notice`);
   const schema = JSON.parse(
     await readFile(join(packageRoot, 'schemas/settings.schema.json'), 'utf8'),
   );

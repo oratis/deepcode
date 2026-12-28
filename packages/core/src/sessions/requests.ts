@@ -56,7 +56,7 @@ interface RequestPayload {
   reasoning?: ProviderRunOpts['reasoning'];
   system: string;
   tools: string;
-  /** Messages at the start that are those of the step before, in the same run. */
+  /** Messages at the start that are those of the request before, whichever run that was of. */
   keep: number;
   /** The hashes of all that follow. */
   add: string[];
@@ -86,7 +86,11 @@ export class RequestRecorder {
 
   /** Before the model is asked: a request that is out has to be on record. */
   async asking(provider: string, request: ModelRequest): Promise<void> {
-    this.#stored ??= new Set(messagesIn((await this.#journal.read()) ?? []).keys());
+    if (!this.#stored) {
+      const events = (await this.#journal.read()) ?? [];
+      this.#stored = new Set(messagesIn(events).keys());
+      this.#before = hashesAfter(events);
+    }
     const messages: string[] = [];
     for (const message of request.messages) messages.push(await this.#keep(message));
     let keep = 0;
@@ -138,6 +142,17 @@ function messagesIn(events: readonly JournalEvent[]): Map<string, StoredMessage>
   return found;
 }
 
+/** The messages of the last request: each one says how much of the one before it keeps. */
+function hashesAfter(events: readonly JournalEvent[]): string[] {
+  const hashes: string[] = [];
+  for (const { keep, add } of events.filter(isRequest).map(payloadOf)) {
+    if (keep > hashes.length) throw new Error('The record of this request is incomplete');
+    hashes.length = keep;
+    hashes.push(...add);
+  }
+  return hashes;
+}
+
 const isRequest = (event: JournalEvent): boolean => event.type === REQUEST;
 const payloadOf = (event: JournalEvent): RequestPayload =>
   event.payload as unknown as RequestPayload;
@@ -163,20 +178,15 @@ export function recordedSteps(events: readonly JournalEvent[]): RecordedStep[] {
 
 /** The request at `seq` exactly as the provider got it. */
 export async function rebuildRequest(journal: SessionJournal, seq: number): Promise<ModelRequest> {
-  const events = ((await journal.read()) ?? []).slice(0, seq);
+  const all = (await journal.read()) ?? [];
+  const events = all.slice(0, seq);
   const event = events.at(-1);
   if (!event || !isRequest(event)) throw new Error(`No request to a model at ${seq}`);
-  const { system, tools, model, maxTokens, temperature, reasoning, step } = payloadOf(event);
+  const { system, tools, model, maxTokens, temperature, reasoning } = payloadOf(event);
 
-  let hashes: string[] = [];
-  const run = events.filter(isRequest).slice(-step).map(payloadOf);
-  for (const [index, payload] of run.entries()) {
-    if (payload.step !== index + 1 || payload.keep > hashes.length)
-      throw new Error('The record of this request is incomplete');
-    hashes = [...hashes.slice(0, payload.keep), ...payload.add];
-  }
-
-  const known = messagesIn(events);
+  const hashes = hashesAfter(events);
+  // A message may only be in a later record: superseded ones are dropped.
+  const known = messagesIn(all);
   const read = async <T>(hash: string): Promise<T> => {
     if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('Not the hash of a part of a request');
     const json = await readFile(join(journal.directory, DIRECTORY, `${hash}.json`), 'utf8');

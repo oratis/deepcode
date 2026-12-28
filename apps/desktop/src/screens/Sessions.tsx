@@ -22,7 +22,7 @@ export function SessionsScreen({
   activeSessionId,
   lockReason = null,
 }: SessionsProps): JSX.Element {
-  const { sessions, loading, error, reload } = useSessionList(activeSessionId);
+  const { sessions, unreadable, loading, error, reload } = useSessionList(activeSessionId);
   const [filter, setFilter] = useState('');
   const [currentProjectOnly, setCurrentProjectOnly] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -184,6 +184,21 @@ export function SessionsScreen({
             </ul>
           )}
         </Card>
+        {unreadable.length > 0 && (
+          <details className="session-browser-unreadable">
+            <summary>{t('{count} sessions cannot be read', { count: unreadable.length })}</summary>
+            <p>
+              {t('Their files are damaged, or from a newer DeepCode. Nothing was changed in them.')}
+            </p>
+            <ul>
+              {unreadable.map(({ id, problem }) => (
+                <li key={id}>
+                  <code>{id}</code> {problem}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         <p className="session-browser-hint">
           {t('Open a saved session to read its history and continue the conversation.')}
         </p>

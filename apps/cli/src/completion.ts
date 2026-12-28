@@ -68,6 +68,7 @@ const SUBCOMMANDS = [
   'contract',
   'ledger',
   'requests',
+  'sessions',
   'workspace',
   'payments',
   'scheduler',

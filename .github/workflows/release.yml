@@ -63,11 +63,19 @@ jobs:
       - run: pnpm docs:check
       - run: pnpm release:check
       - run: pnpm --dir apps/cli package:check
+      - name: Upgrade and downgrade rehearsal
+        run: |
+          for tag in v0.6.1 v0.4.0; do
+            git fetch --no-tags --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
+            pnpm rehearse:upgrade "$tag"
+          done
       - name: Upload standalone CLI package
         uses: actions/upload-artifact@v7
         with:
           name: cli-release
-          path: apps/cli/dist/npm/*.tgz
+          path: |
+            apps/cli/dist/npm/*.tgz
+            apps/cli/dist/npm/*.cdx.json
           if-no-files-found: error
 
       # Which publication legs can even run. A job that cannot possibly succeed
@@ -246,12 +254,16 @@ jobs:
           mkdir -p release-artifacts
           pnpm --dir apps/vscode package \
             --out "../../release-artifacts/deepcode-${{ needs.validate.outputs.version }}.vsix"
+          cp apps/vscode/dist/sbom.cdx.json \
+             "release-artifacts/deepcode-vscode-${{ needs.validate.outputs.version }}.cdx.json"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: vscode-release
-          path: release-artifacts/deepcode-*.vsix
+          path: |
+            release-artifacts/deepcode-*.vsix
+            release-artifacts/deepcode-vscode-*.cdx.json
 
   # ----------------------------------------------------------------------
   # Build + sign Mac client (.dmg) via Tauri
@@ -405,6 +417,8 @@ jobs:
           mkdir -p release-artifacts
           cp apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/DeepCode_${{ needs.validate.outputs.version }}_aarch64.dmg \
              release-artifacts/DeepCode-${{ needs.validate.outputs.version }}-arm64.dmg
+          cp apps/server/dist-sidecar/sbom.cdx.json \
+             release-artifacts/deepcode-desktop-${{ needs.validate.outputs.version }}.cdx.json
 
       # The updater downloads the .app.tar.gz, not the DMG, and verifies it
       # against the .sig with the public key committed in tauri.conf.json.
@@ -444,6 +458,7 @@ jobs:
           # credential-less release from failing here.
           path: |
             release-artifacts/DeepCode-*.dmg
+            release-artifacts/deepcode-desktop-*.cdx.json
             release-artifacts/*.app.tar.gz
             release-artifacts/*.app.tar.gz.sig
             release-artifacts/latest.json
@@ -542,6 +557,7 @@ jobs:
             release-artifacts/*.dmg
             release-artifacts/*.vsix
             release-artifacts/*.tgz
+            release-artifacts/*.cdx.json
             release-artifacts/*.app.tar.gz
             release-artifacts/*.app.tar.gz.sig
             release-artifacts/latest.json

@@ -45,7 +45,7 @@ CLI 的 flags、slash commands、退出码与 JSON/JSONL 输出保持原契约�
 每个 v2 会话包含：
 
 - `manifest.json`：唯一已提交可见点，记录 schema、generation、字节数、cursor、SHA-256。
-- `journal-<generation>.jsonl`：无压缩追加事件；默认不记录 token delta。
+- `journal-<generation>.jsonl`：追加事件；默认不记录 token delta。达到 256 KB 且至少一半已被后面的记录包含时，换成去掉这些重复的新一代，见 [ADR 0027](adr/0027-compact-journal.md)。
 - `leases/`：不可覆盖的跨进程租约代次及释放记录。
 - snapshots、SDK continuation 等受保护资源；资源登记事件在 journal 中。
 
@@ -53,7 +53,7 @@ CLI 的 flags、slash commands、退出码与 JSON/JSONL 输出保持原契约�
 
 同一会话从 turn 入队到终态提交、取消排空及资源释放只允许一个写入者。不能靠等待时间接管活进程；同机进程确认退出后才允许接续，跨主机或无法确认的 owner 拒绝写入。租约依赖本机文件系统的独占 hard-link 发布和目录同步；不要把会话目录放到不提供这些语义的网络共享。平台不能完成这些操作时启动写入失败，不降级为无锁模式。
 
-重启读取只接受 manifest 指定的已提交前缀。后续写入可截掉未提交尾巴；已提交中段损坏、checksum 不符、未知必要事件、未来版本直接报错。保留事件日志即可重建模型 history、timeline、资源与检索投影；model checkpoint 不删除历史事实。app-server 的完整 items/lifecycle 快照也作为 journal 事件保存，`threads-v1/*.json` 不再是新会话事实源。
+重启读取只接受 manifest 指定的已提交前缀。后续写入可截掉未提交尾巴；已提交中段损坏、checksum 不符、未知必要事件、未来版本直接报错。保留事件日志即可重建模型 history、timeline、资源与检索投影；model checkpoint 不删除历史事实。app-server 的 items/lifecycle 快照也作为 journal 事件保存：轮次开始和结束时写完整的，进行中只写新增的条目（`extension.thread.items`，旧版会忽略）。`threads-v1/*.json` 不再是新会话事实源。
 
 崩溃留下的 in-progress turn 会标成 interrupted，保存已经提交的消息，并标明外部效果可能部分完成；不会重新执行工具。正常取消及分批保存终态时崩溃也保留本轮已提交的完整消息。模型 history 中悬空的工具调用在下一次用户输入前补充本轮已有 durable 结果，或明确的 unknown 结果；重复 call ID 不会借用其他 turn 的结果。`cleanup_incomplete` 会隔离会话，避免未确认停止的进程获得下一轮写入机会。
 
@@ -69,8 +69,12 @@ CLI 的 flags、slash commands、退出码与 JSON/JSONL 输出保持原契约�
 
 归档是 journal 状态，不删除历史。用户明确删除会话时移除 v2 私有 payload 与对应旧文件，保留不含会话内容的 tombstone/租约元数据以阻止缓存复活；这是显式删除操作，不属于只读迁移。普通 plugin dispose、bootstrap close 和配置重载不删除会话。
 
+先用 `deepcode sessions` 看清每个会话能否继续，再用 `deepcode sessions import <id> --dry-run` 看导入会带来什么；去掉 `--dry-run` 就执行，并在写完后读回来比较。启动时不会批量导入。
+
 ## 回滚
 
-停止当前 host，使用上一个受测版本打开原 `sessions/` 会话。原文件没有迁移写入，因此旧版仍可读取；它看不到 v2 后续追加。保留 v2 目录供新版本恢复，不能直接改名为 v1，也不能把 SDK 公共 timeline 当作 native 可恢复历史。已经显式删除的会话不承诺可回滚恢复。
+**退回 0.5.0 到 0.6.1**：这些版本读写同一份 `sessions-v2/`，会话可以直接继续，两个方向都行。不要让两个版本同时运行。
+
+**退回 0.4.x 或更早**：停止当前 host，使用上一个受测版本打开原 `sessions/` 会话。原文件没有迁移写入，因此旧版仍可读取；它看不到 v2 后续追加。保留 v2 目录供新版本恢复，不能直接改名为 v1，也不能把 SDK 公共 timeline 当作 native 可恢复历史。已经显式删除的会话不承诺可回滚恢复。
 
 native 每 step 请求快照、完整 context/checkpoint 生产者、跨 turn jobs/resource retention、cursor 重连与 Web/ACP 能力仍属于 H05/H08/H10/H11。此版本没有对未暴露的 SDK 内部模型请求宣称可重放。

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -53,6 +53,21 @@ describe('CanonicalThreadStore', () => {
       }
     },
   );
+  it('lists the other threads when one cannot be read, and says which', async () => {
+    const { store, sessions } = await fixture();
+    const runtime = new ProtocolRuntime({ store });
+    const good = await runtime.startThread('/workspace');
+    expect(await runtime.listThreads()).not.toHaveProperty('unreadable');
+    const bad = await runtime.startThread('/workspace');
+    const folder = join(sessions.resourceRoot, bad.id);
+    const log = (await readdir(folder)).find((name) => name.startsWith('journal-'))!;
+    const text = await readFile(join(folder, log), 'utf8');
+    await writeFile(join(folder, log), text.replaceAll('/workspace', '/elsewhere'));
+
+    const { threads, unreadable } = await new ProtocolRuntime({ store }).listThreads();
+    expect(threads.map(({ id }) => id)).toEqual([good.id]);
+    expect(unreadable).toEqual([{ id: bad.id, reason: expect.stringMatching(/./) }]);
+  });
   it('keeps the title that tells a fork from its original', async () => {
     const { store } = await fixture();
     const runtime = new ProtocolRuntime({ store });

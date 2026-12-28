@@ -533,6 +533,8 @@ export interface ThreadListEntry {
 
 export interface ThreadListResult {
   threads: ThreadListEntry[];
+  /** Damaged ones, and those of a newer DeepCode. Absent if there are none, and from an older server. */
+  unreadable?: Array<{ id: string; reason: string }>;
 }
 
 export interface ProtocolRequest {

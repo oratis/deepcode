@@ -65,8 +65,9 @@ Canonical storage is additive:
 - snapshot `capturedAtMs` is an additive field, while readers continue to accept ISO-only and older
   desktop manifests.
 
-The automated restart journey is the minimum rollback drill for every commit. Before a release
-candidate, also verify this sequence with an isolated home:
+`pnpm rehearse:upgrade` does this for every commit, with the real code of two earlier
+releases: see [Upgrade and downgrade](../RELEASING.md#upgrade-and-downgrade). What is left to do by
+hand before a release candidate, with an isolated home, is the desktop app (step 4):
 
 1. create a thread with the candidate app-server;
 2. stop it gracefully and start a fresh process;

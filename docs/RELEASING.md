@@ -105,6 +105,8 @@ The `release.yml` workflow fires on any `v*` tag push. Its validation and public
    `pnpm release:check`, and the Playwright
    desktop protocol journey. The release gate starts the real bundled app-server twice and verifies
    protocol capabilities, thread persistence, thin-client boundaries, bundle budgets, and timing.
+   It then rehearses an update and the way back with `pnpm rehearse:upgrade`, see
+   [the rehearsal](#upgrade-and-downgrade).
 2. **publish-cli** — bumps `apps/cli/package.json` to the tag version,
    builds and verifies the standalone tarball, then uses `npm publish <tarball>` to publish it. Beta / nightly tags get
    `--tag <channel>` so `latest` stays on stable.
@@ -116,7 +118,8 @@ The `release.yml` workflow fires on any `v*` tag push. Its validation and public
    `DeepCode-<version>-arm64.dmg`.
 5. **github-release** — builds the release body via
    `scripts/gen-release-notes.ts`, creates the GitHub Release, and attaches the
-   DMG and VSIX.
+   DMG and VSIX, with a bill of materials for each package
+   ([licences](#licences-and-bills-of-materials)).
 
    **The body is CHANGELOG.md's entry for the tagged version.** Repo-relative
    links are rewritten to absolute URLs pinned at the tag — a release body does
@@ -282,6 +285,38 @@ This is the same artifact CI would attach.
 The exact automated contract, budgets, additive storage rules, and isolated-home rollback drill are
 documented in [`design/release-gates-v1.md`](design/release-gates-v1.md).
 
+### Upgrade and downgrade
+
+```bash
+pnpm rehearse:upgrade v0.6.1   # the version most people have
+pnpm rehearse:upgrade v0.4.0   # the last one with the old session files
+```
+
+This builds the app-server of that release from its tag and lets it and the current one work in
+turn on the same data, in a temporary folder and with a model on this machine. Every message must
+be there at each point and be sent to the model, also after the journal was written anew and after
+a turn was killed halfway. For versions before 0.5 it checks that their files stay byte for byte as
+they were. It takes a few seconds, and CI runs both. **After a release, put its tag in the place of
+v0.6.1** in `ci.yml` and `release.yml`.
+
+### How fast it is
+
+`pnpm measure:runtime [report.json]` measures what DeepCode itself takes, with a model that answers
+at once: the start, a turn, a tool call, memory, and a session of 120 turns. It fails if the last 20
+turns take more than three times as long as the first 20. It needs the bundle that
+`pnpm release:check` leaves behind. Compare reports only from the same computer.
+
+## Licences and bills of materials
+
+Every package contains `THIRD_PARTY_NOTICES.md` with the licence of each part that is in it, and
+each release has a CycloneDX file per package: `deepcode-cli-*`, `deepcode-vscode-*` and
+`deepcode-desktop-*.cdx.json`. They list what the bundlers really put in, not what
+`package.json` names. The list of the Mac app covers the page, the sidecar, the Rust crates and
+Node.js.
+
+The build fails for a package without a licence text, and for a licence that is not in the list of
+`scripts/third-party.mjs`. Read a new licence before you add it there.
+
 ## Rollback
 
 GitHub Releases are independent — delete a release (or mark prerelease)
@@ -293,7 +328,8 @@ that window, publish a patched higher version instead and let users
 upgrade.
 
 For app-server data rollback, keep `~/.deepcode/sessions` and legacy `threads-v1` snapshots intact.
-Version 0.5.0 writes new facts to `sessions-v2`; 0.4.x cannot read that journal. Legacy native imports
+Version 0.5.0 writes new facts to `sessions-v2`; 0.4.x cannot read that journal. Versions from 0.5.0
+on read each other's sessions, in both directions. Legacy native imports
 leave their source payloads unchanged, and legacy SDK/snapshot-only records remain read-only. See the
 [session compatibility and rollback guide](HARNESS_RUNTIME_GUIDE.md). Rehearse rollback only on a
 copy or an isolated `DEEPCODE_HOME`; do not delete user session data to downgrade an application.

@@ -155,8 +155,8 @@ export class CanonicalThreadStore implements ThreadStore {
    * listing shows everything a user has, not just what the app-server has
    * touched since 0.2.0. Legacy rows are projected lazily and not written.
    */
-  async list(): Promise<ThreadSnapshot[]> {
-    return this.readAll(false);
+  async list(unreadable?: (id: string, error: Error) => void): Promise<ThreadSnapshot[]> {
+    return this.readAll(false, unreadable);
   }
 
   /** Those `list` gives and the archived ones. To count, not to open. */
@@ -164,15 +164,25 @@ export class CanonicalThreadStore implements ThreadStore {
     return this.readAll(true);
   }
 
-  private async readAll(archived: boolean): Promise<ThreadSnapshot[]> {
+  private async readAll(
+    archived: boolean,
+    unreadable?: (id: string, error: Error) => void,
+  ): Promise<ThreadSnapshot[]> {
+    const { old, journals } = await this.sessions.stored(unreadable);
     const ids = new Set([
       ...(await this.snapshots.list()).map((thread) => thread.id),
-      ...(await this.sessions.list()).map((meta) => meta.id),
+      ...old.map((meta) => meta.id),
+      ...journals,
     ]);
     const threads: ThreadSnapshot[] = [];
     for (const id of ids) {
-      const thread = await this.read(id, archived);
-      if (thread) threads.push(thread);
+      try {
+        const thread = await this.read(id, archived);
+        if (thread) threads.push(thread);
+      } catch (error) {
+        // The others are as good as before.
+        unreadable?.(id, error as Error);
+      }
     }
     return threads;
   }
@@ -237,9 +247,15 @@ export class CanonicalThreadStore implements ThreadStore {
 }
 
 function reconcileTerminalMessages(thread: ThreadSnapshot, events: readonly JournalEvent[]): void {
+  const byTurn = new Map<string | undefined, JournalEvent[]>();
+  for (const event of events) {
+    const of = byTurn.get(event.turnId);
+    if (of) of.push(event);
+    else byTurn.set(event.turnId, [event]);
+  }
   for (const turn of thread.turns) {
     if (turn.status === 'in_progress') continue;
-    const turnEvents = events.filter((event) => event.turnId === turn.id);
+    const turnEvents = byTurn.get(turn.id) ?? [];
     const observed = turnEvents.filter((event) => event.type === 'message.observed');
     // Consume matches one-for-one: two identical model messages are two facts.
     // Restrict matches to this turn, including on an idempotent recovery retry.

@@ -719,6 +719,9 @@ export const zh = {
   'Project not recorded': '没有记录项目',
   'Opening…': '正在打开…',
   'Current session': '当前会话',
+  '{count} sessions cannot be read': '{count} 个会话无法读取',
+  'Their files are damaged, or from a newer DeepCode. Nothing was changed in them.':
+    '它们的文件已损坏，或来自更新版本的 DeepCode。文件没有被改动。',
   'Open a saved session to read its history and continue the conversation.':
     '打开保存的会话，查看历史并继续对话。',
 
