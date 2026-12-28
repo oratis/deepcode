@@ -3,6 +3,7 @@
 // docs/adr/0019-plugin-installation.md
 
 import { homedir } from 'node:os';
+import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import type { Writable } from 'node:stream';
 import {
@@ -18,7 +19,8 @@ import {
   type PluginCandidate,
   type PluginPermission,
 } from '@deepcode/core';
-import { visibleLine } from './visible.js';
+import { newPlugin, tryPlugin } from './plugin-dev.js';
+import { visible, visibleLine } from './visible.js';
 
 export interface PluginsCmdDeps {
   cwd: string;
@@ -40,6 +42,12 @@ const USAGE = `Usage: deepcode plugins <command>
   rollback <name>          Back to the version before
   uninstall <name>         Remove it
 
+To write one:
+  new <folder>             Start with a plugin that has one tool
+  test <folder>            Check it, and load its program as a session would
+  test <folder> <tool> ['<input as JSON>']
+                           Call one of its tools here, without a model
+
 <spec> is gh:owner/repo[@tag], <package>[@version]@npm or a folder.
 `;
 
@@ -50,7 +58,9 @@ export async function runPluginsCommand(args: string[], deps: PluginsCmdDeps): P
   const flags = args.filter((arg) => arg.startsWith('-'));
   const [command = 'list', target, ...more] = args.filter((arg) => !arg.startsWith('-'));
   const known = ['list', 'inspect', 'install', 'update', 'rollback', 'uninstall', 'remove'];
-  if (!known.includes(command) || more.length > 0 || (command !== 'list' && !target)) {
+  known.push('new', 'test');
+  const most = command === 'test' ? 2 : 0;
+  if (!known.includes(command) || more.length > most || (command !== 'list' && !target)) {
     (known.includes(command) ? err : out).write(USAGE);
     return 2;
   }
@@ -64,6 +74,11 @@ export async function runPluginsCommand(args: string[], deps: PluginsCmdDeps): P
   };
   try {
     switch (command) {
+      case 'new': {
+        const path = visibleLine(await newPlugin(deps.cwd, target!));
+        out.write(`✓ Wrote a plugin to ${path}\n  Try it: deepcode plugins test ${target}\n`);
+        return 0;
+      }
       case 'rollback': {
         const { from, to } = await rollbackPlugin(target!, { home });
         out.write(`✓ ${target} is back from ${from} to ${to}.\n`);
@@ -78,7 +93,7 @@ export async function runPluginsCommand(args: string[], deps: PluginsCmdDeps): P
       }
     }
   } catch (error) {
-    return failed(command === 'rollback' ? 'Rollback' : 'Uninstall', error);
+    return failed({ new: 'New', rollback: 'Rollback' }[command] ?? 'Uninstall', error);
   }
 
   let spec = target!;
@@ -92,7 +107,8 @@ export async function runPluginsCommand(args: string[], deps: PluginsCmdDeps): P
     }
     spec = source;
   }
-  const what = { inspect: 'Inspect', install: 'Install', update: 'Update' }[command]!;
+  if (command === 'test') spec = resolve(deps.cwd, spec);
+  const what = { inspect: 'Inspect', install: 'Install', update: 'Update', test: 'Test' }[command]!;
   let candidate: PluginCandidate;
   try {
     candidate = await preparePlugin(spec, { home, cwd: deps.cwd, version: VERSION });
@@ -104,6 +120,17 @@ export async function runPluginsCommand(args: string[], deps: PluginsCmdDeps): P
     if (command === 'inspect') {
       if (json) out.write(JSON.stringify(summary(candidate), null, 2) + '\n');
       else out.write(describe(candidate, true));
+      return 0;
+    }
+    if (command === 'test') {
+      const [tool, input] = more;
+      if (!tool) out.write(describe(candidate, true));
+      const confirm = deps.confirm ?? terminalConfirm();
+      const { cwd } = deps;
+      const said = await tryPlugin({ cwd, home, path: spec, manifest, tool, input, confirm });
+      if (tool) out.write(`${visible(said ?? '')}\n`);
+      else if (said !== undefined)
+        out.write(`✓ Its program loads${said && ` and has the tools: ${said}`}\n`);
       return 0;
     }
     if (command === 'update' && manifest.name !== target)

@@ -10,6 +10,14 @@ import type { McpServerConfig } from '../config/types.js';
 import { replaceFile } from '../sessions/lease.js';
 import type { PluginPermission, PluginRequest } from './permissions.js';
 
+export interface PluginTool {
+  name: string;
+  /** For the model: what it does and when to use it. */
+  description: string;
+  /** JSON Schema of its input. */
+  inputSchema?: Record<string, unknown>;
+}
+
 export interface PluginManifest {
   name: string;
   version: string;
@@ -20,6 +28,8 @@ export interface PluginManifest {
   /** What its program asks for. Without this it may ask for everything. */
   permissions?: PluginRequest[];
   contributes?: {
+    /** Tools for the model, run by its program. */
+    tools?: PluginTool[];
     skills?: string[];
     commands?: Array<{ name: string; skill?: string; prompt?: string }>;
     hooks?: Record<string, unknown>;
@@ -36,6 +46,8 @@ export interface InstalledPlugin {
   path: string;
   /** The start of a SHA-256 over all its files. */
   sourceHash: string;
+  /** What the user approved when it was installed, if that was noted then. */
+  approved?: PluginPermission[];
   /** Whether the plugin is enabled in settings. */
   enabled: boolean;
 }
@@ -219,7 +231,8 @@ export async function discoverPlugins(opts: DiscoverOptions = {}): Promise<{
       continue;
     }
     // Between the two steps of an update the version before is still in place.
-    if (![trusted, trusted.previous].some((entry) => entry && matchesTrust(entry, files))) {
+    const approved = [trusted, trusted.previous].find((row) => row && matchesTrust(row, files));
+    if (!approved) {
       hashMismatches.push(
         `${manifest.name}: hash drift (was ${trusted.sourceHash}, now ${files.sourceHash})`,
       );
@@ -229,6 +242,7 @@ export async function discoverPlugins(opts: DiscoverOptions = {}): Promise<{
       manifest,
       path: pluginPath,
       sourceHash: files.sourceHash,
+      approved: approved.permissions,
       enabled: !disabled.has(manifest.name),
     });
   }
@@ -254,7 +268,18 @@ export async function collectPluginContributions(
   const mcpServers: Record<string, McpServerConfig> = {};
   for (const p of enabled) {
     const contributed = p.manifest.contributes?.mcpServers;
-    if (contributed) Object.assign(mcpServers, contributed as Record<string, McpServerConfig>);
+    for (const [name, config] of Object.entries(contributed ?? {}))
+      mcpServers[name] = withPluginRoot(config as McpServerConfig, p.path);
   }
   return { dirs, mcpServers };
+}
+
+/** A server runs in the folder of the session, so it needs to be told where its files are. */
+function withPluginRoot<T>(value: T, path: string): T {
+  if (typeof value === 'string') return value.replaceAll('${DEEPCODE_PLUGIN_ROOT}', path) as T;
+  if (Array.isArray(value)) return value.map((item) => withPluginRoot(item, path)) as T;
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, withPluginRoot(item, path)]),
+  ) as T;
 }

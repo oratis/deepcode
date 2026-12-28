@@ -66,7 +66,7 @@ export function matchRule(pattern: string, req: PermissionRequest): boolean {
  */
 export function allowRuleFor({ tool, input }: PermissionRequest): string | null {
   // Their input has no field that says what a call does, so the rule is for all.
-  if (/^mcp__[\w.-]+$/.test(tool)) return tool;
+  if (/^(mcp|plugin)__[\w.-]+$/.test(tool)) return tool;
   if (tool === 'WebFetch') {
     if (typeof input.url !== 'string' || !URL.canParse(input.url)) return null;
     const { hostname } = new URL(input.url);

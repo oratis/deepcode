@@ -64,6 +64,8 @@ const stack = new AsyncLocalStorage<ReadonlySet<string>>();
 const activeService = new AsyncLocalStorage<{
   service: ToolExecutionService;
   signal: AbortSignal;
+  /** Of the tool that runs, if one does. */
+  clock?: DeadlineClock;
 }>();
 const CLEANUP_MS = 2_000;
 /** For noting what a stopped command changed. Whoever stopped it is waiting. */
@@ -102,6 +104,8 @@ class DeadlineClock {
   constructor(
     private remaining: number | undefined,
     private readonly expire: () => void,
+    /** Of the tool that called this one. It waits for the same person. */
+    private readonly outer?: DeadlineClock,
   ) {
     this.start();
   }
@@ -109,7 +113,7 @@ class DeadlineClock {
   async whileAsking<T>(ask: () => Promise<T>): Promise<T> {
     if (this.asking++ === 0) this.stop();
     try {
-      return await ask();
+      return await (this.outer ? this.outer.whileAsking(ask) : ask());
     } finally {
       if (--this.asking === 0) this.start();
     }
@@ -225,8 +229,12 @@ export class ToolExecutionService {
     return this.withInvocation(this.signal, work);
   }
 
-  private withInvocation<T>(signal: AbortSignal, work: () => T): T {
-    return this.writerScope(() => activeService.run({ service: this, signal }, work));
+  private withInvocation<T>(
+    signal: AbortSignal,
+    work: () => T,
+    clock = activeService.getStore()?.clock,
+  ): T {
+    return this.writerScope(() => activeService.run({ service: this, signal, clock }, work));
   }
 
   /** Loop-owned features only: this cannot override policy, cwd or signal. */
@@ -309,12 +317,17 @@ export class ToolExecutionService {
           this.check(signal);
           let allowed = verdict.decision === 'allow';
           let reason = verdict.reason;
+          // A person who is asked should know that it is not the model that asks.
+          const caller = [...(ancestors ?? [])].at(-1);
+          if (caller) verdict.reason = `${reason}, for ${caller}`;
           if (verdict.decision === 'ask' && this.options.unattended) {
             reason = `approval required for ${name}, but this run is unattended (no approver attached)`;
             this.approvalBlocked ||= this.options.onApprovalRequired === 'abort';
           } else if (verdict.decision === 'ask' && this.options.approval) {
             await this.journal('approval.requested', id, { name, input: call.input });
-            const decision = await this.waitApproval(name, call.input, verdict, signal, id);
+            const ask = () => this.waitApproval(name, call.input, verdict, signal, id);
+            const clock = activeService.getStore()?.clock;
+            const decision = await (clock ? clock.whileAsking(ask) : ask());
             await this.journal('approval.decided', id, { name, decision });
             allowed = decision === true || decision === 'always';
           }
@@ -660,10 +673,15 @@ export class ToolExecutionService {
     const interrupted = new Promise<'deadline' | 'aborted'>((resolve) => {
       abort = () => resolve('aborted');
       callerSignal.addEventListener('abort', abort, { once: true });
-      clock = new DeadlineClock(ms, () => {
-        resolve('deadline');
-        controller.abort();
-      });
+      const outer = activeService.getStore()?.clock;
+      clock = new DeadlineClock(
+        ms,
+        () => {
+          resolve('deadline');
+          controller.abort();
+        },
+        outer,
+      );
     });
     const payments = this.paymentsFor(call.id, clock);
     const { askUser } = this.context;
@@ -675,7 +693,7 @@ export class ToolExecutionService {
     };
     const execution = Promise.resolve().then(() => {
       this.check(signal);
-      return this.withInvocation(signal, () => handler.execute(call.input, context));
+      return this.withInvocation(signal, () => handler.execute(call.input, context), clock);
     });
     try {
       const result = await Promise.race([execution, interrupted]);
@@ -743,6 +761,9 @@ export class ToolExecutionBinding {
     signal?: AbortSignal,
   ): Promise<ToolResult> {
     signal?.throwIfAborted();
+    // What a tool asks for while it runs belongs to its own turn, or sub-agent.
+    const within = activeService.getStore()?.service;
+    if (within) return within.run(name, input, id, signal);
     if (this.scopes.size > 1)
       throw new Error('Plugin capability unavailable: ambiguous concurrent turns');
     const current = this.scopes.values().next().value;

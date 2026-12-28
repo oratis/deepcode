@@ -53,7 +53,7 @@ function useSteady(ref: RefObject<HTMLElement | null>): boolean {
 /** What a rule covers, in words. The server only offers these kinds. */
 function ruleScope(rule: string): Phrase {
   if (rule.startsWith('WebFetch(')) return 'It covers every page on this host.';
-  if (rule.startsWith('mcp__')) return 'It covers every call of this tool, with any input.';
+  if (/^(mcp|plugin)__/.test(rule)) return 'It covers every call of this tool, with any input.';
   return rule.startsWith('Bash(')
     ? 'It covers this exact command only.'
     : 'It covers every change to this file.';

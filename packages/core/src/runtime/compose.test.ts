@@ -6,7 +6,12 @@ import type { DeepCodeSettings } from '../config/types.js';
 import { DirectoryTrustStore } from '../config/trust-store.js';
 import { McpConnections } from '../mcp/connections.js';
 import { alive, fakeServers, type FakeServers } from '../mcp/fake-server.test-util.js';
-import { computeSourceHash, saveTrustState } from '../plugins/index.js';
+import {
+  computeSourceHash,
+  installLocal,
+  loadTrustState,
+  saveTrustState,
+} from '../plugins/index.js';
 import { PluginSubprocess } from '../plugins/runtime/subprocess.js';
 import type { Provider } from '../providers/types.js';
 import { openRuntime, resolveEffort, type Runtime, type RuntimeOptions } from './compose.js';
@@ -165,6 +170,47 @@ describe('a runtime', () => {
     expect(await has()).toEqual([[], 0, false]);
     await configure({ disabledPlugins: ['extra'] });
     expect(await has()).toEqual([[], 0, false]);
+  });
+
+  it('offers the tools of a plugin, once the user was shown them', async () => {
+    const source = join(root, 'source');
+    const contributes = { tools: [{ name: 'hello', description: 'Says hello.' }] };
+    const manifest = { name: 'greeter', version: '1.0.0', permissions: [], contributes };
+    await file(join(source, 'plugin.json'), JSON.stringify(manifest));
+    await file(join(source, 'package.json'), '{"type":"module"}');
+    const code = 'export default { tools: { hello: ({ who }) => `Hello, ${who}` } };';
+    await file(join(source, 'index.js'), code);
+    await installLocal({ sourcePath: source, home: root });
+
+    let said = '';
+    const caller: Provider = {
+      ...provider,
+      runTurn: async (options) => {
+        const usage = { inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0 };
+        const answer = options.messages.at(-1)!.content;
+        said = JSON.stringify(answer);
+        if (said.includes('tool_result')) return provider.runTurn(options);
+        const { name } = options.tools.find((tool) => tool.name.startsWith('plugin__'))!;
+        const call = { type: 'tool_use' as const, id: 'one', name, input: { who: 'Ada' } };
+        return { content: [call], stopReason: 'tool_use', usage };
+      },
+    };
+    const { host, diagnostics } = await open({ provider: caller });
+    expect(diagnostics).toEqual([]);
+    await host.run({ systemPrompt: '', userMessage: 'go', model: 'fake' });
+    expect(said).toContain('Hello, Ada');
+
+    const trust = await loadTrustState(root);
+    trust.plugins.greeter!.permissions = [{ kind: 'program', value: 'index.js' }];
+    await saveTrustState(root, trust);
+    const without = await open();
+    expect(without.tools.get('plugin__greeter__hello')).toBeUndefined();
+    expect(without.diagnostics).toEqual([
+      expect.objectContaining({
+        code: 'plugin_start_failed',
+        message: expect.stringContaining('you were not shown its tools'),
+      }),
+    ]);
   });
 
   it('goes on without a plugin that changed or does not start, and says so', async () => {

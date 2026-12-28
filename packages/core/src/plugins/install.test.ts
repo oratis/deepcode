@@ -23,6 +23,8 @@ import {
 import { describePermission } from './permissions.js';
 import { compareVersions, inVersionRange } from './versions.js';
 
+const TOOL = { name: 'look', description: 'Looks.' };
+
 describe('installing a plugin', () => {
   let root: string;
   let home: string;
@@ -251,6 +253,13 @@ describe('installing a plugin', () => {
     [{ engines: { deepcode: 'new' } }, '"new" is not a range of versions'],
     [{ permissions: ['read', 'all'] }, '"permissions" can list "read"'],
     [{ contributes: { hooks: { BeforeTool: [] } } }, 'there is no hook event "BeforeTool"'],
+    [{ contributes: { tools: {} } }, '"contributes.tools" must be a list'],
+    [{ contributes: { tools: [{ name: 'a b', description: 'x' }] } }, 'a tool needs a "name"'],
+    [{ contributes: { tools: [{ name: 'a' }] } }, 'the tool "a" needs a "description"'],
+    [{ contributes: { tools: [TOOL, TOOL] } }, 'there are two tools named "look"'],
+    [{ contributes: { tools: [{ ...TOOL, name: 'a'.repeat(60) }] } }, 'is too long'],
+    [{ contributes: { tools: [{ ...TOOL, inputSchema: { type: 'string' } }] } }, '"object"'],
+    [{ contributes: { tools: [TOOL] } }, 'there is no index.js to run them'],
     [{ contributes: { hooks: { Stop: [{ command: 'x' }] } } }, 'must be a list of'],
     [{ contributes: { mcpServers: { db: {} } } }, 'needs a "command" or a "url"'],
   ])('refuses the manifest %j', async (manifest, problem) => {

@@ -361,6 +361,8 @@ USAGE
   deepcode plugins update <name>        The same with its newest version
   deepcode plugins rollback <name>      Back to the version before
   deepcode plugins uninstall <name>     Remove an installed plugin
+  deepcode plugins new <folder>         Start writing a plugin
+  deepcode plugins test <folder> [<tool> ['<json>']]  Check it, or call one of its tools
   deepcode skills list [--json]         List available skills
   deepcode completion <shell>           Print a bash/zsh/fish shell-completion script
 

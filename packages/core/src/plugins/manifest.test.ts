@@ -141,6 +141,30 @@ describe('plugin manifest', () => {
     expect(mcpServers.db!.command).toBe('a-first');
   });
 
+  it('tells a server where the files of its plugin are', async () => {
+    const files = {
+      command: 'node',
+      args: ['${DEEPCODE_PLUGIN_ROOT}/server.js', '--at=${DEEPCODE_PLUGIN_ROOT}'],
+      env: { DATA: '${DEEPCODE_PLUGIN_ROOT}/data', HOME_FOLDER: '${HOME}' },
+      timeout: 5,
+    };
+    await fakePlugin(src, {
+      name: 'served',
+      version: '1.0.0',
+      contributes: { mcpServers: { files } },
+    });
+    await installLocal({ sourcePath: src, home });
+    const root = join(home, '.deepcode', 'plugins', 'served');
+    expect((await collectPluginContributions({ home })).mcpServers).toEqual({
+      files: {
+        command: 'node',
+        args: [`${root}/server.js`, `--at=${root}`],
+        env: { DATA: `${root}/data`, HOME_FOLDER: '${HOME}' },
+        timeout: 5,
+      },
+    });
+  });
+
   it('discovers trusted plugins from a direct DeepCode data directory', async () => {
     const directory = join(home, 'custom-data');
     const pluginDir = join(directory, 'plugins', 'direct');

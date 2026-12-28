@@ -23,6 +23,8 @@ import type { HookDispatcher } from '../hooks/dispatcher.js';
 import type { HookContext } from '../hooks/types.js';
 import type { ToolHandler } from '../types.js';
 import { discoverPlugins, type DiscoverOptions, type InstalledPlugin } from './manifest.js';
+import { missingPermissions } from './permissions.js';
+import { PluginProgram } from './runtime/program.js';
 import { PluginSubprocess, shutdownAllPlugins, spawnAllPlugins } from './runtime/subprocess.js';
 
 export interface PluginCapabilityBridge {
@@ -63,11 +65,11 @@ export interface WirePluginsOpts {
 
 export interface WiredPlugin {
   plugin: InstalledPlugin;
-  /** Present only when the plugin has an executable index.js runtime. */
+  /** Present only for a program without tools. One with tools starts with the first call. */
   subprocess?: PluginSubprocess;
   /** Hook events the plugin's manifest declared it contributes to. */
   contributedHookEvents: string[];
-  /** Tool handlers (M5.2 keeps this empty — Skills cover this; M5.3 first-class tools). */
+  /** What the model can call, run by its program. */
   contributedTools: ToolHandler[];
 }
 
@@ -104,7 +106,19 @@ export async function wirePlugins(opts: WirePluginsOpts): Promise<WireResult> {
   // A skills/MCP/hooks-only plugin is valid and does not need a subprocess.
   const enabled = discovered.filter((p) => p.enabled);
   const runnable: InstalledPlugin[] = [];
+  const programs = new Map<InstalledPlugin, PluginProgram>();
+  const { capabilities: host, sandbox } = opts;
+  const spawnFailures: string[] = [];
   for (const plugin of enabled) {
+    const { name, contributes } = plugin.manifest;
+    if (contributes?.tools?.length) {
+      const tools = contributes.tools.map((tool) => ({ kind: 'tool' as const, value: tool.name }));
+      if (missingPermissions(tools, plugin.approved ?? []).length === 0)
+        programs.set(plugin, new PluginProgram({ plugin, host, sandbox }));
+      else
+        spawnFailures.push(`${name}: you were not shown its tools. Install it again to see them`);
+      continue;
+    }
     try {
       await fs.access(`${plugin.path}/index.js`);
       runnable.push(plugin);
@@ -114,10 +128,8 @@ export async function wirePlugins(opts: WirePluginsOpts): Promise<WireResult> {
   }
 
   // Spawn each enabled plugin that declares executable code via index.js.
-  const spawnFailures: string[] = [];
-  const subprocesses = await spawnAllPlugins(
-    { plugins: runnable, host: opts.capabilities, sandbox: opts.sandbox },
-    (name, reason) => spawnFailures.push(`${name}: ${reason}`),
+  const subprocesses = await spawnAllPlugins({ plugins: runnable, host, sandbox }, (name, reason) =>
+    spawnFailures.push(`${name}: ${reason}`),
   );
 
   try {
@@ -133,7 +145,7 @@ export async function wirePlugins(opts: WirePluginsOpts): Promise<WireResult> {
         plugin,
         subprocess: sub,
         contributedHookEvents: events,
-        contributedTools: sub?.toolHandlers() ?? [],
+        contributedTools: programs.get(plugin)?.tools() ?? [],
       });
       // Merge declared hook matchers into the live dispatcher. The hooks
       // manifest from a plugin must follow the same shape as settings.hooks.
@@ -142,7 +154,7 @@ export async function wirePlugins(opts: WirePluginsOpts): Promise<WireResult> {
         opts.hooks.mergeHooks(declared as Hooks, async (handler, context) => {
           if (handler.type === 'command' && handler.command) {
             const result = await opts.capabilities.bash(
-              hookCommand(handler.command, context),
+              hookCommand(handler.command, context, plugin.path),
               context.signal,
             );
             if (result.truncated)
@@ -168,7 +180,7 @@ export async function wirePlugins(opts: WirePluginsOpts): Promise<WireResult> {
     const shutdown = async (): Promise<void> => {
       if (shut) return;
       shut = true;
-      await shutdownAllPlugins(subprocesses);
+      await shutdownAllPlugins([...subprocesses, ...programs.values()]);
     };
 
     return { plugins: wired, hashMismatches, spawnFailures, shutdown };
@@ -179,13 +191,14 @@ export async function wirePlugins(opts: WirePluginsOpts): Promise<WireResult> {
 }
 
 /** Preserve command-hook stdin/env while sending the entire command through Bash approval. */
-function hookCommand(command: string, context: HookContext): string {
+function hookCommand(command: string, context: HookContext, pluginRoot: string): string {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   const payload = JSON.stringify({ event: context.event, payload: context.payload });
   const environment = {
     ...context.env,
     DEEPCODE_HOOK_EVENT: context.event,
     DEEPCODE_TRIGGERED_AT: context.triggeredAt,
+    DEEPCODE_PLUGIN_ROOT: pluginRoot,
   };
   const assignments = Object.entries(environment).map(([name, value]) => {
     if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) throw new Error('Invalid hook environment name');
