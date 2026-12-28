@@ -2,6 +2,7 @@
 
 > 日期：2026-12-22。基线：`main@e4be75f`（v0.5.3）。决策见 [ADR 0004](adr/0004-parallel-workspaces.md)。
 > 2026-12-25 修订：第 1 期已随 v0.6.0 发布；依据[实机走查](research/orca-mira.md)补充第 1.5 期和后续各期的约束。§1 和 §3 保留立项时的现状描述。
+> 2026-12-27：第 1.5 至第 4 期都已实现并进入 main，每项的证据与没有做的部分见[结案报告](HARNESS_IMPLEMENTATION_PROGRESS.md#h14清理与结案2026-12-28)和[多代理协作](HARNESS_IMPLEMENTATION_PROGRESS.md#多代理协作借鉴方案第-3-期2026-12-27)。
 > 与 [Harness 方案](HARNESS_TRANSFORMATION_PLAN.md) 的关系：本方案是它的产品层，不另起架构；工作区归入 H08，客户端协议归入 H10。
 
 ## 1. 结论
