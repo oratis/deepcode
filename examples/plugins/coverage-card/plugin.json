@@ -2,7 +2,7 @@
   "name": "coverage-card",
   "version": "1.0.0",
   "description": "Shows the test coverage as a card",
-  "engines": { "deepcode": ">=0.6.1" },
+  "engines": { "deepcode": ">=0.7.0" },
   "permissions": ["read"],
   "contributes": {
     "tools": [
