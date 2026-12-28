@@ -378,10 +378,11 @@ export const CostCommand: SlashCommand = {
   aliases: ['/usage'],
   description: 'Show token usage and cost estimate.',
   run(_args, ctx) {
-    // Cache-aware pricing per docs/design/effort-levels.md §2.4. DeepSeek's
-    // prompt caching is automatic server-side; cache-hit input tokens bill at
-    // ~10% of a miss, so a stable prompt prefix across turns saves real money.
-    const c = estimateCost(ctx.usage, ctx.costModel ?? ctx.model);
+    // The session adds up tokens, not when each was used, and DeepSeek charges
+    // double at peak times. So this gives the two totals it lies between.
+    const model = ctx.costModel ?? ctx.model;
+    const c = estimateCost(ctx.usage, model, 'off-peak');
+    const peak = estimateCost(ctx.usage, model, 'peak');
     if (!c.available || ctx.costModel === null)
       return [
         `Tokens — in: ${ctx.usage.inputTokens}, out: ${ctx.usage.outputTokens}`,
@@ -391,8 +392,8 @@ export const CostCommand: SlashCommand = {
     const hitPct = (c.cacheHitRate * 100).toFixed(0);
     const lines = [
       `Tokens — in: ${ctx.usage.inputTokens.toLocaleString()} (cache hits: ${cacheHits.toLocaleString()}, ${hitPct}%), out: ${ctx.usage.outputTokens.toLocaleString()}, reasoning: ${ctx.usage.reasoningTokens.toLocaleString()}`,
-      `Estimate — input ¥${(c.cacheMissYuan + c.cacheHitYuan).toFixed(4)} (miss ¥${c.cacheMissYuan.toFixed(4)} + cache ¥${c.cacheHitYuan.toFixed(4)}), output ¥${c.outputYuan.toFixed(4)}, reasoning ¥${c.reasoningYuan.toFixed(4)}`,
-      `Total this session: ¥${c.totalYuan.toFixed(4)}`,
+      `Estimate — input ¥${(c.cacheMissYuan + c.cacheHitYuan).toFixed(4)} (miss ¥${c.cacheMissYuan.toFixed(4)} + cache ¥${c.cacheHitYuan.toFixed(4)}), output ¥${c.outputYuan.toFixed(4)}`,
+      `Total this session: ¥${c.totalYuan.toFixed(4)} off-peak, ¥${peak.totalYuan.toFixed(4)} at peak times (weekdays 9–12 and 14–18 in Beijing)`,
     ];
     if (c.cacheSavingsYuan > 0) {
       lines.push(`Prompt cache saved ¥${c.cacheSavingsYuan.toFixed(4)} vs no caching.`);

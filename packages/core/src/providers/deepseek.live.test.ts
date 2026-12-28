@@ -1,21 +1,19 @@
 // Live integration tests against real api.deepseek.com.
 // Skipped automatically unless DEEPSEEK_API_KEY (or stored credentials) is available.
 //
-// These were used in fact to validate M1's mock-based unit tests against real
-// wire behaviour 2026-05-28 — they confirmed:
-//   · text streaming chunk shape matches our mock
-//   · tool_calls streaming with incremental arguments accumulation matches our mock
-//   · reasoning_content streaming on deepseek-reasoner is captured into thinking blocks
-//   · /v1/models returns deepseek-v4-flash + deepseek-v4-pro; deepseek-chat /
-//     deepseek-reasoner are stable aliases (still accepted at the API layer)
+// They ran on 2026-05-28, against models that have been replaced since. The
+// translation of the old names and the thinking of the new models (2026-12-25)
+// follow the documentation of the API and have yet to run here.
 //
-// To run: DEEPSEEK_API_KEY=sk-... pnpm --filter @deepcode/core test live
+// To run: DEEPCODE_LIVE_TESTS=1 DEEPSEEK_API_KEY=sk-... pnpm --filter @deepcode/core test live
 // Or: place a key in ~/.deepcode/credentials.json (the CLI does this on onboard).
 
 import { promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { StoredMessage } from '../types.js';
+import { modelParameters } from './catalog.js';
 import { DeepSeekProvider } from './deepseek.js';
 
 async function resolveTestKey(): Promise<string | null> {
@@ -89,29 +87,52 @@ live('DeepSeekProvider — live API', () => {
     expect(result.stopReason).toBe('tool_use');
   }, 30_000);
 
-  it('captures reasoning_content into thinking blocks for deepseek-reasoner', async () => {
-    const p = new DeepSeekProvider({ apiKey: apiKey! });
-    let thinkingChunks = 0;
-    const result = await p.runTurn({
-      model: 'deepseek-reasoner',
-      systemPrompt: 'Solve briefly. Show one line of reasoning.',
-      tools: [],
-      messages: [
+  it.each(['deepseek-flash', 'deepseek-v4-pro', 'deepseek-reasoner'])(
+    'goes on thinking after a tool call with %s',
+    async (model) => {
+      const p = new DeepSeekProvider({ apiKey: apiKey! });
+      const run = (messages: StoredMessage[]) =>
+        p.runTurn({
+          model,
+          systemPrompt: 'Look numbers up with the Lookup tool. Answer with the number only.',
+          tools: [
+            {
+              name: 'Lookup',
+              description: 'Returns the number that belongs to a name.',
+              inputSchema: {
+                type: 'object',
+                properties: { name: { type: 'string' } },
+                required: ['name'],
+              },
+            },
+          ],
+          messages,
+          ...modelParameters(model, 'low'),
+        });
+      // An answer without thinking, as another model or a compaction leaves it.
+      const history: StoredMessage[] = [
+        { role: 'user', content: [{ type: 'text', text: 'Hello' }] },
+        { role: 'assistant', content: [{ type: 'text', text: 'Hello! What shall I look up?' }] },
+        { role: 'user', content: [{ type: 'text', text: 'What is "apple" plus 1?' }] },
+      ];
+      const first = await run(history);
+      expect(first.stopReason).toBe('tool_use');
+      expect(first.content.find((b) => b.type === 'thinking')).toBeDefined();
+      expect(first.usage.reasoningTokens).toBeGreaterThan(0);
+      const call = first.content.find((b) => b.type === 'tool_use')!;
+      const second = await run([
+        ...history,
+        { role: 'assistant', content: first.content },
         {
           role: 'user',
-          content: [{ type: 'text', text: 'What is 17 * 23? Just the number.' }],
+          content: [
+            { type: 'tool_result', tool_use_id: (call as { id: string }).id, content: '41' },
+          ],
         },
-      ],
-      maxTokens: 400,
-      handlers: {
-        onThinkingDelta: () => {
-          thinkingChunks++;
-        },
-      },
-    });
-    // reasoner should stream reasoning_content and produce a thinking block
-    expect(thinkingChunks).toBeGreaterThan(0);
-    expect(result.content.find((b) => b.type === 'thinking')).toBeDefined();
-    expect(result.usage.reasoningTokens).toBeGreaterThan(0);
-  }, 60_000);
+      ]);
+      expect(second.stopReason).toBe('end_turn');
+      expect(JSON.stringify(second.content.filter((b) => b.type === 'text'))).toContain('42');
+    },
+    120_000,
+  );
 });

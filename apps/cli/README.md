@@ -44,7 +44,7 @@ deepcode --help
 deepcode                                  # 交互式 REPL
 deepcode -p "fix the bug in src/auth.ts"  # headless 一次性
 deepcode --mode plan                      # 只读规划，出计划等批准
-deepcode --model deepseek-reasoner --effort high
+deepcode --model deepseek-v4-pro --effort high
 ```
 
 工具、权限、沙箱、MCP、skills、plugins、hooks、后台任务与定时任务的完整说明见

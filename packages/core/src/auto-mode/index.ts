@@ -97,6 +97,7 @@ async function llmClassify(
     messages: [{ role: 'user', content: [{ type: 'text', text: userMsg }] }],
     maxTokens: 8,
     temperature: 0,
+    reasoning: 'none', // It would use up the eight tokens.
   });
   if (signal?.aborted || result.stopReason !== 'end_turn') return 'ask';
   const textBlock = result.content.find((c) => c.type === 'text');

@@ -50,10 +50,11 @@ export DEEPSEEK_AUTH_TOKEN="..."
 deepcode                                   # interactive REPL in the current repo
 deepcode -p "fix the bug in src/auth.ts"   # headless one-shot, prints the result
 deepcode --mode plan                        # read-only "plan" mode (no writes)
-deepcode --model deepseek-reasoner --effort high   # deeper reasoning
+deepcode --model deepseek-v4-pro --effort high   # deeper reasoning
 ```
 
-- **Models**: `deepseek-chat` (fast, default) · `deepseek-reasoner` (chain-of-thought).
+- **Models**: `deepseek-chat` (Flash without thinking, default) · `deepseek-flash` (thinks first) ·
+  `deepseek-v4-pro` (thinks first, costs more). See [models and thinking](multi-model.md#deepseek).
 - **Effort**: `low | medium | high | xhigh | max` — raises the per-turn output
   budget (DeepSeek caps output at 8192 tokens).
 - **Modes**: `default` (ask before risky tools) · `acceptEdits` · `plan` ·

@@ -244,7 +244,8 @@ describe('built-in command behavior', () => {
     const out = await reg.match('/cost')!.cmd.run([], ctx);
     const text = out.join('\n');
     expect(text).toMatch(/Tokens/);
-    expect(text).toMatch(/Total/);
+    // 600k at ¥1, 400k at ¥0.02 and 500k at ¥4, or double.
+    expect(text).toContain('Total this session: ¥2.6080 off-peak, ¥5.2160 at peak times');
     // Cache-aware: 400k of 1M input were cache hits → shown + credited.
     expect(text).toMatch(/cache hits: 400,000/);
     expect(text).toMatch(/40%/);

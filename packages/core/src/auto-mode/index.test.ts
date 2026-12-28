@@ -57,7 +57,8 @@ describe('classifyAutoMode — LLM fallback', () => {
       provider: prov,
     });
     expect(v).toBe('allow');
-    expect(prov.received).toHaveLength(1);
+    // Thinking would use up the few tokens there are for the verdict.
+    expect(prov.received).toMatchObject([{ maxTokens: 8, reasoning: 'none' }]);
   });
 
   it('parses "deny" prefix', async () => {
