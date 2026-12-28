@@ -2,7 +2,7 @@
 // Two versions of DeepCode after another on the same data, as when somebody
 // updates, goes back, and updates again. Nothing may be missing at any point.
 //
-//   pnpm rehearse:upgrade [v0.6.1] [report.json]
+//   pnpm rehearse:upgrade [v0.7.0] [report.json]
 //
 // The other version is built from its tag, with the packages installed here.
 
