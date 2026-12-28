@@ -5,6 +5,7 @@
 export type ScreenName =
   | 'repl'
   | 'sessions'
+  | 'attempts'
   | 'models'
   | 'plugins'
   | 'skills'

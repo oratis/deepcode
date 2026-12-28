@@ -28,6 +28,7 @@ import {
   listWorkspaces,
   protocolThreadActivity,
   reconnectMcpServer,
+  requestAttempts,
   requestPlugins,
   requestRewind,
   resumeProtocolThread,
@@ -177,6 +178,11 @@ export function installTauriShim(): void {
       },
     },
     usage: getUsageSummary,
+    attempts: {
+      start: (params) => requestAttempts('attempts/start', params),
+      read: (params) => requestAttempts('attempts/read', params),
+      keep: (params) => requestAttempts('attempts/keep', params),
+    },
     plugins: {
       list: () => requestPlugins('plugins/list', {}),
       inspect: (params) => requestPlugins('plugins/inspect', params),

@@ -154,6 +154,9 @@ archived while one of them runs. See [quickstart](quickstart.md#configure-it).
 
 ## Running in parallel
 
+To have one task done several times and choose, see [several attempts at one
+task](attempts.md).
+
 In the app-server, and so in the desktop app, at most four turns run at once.
 Further turns wait their turn, and can be interrupted while they wait. Change
 the limit in your **user** settings; a repository cannot set it:

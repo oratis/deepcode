@@ -7,6 +7,7 @@ import { enterWorkspace, workspaceVariables } from '@deepcode/core';
 import { diagnoseSettings, DirectoryTrustStore, loadSettings } from '@deepcode/core/config';
 import { SessionManager } from '@deepcode/core/sessions';
 
+import type { Attempts } from './attempts.js';
 import type { AttentionQueue } from './attention.js';
 import type { ChangeRequests } from './change-requests.js';
 import type { PluginRequests } from './plugin-requests.js';
@@ -35,6 +36,8 @@ export interface AppServerParts {
    * for it, and its size budget is tight. Turns there still respect workspaces.
    */
   workspaces?: WorkspaceRequests;
+  /** Serve `attempts/*`. Only for a host whose client can compare them. */
+  attempts?: Attempts;
   /** Serve `changes/*`. Editors have their own way to commit and push. */
   changes?: ChangeRequests;
   /** Pass `RewindRequests` to serve `rewind/*`. */
@@ -141,6 +144,7 @@ export function createAppServer(
     },
     workspaceDiff: (cwd, scope) => collectWorkspaceDiff(cwd, { ...scope, home: options.home }),
     workspaces: options.workspaces,
+    attempts: options.attempts,
     changes: options.changes,
     rewind: options.rewind && new options.rewind(store, new SessionManager({ root: sessions })),
     shells,

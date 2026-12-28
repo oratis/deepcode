@@ -91,6 +91,7 @@ export interface ProtocolRuntimeOptions {
   reviewActions?: boolean;
   reasoningDeltas?: boolean;
   workspaces?: boolean;
+  attempts?: boolean;
   attention?: boolean;
   usage?: boolean;
   changes?: boolean;
@@ -169,6 +170,7 @@ export class ProtocolRuntime {
           ? { sessionJournal: true }
           : {}),
         ...(this.options.workspaces ? { workspaces: true } : {}),
+        ...(this.options.attempts ? { attempts: true } : {}),
         ...(this.options.attention ? { attention: true } : {}),
         ...(this.options.usage ? { usage: true } : {}),
         ...(this.options.changes ? { changes: true } : {}),

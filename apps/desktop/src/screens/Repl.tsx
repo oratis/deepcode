@@ -15,9 +15,10 @@ import {
   type KeyBinding,
   type VimMode,
 } from '@deepcode/core/dist/keybindings/vim.js';
-import type { WorkspaceRecord } from '@deepcode/protocol';
+import type { AttemptsStartParams, WorkspaceRecord } from '@deepcode/protocol';
 import { getWorkspaceDiff } from '../lib/protocol-agent.js';
 import { IconBranch } from '../components/icons.js';
+import { AttemptsForm } from '../components/AttemptsForm.js';
 import { Dropdown } from '../components/Dropdown.js';
 import { Pill } from '../components/Pill.js';
 import { PlusMenu } from '../components/PlusMenu.js';
@@ -78,6 +79,8 @@ interface ReplScreenProps {
   canSteer?: boolean;
   /** The server keeps shells open between turns. */
   keepsShells?: boolean;
+  /** Several attempts at one task. Absent if the server has none. */
+  onAttempts?: (params: AttemptsStartParams) => Promise<void>;
   /** Put the cursor in the composer on arrival. */
   focusComposer?: boolean;
   /** Route to a settings-family screen — `/settings`, `/mcp`, `/about`, … */
@@ -105,6 +108,7 @@ export function ReplScreen({
   canRewind = false,
   canSteer = false,
   keepsShells = false,
+  onAttempts,
   focusComposer = false,
   onNavigate,
   onClear,
@@ -117,6 +121,7 @@ export function ReplScreen({
   const { rewinding, rewound } = conversation;
   const shells = useShells(keepsShells, conversation.threadId);
   const [rewindTo, setRewindTo] = useState<string | null>(null);
+  const [attemptsOpen, setAttemptsOpen] = useState(false);
   const interaction = currentInteraction(conversation);
   const interactionBusy = interaction?.responding ?? false;
   const input = conversation.draft;
@@ -665,6 +670,17 @@ export function ReplScreen({
           }}
           onRemove={(id) => store.unqueue(key, id)}
         />
+        {onAttempts && attemptsOpen && messages.length === 0 && (
+          <AttemptsForm
+            {...{ source: projectPath, text: input, model, effort, mode }}
+            models={modelOptions(credentials)}
+            onStart={onAttempts}
+            onClose={() => {
+              setAttemptsOpen(false);
+              composerRef.current?.focus();
+            }}
+          />
+        )}
         <form onSubmit={handleSubmit}>
           <div className="box">
             <SlashPalette
@@ -732,6 +748,20 @@ export function ReplScreen({
                       ta.focus();
                     },
                   },
+                  ...(onAttempts
+                    ? [
+                        {
+                          icon: '⑂',
+                          label: t('Several attempts'),
+                          description:
+                            messages.length > 0
+                              ? t('Only in a new session: they know nothing of this conversation')
+                              : t('Do this task several times over, compare, and keep one'),
+                          disabled: messages.length > 0,
+                          onClick: () => setAttemptsOpen(true),
+                        },
+                      ]
+                    : []),
                 ]}
               />
 

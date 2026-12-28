@@ -11,6 +11,7 @@ export * from './client.js';
 export * from './structured-logger.js';
 export * from './diagnostic-export.js';
 export * from './workspace-diff.js';
+export { Attempts } from './attempts.js';
 export { AttentionQueue } from './attention.js';
 export { PluginRequests } from './plugin-requests.js';
 export { SessionMcp } from './session-mcp.js';

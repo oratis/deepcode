@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type {
+  AttemptsReadResult,
   McpServer,
   SessionShell,
   WorkspaceArchiveResult,
@@ -11,6 +12,7 @@ import type {
   WorkspaceRecord,
   WorkspaceStatusResult,
 } from '@deepcode/protocol';
+import { isGoing } from './attempts.js';
 import { AttentionQueue, type AttentionState } from './attention-queue.js';
 import { reasonOf } from './errors.js';
 import type { DesktopAgentEvent, OptionalCapabilities } from './protocol-agent.js';
@@ -18,6 +20,7 @@ import { isSettling, isUsable, untilUsable } from './workspaces.js';
 
 const NONE: OptionalCapabilities = {
   workspaces: false,
+  attempts: false,
   attention: false,
   changes: false,
   rewind: false,
@@ -163,6 +166,57 @@ export function useMcpServers(threadId: string | null, cwd: string): McpServers 
     [threadId],
   );
   return { servers, error, reconnect };
+}
+
+export interface ComparedAttempts {
+  /** `null` until read. */
+  compared: AttemptsReadResult | null;
+  error: string | null;
+  reload: () => Promise<void>;
+}
+
+const ATTEMPTS_POLL_MS = 5_000;
+
+/** Read again when a turn of theirs ends, and now and then while one goes on. */
+export function useAttempts(set: string): ComparedAttempts {
+  const [compared, setCompared] = useState<AttemptsReadResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const request = useRef(0);
+  const reload = useCallback(async () => {
+    const mine = ++request.current;
+    try {
+      const next = await window.deepcode.attempts.read({ set });
+      if (mine !== request.current) return;
+      setCompared(next);
+      setError(null);
+    } catch (cause) {
+      if (mine === request.current) setError(reasonOf(cause));
+    }
+  }, [set]);
+  useEffect(() => {
+    void reload();
+    return () => {
+      request.current++;
+    };
+  }, [reload]);
+  const threads = compared?.attempts.map(({ threadId }) => threadId).join('\n');
+  useEffect(
+    () =>
+      window.deepcode.agent.onEvent((raw) => {
+        const event = raw as DesktopAgentEvent;
+        const theirs = event.kind === 'turn_done' && threads?.split('\n').includes(event.threadId);
+        if (theirs || (event.kind === 'connected' && event.reconnected)) void reload();
+      }),
+    [threads, reload],
+  );
+  // Not at an interval: reading several folders can take longer than that.
+  const going = compared?.attempts.some(isGoing) ?? false;
+  useEffect(() => {
+    if (!going) return;
+    const timer = setTimeout(() => void reload(), ATTEMPTS_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [going, compared, error, reload]);
+  return { compared, error, reload };
 }
 
 export interface Workspaces {

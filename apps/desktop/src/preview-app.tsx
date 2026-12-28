@@ -10,10 +10,13 @@
 //   /preview-app.html?capabilities=shells   shells the agent left open
 //   /preview-app.html?capabilities=mcp      MCP servers in every state
 //   /preview-app.html?capabilities=steering a running turn takes messages
+//   /preview-app.html?capabilities=workspaces,attempts  one task several times over
 //   …&capabilities=attention              only some of them (`none` for neither)
 //   …&update=0.7.0                        a newer version is there to install
 
 import type {
+  AttemptsKeepParams,
+  AttemptsStartParams,
   AttentionItem,
   CompletedItem,
   McpServer,
@@ -37,6 +40,7 @@ import {
   RUNNING_WORDS,
   previewWorkspace,
 } from './preview-parallel.js';
+import { PreviewAttempts } from './preview-attempts.js';
 import { PreviewChanges } from './preview-changes.js';
 import { PreviewPlugins } from './preview-plugins.js';
 import { PreviewRewind } from './preview-rewind.js';
@@ -182,9 +186,12 @@ const query = new URLSearchParams(window.location.search);
 const parallel = query.get('scenario') === 'parallel';
 const offered =
   query.get('capabilities')?.split(',') ??
-  (parallel ? ['workspaces', 'attention', 'changes', 'rewind', 'shells', 'mcp', 'steering'] : []);
+  (parallel
+    ? ['workspaces', 'attempts', 'attention', 'changes', 'rewind', 'shells', 'mcp', 'steering']
+    : []);
 const capabilities = {
   workspaces: offered.includes('workspaces'),
+  attempts: offered.includes('attempts'),
   attention: offered.includes('attention'),
   changes: offered.includes('changes'),
   rewind: offered.includes('rewind'),
@@ -258,6 +265,22 @@ const workspaces = capabilities.workspaces ? structuredClone(PREVIEW_WORKSPACES)
 let attentionRevision = 1;
 
 const iso = (): string => new Date().toISOString();
+const attempts = new PreviewAttempts({
+  workspaces,
+  threads: () => [...threads].map(([id, { cwd }]) => ({ id, cwd })),
+  read: (threadId) => threadSnapshot(threadId),
+  waiting: (threadId) => [...pending.values()].some((asked) => asked.threadId === threadId),
+  stop: (threadId) => finishInterrupt(threadId),
+  begin: async (cwd, title, prompt, said, over) => {
+    const threadId = `attempt-thread-${nextThread++}`;
+    threads.set(threadId, { cwd, title, updatedAt: iso(), turns: [] });
+    const turn = newTurn('turn', threadId);
+    unsaved.set(turn.id, { prompt, said: '' });
+    await sendEvent({ type: 'turn.started', threadId, turn });
+    await say(turn, said);
+    if (over) await endTurn(turn);
+  },
+});
 const item = (type: CompletedItem['type'], payload: CompletedItem['payload']): CompletedItem => ({
   id: `item-${crypto.randomUUID()}`,
   type,
@@ -638,7 +661,10 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       await attentionChanged();
       break;
     case 'workspace/diff':
-      await respond(changes.diff(request.params));
+      await respond(
+        attempts.diff(threadRecord(threadId).cwd, request.params.paths as string[] | undefined) ??
+          changes.diff(request.params),
+      );
       break;
     case 'changes/status':
       await respond(changes.status());
@@ -803,6 +829,15 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       acknowledged.add(String(request.params.id));
       await respond({ acknowledged: true });
       await attentionChanged();
+      break;
+    case 'attempts/start':
+      await respond(await attempts.start(request.params as unknown as AttemptsStartParams));
+      break;
+    case 'attempts/read':
+      await respond(attempts.read(String(request.params.set)));
+      break;
+    case 'attempts/keep':
+      await respond(await attempts.keep(request.params as unknown as AttemptsKeepParams));
       break;
     case 'workspaces/list':
       await respond({ workspaces: workspaces.map(({ record }) => record) });
@@ -1123,6 +1158,10 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
       await shellsChanged(latestThreadId);
     },
     mcpChanged,
+    /** Something in the way of putting this attempt away, once. */
+    attemptStuck(stuck: { number: number; reason: string }) {
+      attempts.stuck = stuck;
+    },
     /** The running turn is done with its step, and reads what it was given. */
     async readInbox() {
       const turn = runningTurn(latestThreadId);

@@ -522,6 +522,22 @@
   color: var(--text-2);
   font-size: 10.5px;
 }
+.ws-attempt {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 10.5px;
+}
+.sidebar.session-navigation .ws-attempt button {
+  padding: 0;
+  color: var(--brand-ink);
+  font-size: 10.5px;
+}
+.sidebar.session-navigation .ws-attempt button:hover {
+  text-decoration: underline;
+}
 .ws-flag.warn {
   color: var(--warn);
 }

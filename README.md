@@ -69,6 +69,7 @@ deepcode --mode plan
 | [docs/change-ledger.md](docs/change-ledger.md)                           | 变更账本与回滚（`deepcode ledger`）                         |
 | [docs/combo.md](docs/combo.md)                                           | `/combo` —— 把做完的 thread 蒸馏成 skill                    |
 | [docs/workspaces.md](docs/workspaces.md)                                 | 并行工作区：一个任务一个 worktree（`deepcode workspace`）   |
+| [docs/attempts.md](docs/attempts.md)                                     | 同一任务做几遍，比较后留下一个                              |
 | [docs/session-messages.md](docs/session-messages.md)                     | 让一个会话问另一个会话，或告诉它一件事                      |
 | [docs/web.md](docs/web.md)                                               | 在本机浏览器里使用会话、处理审批（`deepcode web`）          |
 | [docs/acp.md](docs/acp.md)                                               | 在 Zed、JetBrains 等编辑器里使用 DeepCode（`deepcode acp`） |

@@ -2,6 +2,12 @@
 // src/lib/window-shim.ts (which uses Tauri's invoke() under the hood).
 
 import type {
+  AttemptsKeepParams,
+  AttemptsKeepResult,
+  AttemptsReadParams,
+  AttemptsReadResult,
+  AttemptsStartParams,
+  AttemptsStartResult,
   AttentionListResult,
   ConfigDiagnosticsResult,
   McpListParams,
@@ -80,6 +86,13 @@ export interface DeepCodeAPI {
     status: (args: { workspaceId: string }) => Promise<WorkspaceStatusResult>;
     /** Removes a clean worktree and keeps its branch; rejects with the reason otherwise. */
     archive: (args: { workspaceId: string }) => Promise<WorkspaceArchiveResult>;
+  };
+  /** One task several times over. Only when `capabilities().attempts`. */
+  attempts: {
+    start: (args: AttemptsStartParams) => Promise<AttemptsStartResult>;
+    read: (args: AttemptsReadParams) => Promise<AttemptsReadResult>;
+    /** Puts the others away. Each says if it could not be. */
+    keep: (args: AttemptsKeepParams) => Promise<AttemptsKeepResult>;
   };
   /** Only when `capabilities().attention`. */
   attention: {
