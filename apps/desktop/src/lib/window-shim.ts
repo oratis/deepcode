@@ -22,8 +22,9 @@ import {
   installProtocolAgentEmitter,
   listAttention,
   listMcpServers,
-  listShells,
-  closeShell,
+  listJobs,
+  readJobOutput,
+  stopJob,
   listProtocolThreads,
   listWorkspaces,
   protocolThreadActivity,
@@ -170,12 +171,13 @@ export function installTauriShim(): void {
         await acknowledgeAttention(id);
       },
     },
-    shells: {
-      async list({ threadId }) {
-        return (await listShells(threadId)).shells;
+    jobs: {
+      async list() {
+        return (await listJobs()).jobs;
       },
-      async close(params) {
-        await closeShell(params);
+      output: readJobOutput,
+      async stop(params) {
+        await stopJob(params);
       },
     },
     usage: getUsageSummary,

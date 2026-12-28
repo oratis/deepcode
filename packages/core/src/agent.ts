@@ -283,9 +283,9 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
 }
 
 async function runAgentOwned(opts: RunAgentOptions): Promise<RunAgentResult> {
-  const shells = opts.shells ?? new ShellRegistry();
+  const shells = opts.shells ?? new ShellRegistry({ ofRun: true });
   const ownTasks =
-    opts.taskManager?.forTurn(noRunner) ??
+    opts.taskManager?.forTurn(noRunner, opts.limits?.backgroundTasks) ??
     new TaskManager(noRunner, { maxRunning: opts.limits?.backgroundTasks });
   const startedAt = Date.now();
   const execution = opts.toolExecution ?? new ToolExecutionService(opts);
@@ -327,6 +327,29 @@ async function runAgentOwned(opts: RunAgentOptions): Promise<RunAgentResult> {
 const noRunner: TaskRunner = () => {
   throw new Error('Background tasks are not available here.');
 };
+
+/** What somebody who watches a sub-agent gets to read. */
+function progressOf(event: AgentEvent): string | undefined {
+  if (event.type === 'text_delta') return event.text;
+  if (event.type === 'tool_use') return `\n▸ ${event.name}${about(event.input)}\n`;
+  if (event.type === 'tool_result' && event.result.isError)
+    return `  ✗ ${short(event.result.content)}\n`;
+  return undefined;
+}
+
+/** The one thing in the input of a call that says what it is about. */
+function about(input: Record<string, unknown>): string {
+  const keys = ['command', 'file_path', 'path', 'pattern', 'url', 'query', 'description'];
+  const found = keys.map((key) => input[key]).find((value) => typeof value === 'string' && value);
+  return found ? ` ${short(found as string)}` : '';
+}
+
+function short(text: string): string {
+  // What a command wrote begins with a tag.
+  const lines = text.split('\n').map((line) => line.trim());
+  const line = lines.find((line) => line && !/^<\w+>$/.test(line)) ?? '';
+  return line.length > 200 ? `${line.slice(0, 200)}…` : line;
+}
 
 /** Why a sub-agent did not get to the end. Undefined if it did. */
 function unfinishedBecause(sub: RunAgentResult, error?: string): string | undefined {
@@ -470,7 +493,7 @@ async function runAgentInner(
   // tool, see the denylist below; this is belt-and-suspenders).
   const depth = opts.subAgentDepth ?? 0;
   if (depth < MAX_SUBAGENT_DEPTH) {
-    toolCtx.runSubAgent = async ({ prompt, agentType, signal = opts.signal }) => {
+    toolCtx.runSubAgent = async ({ prompt, agentType, signal = opts.signal, onProgress }) => {
       let failure: string | undefined;
       // Resolve a named sub-agent from disk. Failures degrade to a generic
       // sub-agent prompt.
@@ -569,6 +592,8 @@ async function runAgentInner(
         subAgentDepth: depth + 1,
         onEvent: (event) => {
           if (event.type === 'error') failure = event.error;
+          const step = onProgress && progressOf(event);
+          if (step) onProgress(step);
         },
       });
       totalUsage.inputTokens += sub.usage.inputTokens;
@@ -617,16 +642,26 @@ async function runAgentInner(
     const runSub = toolCtx.runSubAgent;
     const runner: TaskRunner = (spec) => {
       const ac = new AbortController();
+      let tell: ((text: string) => void) | undefined;
       const done = runSub({
         prompt: spec.prompt,
         agentType: spec.agentType,
         signal: ac.signal,
+        onProgress: (text) => tell?.(text),
       }).then(({ text, unfinished }) => {
         if (!unfinished) return text;
         throw new Error(`it did not finish: ${unfinished}.${text ? `\n\n${text}` : ''}`);
       });
-      return { done, abort: () => ac.abort() };
+      return { done, abort: () => ac.abort(), onProgress: (hear) => (tell = hear) };
     };
+    // One the agent waits for can be looked at too, and stopped alone.
+    toolCtx.runSubAgent = (request) =>
+      ownTasks.follow(request.description ?? request.prompt.slice(0, 60), (stopped, onProgress) =>
+        runSub({
+          ...{ ...request, onProgress },
+          signal: AbortSignal.any([stopped, request.signal ?? opts.signal].filter((s) => !!s)),
+        }),
+      );
     ownTasks.setRunner(runner);
     toolCtx.tasks = ownTasks;
   }

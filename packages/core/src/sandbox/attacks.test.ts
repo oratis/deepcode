@@ -171,6 +171,19 @@ describe('wrapBashCommand: excluded-command spoofing', () => {
     expect(r.command).toBe('/bin/sh');
   });
 
+  it('judges the command, and not what we run before it', async () => {
+    const wrap = (userCommand: string) =>
+      wrapBashCommand({
+        ...{ userCommand, prelude: 'git status', cwd: '/tmp' },
+        config: { enabled: true, excludedCommands: ['git'] },
+      });
+    const excluded = await wrap('git log');
+    expect(excluded).toEqual({ command: '/bin/sh', args: ['-c', 'git status\ngit log'] });
+    const other = await wrap('rm -rf /tmp/x');
+    if (process.platform === 'darwin') expect(other.command).toBe('sandbox-exec');
+    else if (process.platform === 'linux') expect(other.args[1]).toMatch(/^exec bwrap /);
+  });
+
   it('shell-pipeline NO LONGER bypasses when any clause is not excluded (M3.5-ext)', async () => {
     // Hardened in M3.5-ext: every clause leader must be excluded for the
     // bypass to trigger. `git status && rm -rf /` no longer bypasses.

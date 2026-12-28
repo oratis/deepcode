@@ -301,6 +301,8 @@ export {
 export {
   PersistentShell,
   ShellRegistry,
+  type CommandInfo,
+  type JobOutput,
   type ShellInfo,
   type ShellPolicy,
   type ShellRegistryOptions,

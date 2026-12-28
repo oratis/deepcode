@@ -4,7 +4,7 @@
 - 状态：**Accepted，已实施（core、CLI、app-server 与桌面端）**
 - 方案：[Harness 改造方案](../HARNESS_TRANSFORMATION_PLAN.md) H08 的后三项：跨 turn shell、父子取消与预算、双 scheduler 防护
 - 依赖：[ADR 0008](0008-exact-change-records.md) 的变更归属，[ADR 0009](0009-desktop-rewind.md) 的回退
-- 代码：`packages/core/src/{shell,tasks,cron}`、`packages/core/src/{budget,process-lock}.ts`、`apps/server/src/session-shells.ts`、`apps/cli/src/{repl,scheduler}.ts`
+- 代码：`packages/core/src/{shell,tasks,cron}`、`packages/core/src/{budget,process-lock}.ts`、`apps/server/src/session-jobs.ts`、`apps/cli/src/{repl,scheduler}.ts`
 - 用户文档：[后台工作](../background-work.md)、[定时任务的触发](../triggers.md)
 
 ## 背景
@@ -31,7 +31,7 @@
    | 定时任务的一次运行   | 登记了它的调度器进程                 | 运行结束；进程消失则记为中断                             |
 
 2. **shell 跨轮保留，但不跨越信任边界。** 停止一轮会关闭它用过的 shell，因为停止必须停下全部工作。沙箱设置或工作区变了，旧 shell 立即关闭，不能继续用旧权限。归档工作区、删除会话、回退到使用它之前，也都会关闭。DeepCode 异常退出时，由 shell 旁边的看护进程结束整个进程组。
-3. **shell 对用户可见。** 桌面端列出打开的 shell 和最后一条命令，可以逐个关闭。协议是 `shells/list`、`shells/close` 和 `shells.changed`，能力单独声明，只有桌面宿主传入 `SessionShells`。
+3. **shell 对用户可见。** 桌面端列出打开的 shell 和最后一条命令，可以逐个关闭。后台命令和子代理后来也一起显示，协议统一为 `jobs/*`，见 [ADR 0024](0024-background-jobs.md)；能力单独声明，只有桌面宿主传入 `SessionJobs`。
 4. **token 预算按轮计算，全家共用。** 子代理、后台任务和摘要都从同一份预算里扣，开子代理不能绕过它。每次请求之前检查；用量要等请求结束才知道，所以最多超出“用完那一刻正在进行的请求”。用完时以 `budget` 结束，已执行的工具结果保留，再发一条消息就能继续。
 5. **上限只听用户的。** `limits` 只从用户设置读取，项目设置里的一律忽略，与付款设置相同。写错的上限（如 `"1M"`）报错，不当作“不限”。
 6. **没做完就说没做完。** 子代理因步数、预算、错误或停止而中断时，结果标为错误并写明原因，不再把半截文字当成完成的答案。用于把关的 agent hook 同样如此。
@@ -66,5 +66,5 @@
 
 - `cron.json` 只增加可选字段，旧文件不改写；不认识的字段原样保留。会话文件没有变化。
 - 不设 `limits` 时没有 token 上限，行为与之前相同；后台任务同时最多 4 个。
-- 要关掉跨轮 shell，让桌面宿主不再传入 `SessionShells`：shell 又在每轮结束时关闭，界面上的列表消失。
+- 要关掉跨轮 shell，让桌面宿主不再传入 `SessionJobs`：shell 又在每轮结束时关闭，界面上的列表消失。
 - 退回旧版本后，`cron.json` 里的登记和结果字段会被忽略。退回之前先确认 `deepcode cron status` 没有正在运行的任务，并停掉另一个调度器。

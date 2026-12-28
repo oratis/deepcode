@@ -1,4 +1,5 @@
-// Owner of every open shell, and the thing that guarantees none outlive their run.
+// Owner of every open shell and background command, and the thing that
+// guarantees none outlive their run.
 // Spec: docs/DSH_ADOPTION_PLAN.md §1.4
 //
 // A long-lived process is a leak waiting to happen. Four rules keep it bounded:
@@ -10,6 +11,7 @@
 
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
 import { resolveSandboxMode } from '../sandbox/policy.js';
+import { BackgroundCommand, type BackgroundCommandOptions, type JobOutput } from './command.js';
 import { PersistentShell, type ShellRunResult, type ShellSessionOptions } from './session.js';
 
 /** An open shell and what a caller is allowed to know about it. */
@@ -23,6 +25,24 @@ export interface ShellInfo {
   /** Its first line, shortened. Absent before the first command. */
   lastCommand?: string;
   busy: boolean;
+  /** When the last command began. Absent before the first one. */
+  lastStartedAt?: string;
+}
+
+/** A command that was started in the background. */
+export interface CommandInfo {
+  id: string;
+  /** Its first line, shortened. */
+  command: string;
+  cwd: string;
+  logPath: string;
+  startedAt: string;
+  /** Absent while it runs. */
+  endedAt?: string;
+  /** Null if a signal ended it. */
+  exitCode?: number | null;
+  /** It was ended by somebody. */
+  stopped?: boolean;
 }
 
 /** What a shell's sandbox was built from. */
@@ -37,12 +57,19 @@ export interface ShellRegistryOptions {
   idleTimeoutMs?: number;
   /** Maximum shells open at once. Defaults to 8. */
   maxShells?: number;
-  /** Called after a shell opened, was used or went away. */
+  /** Maximum commands in the background at once. Defaults to 8. */
+  maxCommands?: number;
+  /** It belongs to one run of the agent, and not to a session. */
+  ofRun?: boolean;
+  /** Called after a shell opened, was used or went away, or a command began or ended. */
   onChange?: () => void;
 }
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60_000;
 const DEFAULT_MAX_SHELLS = 8;
+const DEFAULT_MAX_COMMANDS = 8;
+/** Commands that have ended and can still be looked at. */
+const KEPT_COMMANDS = 20;
 const MAX_COMMAND_CHARS = 200;
 
 interface Entry {
@@ -51,8 +78,22 @@ interface Entry {
   policy: string;
   openedAt: number;
   lastUsedAt: number;
+  lastStartedAt?: number;
   lastCommand?: string;
   timer: ReturnType<typeof setTimeout>;
+}
+
+interface CommandEntry {
+  run: BackgroundCommand;
+  command: string;
+  cwd: string;
+  logPath: string;
+  policy: string;
+}
+
+function firstLine(command: string): string {
+  const line = command.trim().split('\n', 1)[0]!;
+  return line.length > MAX_COMMAND_CHARS ? `${line.slice(0, MAX_COMMAND_CHARS)}…` : line;
 }
 
 /** Two shells with the same key are confined in the same way. */
@@ -61,17 +102,23 @@ function policyKey({ workspace, sandboxConfig, sandboxDefaultMode }: ShellPolicy
   return JSON.stringify([workspace, mode, sandboxConfig ?? null]);
 }
 
-/** Every shell open for one agent session. */
+/** Every shell open for one agent session, and every command it runs in the background. */
 export class ShellRegistry {
   readonly #entries = new Map<string, Entry>();
+  readonly #commands = new Map<string, CommandEntry>();
   /** Why a shell is gone, for a model that still has its id. */
   readonly #gone = new Map<string, string>();
   readonly #idleTimeoutMs: number;
   readonly #maxShells: number;
+  readonly #maxCommands: number;
+  /** What is started here ends with the run of the agent, not with the session. */
+  readonly ofRun: boolean;
   readonly #onChange: () => void;
   /** Shells that are starting. They count, and must not appear after a close. */
   readonly #opening = new Map<AbortController, Promise<unknown>>();
+  readonly #starting = new Map<AbortController, Promise<unknown>>();
   #seq = 0;
+  #commandSeq = 0;
 
   /**
    * @param opts Idle timeout and concurrency cap.
@@ -79,6 +126,8 @@ export class ShellRegistry {
   constructor(opts: ShellRegistryOptions = {}) {
     this.#idleTimeoutMs = opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
     this.#maxShells = opts.maxShells ?? DEFAULT_MAX_SHELLS;
+    this.#maxCommands = opts.maxCommands ?? DEFAULT_MAX_COMMANDS;
+    this.ofRun = opts.ofRun ?? false;
     this.#onChange = opts.onChange ?? (() => undefined);
   }
 
@@ -135,9 +184,8 @@ export class ShellRegistry {
     const entry = this.#entries.get(id);
     if (!entry) throw new Error(this.#missing(id));
     if (entry.shell.busy) throw new Error('This shell is already running a command.');
-    const line = command.trim().split('\n', 1)[0]!;
-    entry.lastCommand =
-      line.length > MAX_COMMAND_CHARS ? `${line.slice(0, MAX_COMMAND_CHARS)}…` : line;
+    entry.lastCommand = firstLine(command);
+    entry.lastStartedAt = Date.now();
     // Also before it runs: a run that is stopped now has to find this shell.
     this.touch(id);
     const result = entry.shell.run(command, timeoutMs, signal);
@@ -148,6 +196,70 @@ export class ShellRegistry {
       this.touch(id);
       this.#onChange();
     }
+  }
+
+  /**
+   * Start a command that goes on by itself.
+   *
+   * @param opts What to run, and how it is confined.
+   * @param policy The settings that led to this, as for {@link closeUnlike}.
+   * @returns Its id, for {@link close}, and its process.
+   * @throws When it can't be started, or as many as allowed are running.
+   */
+  async start(
+    opts: BackgroundCommandOptions,
+    policy: ShellPolicy,
+  ): Promise<{ id: string; pid: number }> {
+    const running = [...this.#commands.values()].filter(({ run }) => run.endedAt === undefined);
+    if (running.length + this.#starting.size >= this.#maxCommands)
+      throw new Error(
+        `${this.#maxCommands} commands are running in the background, and no more may at once. End one with ShellClose first.`,
+      );
+    const id = `command-${++this.#commandSeq}`;
+    const closed = new AbortController();
+    const starting = BackgroundCommand.start(opts);
+    this.#starting.set(closed, starting);
+    try {
+      const run = await starting;
+      if (closed.signal.aborted) {
+        await run.close();
+        throw closed.signal.reason as Error;
+      }
+      this.#commands.set(id, {
+        run,
+        command: firstLine(opts.command),
+        cwd: opts.cwd,
+        logPath: opts.logPath,
+        policy: policyKey(policy),
+      });
+      void run.ended.then(() => {
+        const ended = [...this.#commands].filter(([, entry]) => entry.run.endedAt !== undefined);
+        for (const [old] of ended.slice(0, -KEPT_COMMANDS)) this.#commands.delete(old);
+        this.#onChange();
+      });
+      this.#onChange();
+      return { id, pid: run.pid };
+    } finally {
+      this.#starting.delete(closed);
+    }
+  }
+
+  /** The commands in the background, oldest first, with the last ones that have ended. */
+  commands(): CommandInfo[] {
+    return [...this.#commands].map(([id, { run, command, cwd, logPath }]) => ({
+      ...{ id, command, cwd, logPath },
+      startedAt: new Date(run.startedAt).toISOString(),
+      ...(run.endedAt !== undefined && {
+        endedAt: new Date(run.endedAt).toISOString(),
+        exitCode: run.exitCode,
+        stopped: run.stopped,
+      }),
+    }));
+  }
+
+  /** The end of what it wrote: a command, or the last one in a shell. Undefined if it is gone. */
+  async output(id: string): Promise<JobOutput | undefined> {
+    return this.#entries.get(id)?.shell.output() ?? this.#commands.get(id)?.run.output();
   }
 
   /**
@@ -177,18 +289,27 @@ export class ShellRegistry {
       openedAt: new Date(e.openedAt).toISOString(),
       lastUsedAt: new Date(e.lastUsedAt).toISOString(),
       ...(e.lastCommand !== undefined ? { lastCommand: e.lastCommand } : {}),
+      ...(e.lastStartedAt !== undefined && {
+        lastStartedAt: new Date(e.lastStartedAt).toISOString(),
+      }),
       busy: e.shell.busy,
     }));
   }
 
   /**
-   * Close one shell.
+   * Close one shell, or end one command.
    *
-   * @param id Shell id.
+   * @param id Its id.
    * @param reason Completes "there is no such shell: …" for a model that asks for it.
-   * @returns True when a shell was closed, false when the id was unknown.
+   * @returns False when it is unknown, or has ended by itself.
    */
   async close(id: string, reason = 'it was closed'): Promise<boolean> {
+    const command = this.#commands.get(id)?.run;
+    if (command) {
+      if (command.endedAt !== undefined) return false;
+      await command.close();
+      return true;
+    }
     const entry = this.#entries.get(id);
     if (!entry) return false;
     this.#forget(id, reason);
@@ -198,15 +319,23 @@ export class ShellRegistry {
 
   /** Close everything. Called when the owning run or session ends. */
   async closeAll(reason?: string): Promise<void> {
-    const opening = [...this.#opening];
+    const opening = [...this.#opening, ...this.#starting];
     for (const [controller] of opening) controller.abort(new Error('The shells were closed.'));
     await Promise.allSettled(opening.map(([, shell]) => shell));
-    await this.#closeWhere(() => true, reason);
+    await this.#closeWhere(
+      () => true,
+      () => true,
+      reason,
+    );
   }
 
-  /** Close what was opened or used since then, as when a run is stopped. */
+  /** Close what was opened, used or started since then, as when a run is stopped. */
   closeUsedSince(time: number, reason: string): Promise<void> {
-    return this.#closeWhere((entry) => entry.lastUsedAt >= time, reason);
+    return this.#closeWhere(
+      (entry) => entry.lastUsedAt >= time,
+      ({ run }) => run.startedAt >= time,
+      reason,
+    );
   }
 
   /** Close what is not confined as `policy` would confine it now. */
@@ -214,12 +343,20 @@ export class ShellRegistry {
     const key = policyKey(policy);
     return this.#closeWhere(
       (entry) => entry.policy !== key,
+      (entry) => entry.policy !== key,
       'the folder or the sandbox settings changed',
     );
   }
 
-  async #closeWhere(matches: (entry: Entry) => boolean, reason?: string): Promise<void> {
-    const ids = [...this.#entries].filter(([, entry]) => matches(entry)).map(([id]) => id);
+  async #closeWhere(
+    shells: (entry: Entry) => boolean,
+    commands: (entry: CommandEntry) => boolean,
+    reason?: string,
+  ): Promise<void> {
+    const ids = [
+      ...[...this.#entries].filter(([, entry]) => shells(entry)),
+      ...[...this.#commands].filter(([, entry]) => commands(entry)),
+    ].map(([id]) => id);
     await Promise.all(ids.map((id) => this.close(id, reason)));
   }
 

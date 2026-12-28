@@ -33,6 +33,19 @@ export interface TaskRunHandle {
   abort: () => void;
   /** Register a streamed-output sink (optional — runners may not stream). */
   onChunk?: (cb: (chunk: string) => void) => void;
+  /** The same for what it says and does on the way. For people; it is no result. */
+  onProgress?: (cb: (text: string) => void) => void;
+}
+
+/** A sub-agent at work, as a host shows it. */
+export interface SubAgentRun {
+  id: string;
+  description: string;
+  status: TaskStatus;
+  /** The agent goes on meanwhile. Otherwise it waits for this one. */
+  background: boolean;
+  startedAt: string;
+  endedAt?: string;
 }
 
 export interface CreateTaskSpec {
@@ -49,11 +62,17 @@ export interface TaskManagerOptions {
   maxRunning?: number;
   /** How long a task that was stopped has to end. Default 5 seconds. */
   stopMs?: number;
+  /** Called after a task or another sub-agent began or ended. */
+  onChange?: () => void;
 }
 
 const DEFAULT_MAX_RUNNING = 4;
 /** A stopped run ends its tools within two seconds, or gives up on them. */
 const STOP_MS = 5_000;
+/** What is kept of the way there. */
+const MAX_PROGRESS_CHARS = 64 * 1024;
+/** Sub-agents that have ended and can still be looked at, besides tasks. */
+const KEPT_RUNS = 20;
 
 interface TaskEntry {
   task: Task;
@@ -62,11 +81,33 @@ interface TaskEntry {
   handle?: TaskRunHandle;
   /** Whether the agent has been given its result. */
   seen: boolean;
+  progress: Progress;
 }
+
+/** A sub-agent that the agent waits for. No task: its result is the answer to a call. */
+interface FollowedRun extends SubAgentRun {
+  progress: Progress;
+  controller: AbortController;
+}
+
+/** The end of what was said and done. */
+class Progress {
+  text = '';
+  cut = false;
+  add(more: string): void {
+    this.text += more;
+    if (this.text.length <= MAX_PROGRESS_CHARS) return;
+    this.text = this.text.slice(-MAX_PROGRESS_CHARS);
+    this.cut = true;
+  }
+}
+
+let followedRuns = 0;
 
 /** The tasks of one owner. Those of a session and of its turns see each other. */
 export class TaskManager {
   private readonly entries: Map<string, TaskEntry>;
+  private readonly followed: Map<string, FollowedRun>;
   private readonly maxRunning: number;
   private readonly stopMs: number;
 
@@ -76,6 +117,7 @@ export class TaskManager {
     private readonly parent?: TaskManager,
   ) {
     this.entries = parent?.entries ?? new Map<string, TaskEntry>();
+    this.followed = parent?.followed ?? new Map<string, FollowedRun>();
     this.maxRunning = options.maxRunning ?? DEFAULT_MAX_RUNNING;
     this.stopMs = options.stopMs ?? STOP_MS;
   }
@@ -84,8 +126,8 @@ export class TaskManager {
    * A manager for a turn of this session. It can look at every task and stop
    * it, but what it starts is its own, and ends with it. The limit is shared.
    */
-  forTurn(runner: TaskRunner): TaskManager {
-    return new TaskManager(runner, this.options, this);
+  forTurn(runner: TaskRunner, maxRunning = this.options.maxRunning): TaskManager {
+    return new TaskManager(runner, { ...this.options, maxRunning }, this);
   }
 
   /** For a manager that is needed before its runner can be made. */
@@ -112,16 +154,81 @@ export class TaskManager {
       output: '',
       createdAt: new Date().toISOString(),
     };
-    const entry: TaskEntry = { task, owner: this, handle, seen: false };
+    const progress = new Progress();
+    const entry: TaskEntry = { task, owner: this, handle, seen: false, progress };
     this.entries.set(task.id, entry);
+    handle.onProgress?.((text) => progress.add(text));
     handle.onChunk?.((chunk) => {
       if (task.status === 'running') task.output += chunk;
     });
     handle.done.then(
-      (text) => settle(entry, 'completed', text),
-      (err) => settle(entry, 'failed', `Error: ${(err as Error).message}`),
+      (text) => this.settle(entry, 'completed', text),
+      (err) => this.settle(entry, 'failed', `Error: ${(err as Error).message}`),
     );
+    this.options.onChange?.();
     return { ...task };
+  }
+
+  /**
+   * Run a sub-agent that the agent waits for, so that a host can show it and stop
+   * it alone. The agent does not see it among its tasks.
+   */
+  async follow<T extends { unfinished?: string }>(
+    description: string,
+    run: (signal: AbortSignal, progress: (text: string) => void) => Promise<T>,
+  ): Promise<T> {
+    const entry: FollowedRun = {
+      ...{ id: `agent-${++followedRuns}`, description, status: 'running', background: false },
+      ...{ startedAt: new Date().toISOString(), progress: new Progress() },
+      controller: new AbortController(),
+    };
+    this.followed.set(entry.id, entry);
+    this.options.onChange?.();
+    let status: TaskStatus = 'failed';
+    try {
+      const result = await run(entry.controller.signal, (text) => entry.progress.add(text));
+      if (!result.unfinished) status = 'completed';
+      return result;
+    } finally {
+      if (entry.status === 'running') entry.status = status;
+      entry.endedAt = new Date().toISOString();
+      const ended = [...this.followed.values()].filter(({ endedAt }) => endedAt);
+      for (const { id } of ended.slice(0, -KEPT_RUNS)) this.followed.delete(id);
+      this.options.onChange?.();
+    }
+  }
+
+  /** Every task and every sub-agent the agent waits for, oldest first. For a host. */
+  runs(): SubAgentRun[] {
+    const tasks = [...this.entries.values()].map(({ task }) => ({
+      ...{ id: task.id, description: task.description, status: task.status, background: true },
+      startedAt: task.createdAt,
+      ...(task.finishedAt && { endedAt: task.finishedAt }),
+    }));
+    const followed = [...this.followed.values()].map(
+      ({ progress: _, controller: __, ...run }) => run,
+    );
+    return [...tasks, ...followed].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  }
+
+  /** What it said and did so far, or the end of that. Undefined if it is gone. */
+  progress(id: string): { text: string; cut: boolean } | undefined {
+    const found = this.entries.get(id)?.progress ?? this.followed.get(id)?.progress;
+    return found && { text: found.text, cut: found.cut };
+  }
+
+  /** Stop a sub-agent, whether the agent waits for it or not. False if it has ended. */
+  async stopRun(id: string): Promise<boolean> {
+    const followed = this.followed.get(id);
+    if (followed) {
+      if (followed.status !== 'running') return false;
+      followed.status = 'stopped';
+      followed.controller.abort(new Error('the user stopped it'));
+      return true;
+    }
+    if (this.entries.get(id)?.task.status !== 'running') return false;
+    await this.stopAndWait(id);
+    return true;
   }
 
   get(id: string): Task | undefined {
@@ -161,6 +268,7 @@ export class TaskManager {
     entry.task.finishedAt = new Date().toISOString();
     entry.seen = true;
     entry.handle?.abort();
+    this.options.onChange?.();
     return true;
   }
 
@@ -220,16 +328,17 @@ export class TaskManager {
   private running(): TaskEntry[] {
     return this.own().filter(({ handle }) => handle);
   }
-}
 
-function settle(entry: TaskEntry, status: TaskStatus, finalText: string): void {
-  const { task } = entry;
-  delete entry.handle;
-  if (task.status !== 'running') return; // already stopped
-  // For non-streaming runners output is empty until now → use the final text.
-  if (!task.output) task.output = finalText;
-  task.status = status;
-  task.finishedAt = new Date().toISOString();
+  private settle(entry: TaskEntry, status: TaskStatus, finalText: string): void {
+    const { task } = entry;
+    delete entry.handle;
+    if (task.status !== 'running') return; // already stopped
+    // For non-streaming runners output is empty until now → use the final text.
+    if (!task.output) task.output = finalText;
+    task.status = status;
+    task.finishedAt = new Date().toISOString();
+    this.options.onChange?.();
+  }
 }
 
 async function ended(handles: TaskRunHandle[], signal?: AbortSignal): Promise<void> {

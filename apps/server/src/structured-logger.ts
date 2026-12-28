@@ -248,7 +248,7 @@ function traceRecordForProtocolEvent(event: ProtocolEvent): AppServerTraceRecord
         status: event.type,
       };
     case 'attention.changed':
-    case 'shells.changed':
+    case 'jobs.changed':
     case 'goal.changed':
     case 'mcp.changed':
     case 'thread.owner':

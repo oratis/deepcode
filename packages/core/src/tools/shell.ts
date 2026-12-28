@@ -137,10 +137,12 @@ export const ShellCloseTool: ToolHandler = {
   definition: {
     name: 'ShellClose',
     description:
-      'Closes a shell opened by ShellOpen, stopping anything still running in it. Close shells you no longer need.',
+      'Closes a shell opened by ShellOpen, stopping anything still running in it, or ends a command that Bash started with run_in_background. Close what you no longer need.',
     inputSchema: {
       type: 'object',
-      properties: { shell_id: { type: 'string', description: 'Id returned by ShellOpen.' } },
+      properties: {
+        shell_id: { type: 'string', description: 'Id of the shell, or of the command.' },
+      },
       required: ['shell_id'],
     },
   },
@@ -162,20 +164,25 @@ export const ShellListTool: ToolHandler = {
   definition: {
     name: 'ShellList',
     description:
-      'Lists the shells currently open, with where each started and when it was last used.',
+      'Lists the shells currently open, with where each started and when it was last used, and the commands that Bash started with run_in_background.',
     inputSchema: { type: 'object', properties: {} },
   },
   execute(_rawInput: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
     if (!ctx.shells) return Promise.resolve(noRegistry());
     const shells = ctx.shells.list();
-    if (shells.length === 0) {
-      return Promise.resolve({ content: 'No shells open.', data: { count: 0 } });
-    }
     const lines = shells.map(
       (s) => `${s.id}  ${s.cwd}  last used ${s.lastUsedAt}${s.busy ? '  [running]' : ''}`,
     );
+    const commands = ctx.shells.commands().map(({ id, command, logPath, ...run }) => {
+      const how = run.stopped ? 'stopped' : `exit ${run.exitCode ?? 'unknown'}`;
+      return `${id}  [${run.endedAt ? how : 'running'}]  ${command}  log: ${logPath}`;
+    });
     return Promise.resolve({
-      content: `${shells.length} shell(s) open:\n${lines.join('\n')}`,
+      content: [
+        shells.length ? `${shells.length} shell(s) open:` : 'No shells open.',
+        ...lines,
+        ...(commands.length ? ['In the background:', ...commands] : []),
+      ].join('\n'),
       data: { count: shells.length },
     });
   },

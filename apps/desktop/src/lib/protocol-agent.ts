@@ -1,26 +1,27 @@
 import {
-  goalTurn,
-  type Goal,
-  messageOrigin,
-  reachedLimit,
-  turnIdOf,
   type AttentionListResult,
   type ConfigDiagnosticsResult,
+  type Goal,
+  goalTurn,
   type InitializeResult,
+  type JobParams,
+  type JobsListResult,
+  type JobsOutputResult,
+  type JobsStopResult,
   type McpListParams,
   type McpListResult,
   type McpReconnectParams,
+  messageOrigin,
   type ProtocolEvent,
   type ProtocolMethod,
   type ProtocolMethods,
   type ProtocolRequester,
   type ProtocolResult,
+  reachedLimit,
   type ReviewFindingPayload,
-  type ShellsCloseParams,
-  type ShellsCloseResult,
-  type ShellsListResult,
   type ThreadListResult,
   type ThreadSnapshot,
+  turnIdOf,
   type TurnSnapshot,
   type UsageSummaryResult,
   type WorkspaceArchiveResult,
@@ -58,7 +59,7 @@ export type DesktopAgentEvent =
   /** The needs-me queue moved; re-read it. */
   | { kind: 'attention'; revision: number }
   /** A shell of this thread was opened, used or closed; read them again. */
-  | { kind: 'shells'; threadId: string }
+  | { kind: 'jobs'; threadId: string }
   /** What is known about the goal of this thread now, if it has one. */
   | { kind: 'goal'; threadId: string; goal?: Goal }
   /** An MCP server of this thread was connected or lost; read them again. */
@@ -73,7 +74,7 @@ export interface OptionalCapabilities {
   attention: boolean;
   changes: boolean;
   rewind: boolean;
-  shells: boolean;
+  jobs: boolean;
   mcp: boolean;
   steering: boolean;
 }
@@ -189,7 +190,7 @@ export class DesktopProtocolAgent {
       attention: capabilities.attention === true,
       changes: capabilities.changes === true,
       rewind: capabilities.rewind === true,
-      shells: capabilities.shells === true,
+      jobs: capabilities.jobs === true,
       mcp: capabilities.mcp === true,
       steering: capabilities.steering === true,
     };
@@ -405,14 +406,20 @@ export class DesktopProtocolAgent {
     return this.transport.request('attention/list', {});
   }
 
-  async shells(threadId: string): Promise<ShellsListResult> {
+  /** Of every session. */
+  async jobs(): Promise<JobsListResult> {
     await this.connect();
-    return this.transport.request('shells/list', { threadId });
+    return this.transport.request('jobs/list', {});
   }
 
-  async closeShell(params: ShellsCloseParams): Promise<ShellsCloseResult> {
+  async jobOutput(params: JobParams): Promise<JobsOutputResult> {
     await this.connect();
-    return this.transport.request('shells/close', { ...params });
+    return this.transport.request('jobs/output', { ...params });
+  }
+
+  async stopJob(params: JobParams): Promise<JobsStopResult> {
+    await this.connect();
+    return this.transport.request('jobs/stop', { ...params });
   }
 
   async mcpServers(params: McpListParams): Promise<McpListResult> {
@@ -504,8 +511,8 @@ export class DesktopProtocolAgent {
       this.emit({ kind: 'attention', revision: event.revision });
       return;
     }
-    if (event.type === 'shells.changed') {
-      this.emit({ kind: 'shells', threadId: event.threadId });
+    if (event.type === 'jobs.changed') {
+      this.emit({ kind: 'jobs', threadId: event.threadId });
       return;
     }
     if (event.type === 'goal.changed') {
@@ -804,12 +811,16 @@ export function acknowledgeAttention(id: string) {
   return defaultAgent.acknowledge(id);
 }
 
-export function listShells(threadId: string) {
-  return defaultAgent.shells(threadId);
+export function listJobs() {
+  return defaultAgent.jobs();
 }
 
-export function closeShell(params: ShellsCloseParams) {
-  return defaultAgent.closeShell(params);
+export function readJobOutput(params: JobParams) {
+  return defaultAgent.jobOutput(params);
+}
+
+export function stopJob(params: JobParams) {
+  return defaultAgent.stopJob(params);
 }
 
 export function listMcpServers(params: McpListParams) {

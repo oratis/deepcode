@@ -17,6 +17,7 @@ import { DeliverySection } from './components/DeliverySection.js';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette.js';
 import { FilePanel } from './components/FilePanel.js';
 import { GoalPanel, type GoalStart } from './components/GoalPanel.js';
+import { JobsPanel } from './components/JobsPanel.js';
 import { InspectorPanel } from './components/InspectorPanel.js';
 import { InspectorRail } from './components/InspectorRail.js';
 import { ProjectPickerOverlay } from './components/ProjectPickerOverlay.js';
@@ -41,7 +42,8 @@ import { useDelivery } from './lib/use-delivery.js';
 import { useReview } from './lib/use-review.js';
 import { useFilePanel } from './lib/use-file-panel.js';
 import { wantsUser } from './lib/goal.js';
-import { useAttention, useCapabilities, useGoal, useWorkspaces } from './lib/use-host.js';
+import { useAttention, useCapabilities, useGoal, useJobs, useWorkspaces } from './lib/use-host.js';
+import { goesOn } from './lib/jobs.js';
 import { useMedia } from './lib/use-media.js';
 import { reasonOf } from './lib/errors.js';
 import { useConversationSummary, useSessions, useSessionStatuses } from './lib/use-sessions.js';
@@ -61,7 +63,7 @@ import { SkillsScreen } from './screens/Skills.js';
 import { UsageScreen } from './screens/Usage.js';
 import type { ScreenName } from './types/screens.js';
 
-type Panel = 'attention' | 'changes' | 'files' | 'goal' | 'inspector';
+type Panel = 'attention' | 'changes' | 'files' | 'goal' | 'inspector' | 'jobs';
 
 export function App(): JSX.Element {
   useLanguage();
@@ -144,6 +146,7 @@ export function App(): JSX.Element {
   const conversation = useConversationSummary(store, activeKey);
   const changes = useChanges(activeThread, conversation);
   const goal = useGoal(capabilities.goals, activeSessionId);
+  const jobs = useJobs(capabilities.jobs);
   /** What the goal panel starts with. A new `id` starts it anew. */
   const [wish, setWish] = useState({ id: 0, text: '' });
   /** The sessions that a goal gives turn after turn. */
@@ -484,6 +487,7 @@ export function App(): JSX.Element {
   // to its left, widening the grid so it squeezes chat rather than overlaying.
   const attentionShowing = capabilities.attention && panel === 'attention';
   const goalShowing = capabilities.goals && panel === 'goal';
+  const jobsShowing = capabilities.jobs && panel === 'jobs';
   const inspectorShowing = panel === 'inspector';
   // The Changes panel reuses the file panel's wider grid track — it shows diff
   // hunks and needs the same room.
@@ -491,7 +495,7 @@ export function App(): JSX.Element {
     'app-shell' +
     (filesVisible || changesOpen
       ? ' file-open'
-      : inspectorShowing || attentionShowing || goalShowing
+      : inspectorShowing || attentionShowing || goalShowing || jobsShowing
         ? ' inspector-open'
         : '');
   // Name of the right-side panel currently showing — surfaced in the otherwise
@@ -506,7 +510,9 @@ export function App(): JSX.Element {
           ? t('Needs me')
           : goalShowing
             ? t('Goal')
-            : null;
+            : jobsShowing
+              ? t('Jobs')
+              : null;
 
   const switchProject = (): void => {
     if (!isNavigationLocked()) setProjectPath(null);
@@ -614,7 +620,11 @@ export function App(): JSX.Element {
             workspace={workspace}
             canRewind={capabilities.rewind}
             canSteer={capabilities.steering}
-            keepsShells={capabilities.shells}
+            jobs={{
+              count: jobs.list.filter((job) => job.threadId === activeSessionId && goesOn(job))
+                .length,
+              onShow: () => setPanel('jobs'),
+            }}
             onAttempts={capabilities.attempts ? handleAttempts : undefined}
             onGoal={
               capabilities.goals
@@ -734,6 +744,16 @@ export function App(): JSX.Element {
           }
           onCollapse={() => setPanel(null)}
         />
+      ) : jobsShowing ? (
+        <JobsPanel
+          jobs={jobs}
+          threadId={activeSessionId}
+          onOpen={(id) => {
+            if (panelCovers) setPanel(null);
+            void openSession(id);
+          }}
+          onCollapse={() => setPanel(null)}
+        />
       ) : inspectorShowing ? (
         <InspectorPanel
           projectPath={projectPath}
@@ -764,6 +784,15 @@ export function App(): JSX.Element {
                       ? 'waiting'
                       : null,
                 onToggle: () => toggle('goal'),
+              }
+            : undefined
+        }
+        jobs={
+          capabilities.jobs
+            ? {
+                active: jobsShowing,
+                running: jobs.list.filter(({ state }) => state === 'running').length,
+                onToggle: () => toggle('jobs'),
               }
             : undefined
         }

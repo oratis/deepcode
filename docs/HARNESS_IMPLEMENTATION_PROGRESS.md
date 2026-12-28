@@ -439,3 +439,15 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 | 由用户判断是否达成 | 已实现。报告要逐条给出证据，用户同意后才算达成（`apps/desktop/e2e/goals.spec.ts`）                    |
 | 计划模式的规则     | 已修正。`deny` 与 `ask` 规则原来对只读工具无效（`packages/core/src/harness/tool-dispatcher.test.ts`） |
 | 真实模型           | 未做                                                                                                  |
+
+### 后台任务
+
+决策见 [ADR 0024](adr/0024-background-jobs.md)，用法见 [Work in the background](background-work.md#see-what-is-running)。
+
+| 验收项            | 状态与证据                                                                                                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 后台命令有主人    | 已实现。原来停止、删除会话、退出之后都还在跑；现在归会话，没有界面的宿主归这一轮（`packages/core/src/runtime/owned-work.test.ts`）                                |
+| 结束的是全部      | 已实现。整个进程组，含命令留下的程序；DeepCode 被杀死时也结束（`packages/core/src/shell/command.test.ts`）                                                        |
+| 沙箱              | 已实现。与前台命令同一条路径；看护用的前缀不参与 `excludedCommands` 判断（`sandbox/attacks.test.ts`），Linux 上的真实 bwrap（`bwrap-integration.test.ts`）        |
+| 看得见、停得下    | 已实现。桌面端列出所有会话的 shell、命令、子代理及输出，逐个停止；子代理被停后代理继续（`apps/server/src/session-jobs.test.ts`、`apps/desktop/e2e/jobs.spec.ts`） |
+| 打包后的 Mac 应用 | 未做                                                                                                                                                              |

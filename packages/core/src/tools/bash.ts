@@ -7,8 +7,6 @@
 //   deny-all-net rather than running unrestricted.
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { once } from 'node:events';
-import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -28,7 +26,7 @@ interface BashInput {
   command: string;
   timeout?: number; // ms
   description?: string; // shown in approval UI
-  run_in_background?: boolean; // detach + stream output to a log file
+  run_in_background?: boolean; // go on after the call, with the output in a log file
 }
 
 // ToolContext carries sandbox config (+ optional test seams) from the loop owner.
@@ -198,7 +196,7 @@ export const BashTool: ToolHandler = {
         run_in_background: {
           type: 'boolean',
           description:
-            'Run detached and return immediately. Output streams to a log file whose path is in the result — Read that file to see progress/results. Use for long-running or watch processes (dev servers, tail -f, test watchers).',
+            'Return at once and let the command go on. Output streams to a log file whose path is in the result — Read that file to see progress/results; its last line says how the command ended. Use for long-running or watch processes (dev servers, tail -f, test watchers). It ends with ShellClose, when the user stops this turn, and when the session ends; the result says so if it ends with the turn.',
         },
       },
       required: ['command'],
@@ -228,50 +226,40 @@ export const BashTool: ToolHandler = {
       needsNetworkSandbox(sandboxCfg, platform, sctx.sandboxDefaultMode) &&
       !allClausesExcluded(input.command, sandboxCfg?.excludedCommands ?? []);
 
-    // Background: spawn detached, stream stdout+stderr into a log file, and
-    // return immediately. The agent reads the log path later (via Read) to see
-    // progress/output. The process survives this turn (own process group).
+    // Background: the output goes to a log file, which the agent reads later. The
+    // registry owns the command, and ends it at the latest when it ends itself.
     if (input.run_in_background) {
+      if (!ctx.shells)
+        return { content: 'Error: nothing can run in the background here.', isError: true };
       // The selective allowlist needs a slirp4netns helper that must outlive the
-      // turn — not supported for detached background commands. Fail CLOSED to
-      // deny-all-net so a background command can't escape the allowlist.
-      let bgCfg = sandboxCfg;
-      let bgNote = '';
-      if (useNet && sandboxCfg) {
-        bgCfg = denyAllNetwork(sandboxCfg);
-        bgNote =
-          '[sandbox] selective network allowlist is not supported for background commands; running with NO network.\n';
-      }
-      const wrapped = await wrapBashCommand({
-        userCommand: input.command,
-        cwd: ctx.cwd,
-        config: bgCfg,
-        defaultMode: sctx.sandboxDefaultMode,
-      });
-      const dir = join(ctx.sessionDir ?? tmpdir(), 'bg');
-      const id = `bg-${Date.now().toString(36)}-${process.pid}-${bgSeq++}`;
-      const logPath = join(dir, `${id}.log`);
+      // turn — not supported for background commands. Fail CLOSED to deny-all-net
+      // so a background command can't escape the allowlist.
+      const alone = useNet && sandboxCfg;
+      const note = alone
+        ? '[sandbox] selective network allowlist is not supported for background commands; running with NO network.\n'
+        : '';
+      const name = `bg-${Date.now().toString(36)}-${process.pid}-${bgSeq++}`;
+      const logPath = join(ctx.sessionDir ?? tmpdir(), 'bg', `${name}.log`);
       try {
-        await fs.mkdir(dir, { recursive: true });
-        await fs.writeFile(logPath, `${bgNote}$ ${input.command}\n`, 'utf8');
-        const fh = await fs.open(logPath, 'a');
-        try {
-          const child = spawn(wrapped.command, wrapped.args, {
-            cwd: ctx.cwd,
-            detached: true,
-            stdio: ['ignore', fh.fd, fh.fd],
-          });
-          const pid = child.pid;
-          // Without this, an error such as a missing directory ends DeepCode.
-          if (pid === undefined) await once(child, 'spawn');
-          child.unref();
-          return {
-            content: `${bgNote}Started in background (pid ${pid}). Output streams to:\n${logPath}\nRead that file to check progress or results.`,
-            data: { background: true, pid, logPath, id },
-          };
-        } finally {
-          await fh.close(); // child holds its own dup of the fd
-        }
+        const policy = {
+          workspace: ctx.cwd,
+          ...(sandboxCfg && { sandboxConfig: sandboxCfg }),
+          ...(sctx.sandboxDefaultMode && { sandboxDefaultMode: sctx.sandboxDefaultMode }),
+        };
+        const { id, pid } = await ctx.shells.start(
+          {
+            ...{ ...policy, command: input.command, cwd: ctx.cwd, logPath, note },
+            ...(alone && { sandboxConfig: denyAllNetwork(sandboxCfg) }),
+          },
+          policy,
+        );
+        const until = ctx.shells.ofRun
+          ? 'It ends when this turn does'
+          : 'It goes on after this turn, until the session ends or the user stops the turn';
+        return {
+          content: `${note}Started ${id} in the background (pid ${pid}). Output streams to:\n${logPath}\nRead that file to check progress or results. ${until}. End it with ShellClose({ shell_id: "${id}" }).`,
+          data: { background: true, pid, logPath, id },
+        };
       } catch (err) {
         return {
           content: `Error starting background command: ${(err as Error).message}`,

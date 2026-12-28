@@ -6,8 +6,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type {
   AttemptsReadResult,
   Goal,
+  Job,
   McpServer,
-  SessionShell,
   WorkspaceArchiveResult,
   WorkspaceCreateParams,
   WorkspaceRecord,
@@ -26,7 +26,7 @@ const NONE: OptionalCapabilities = {
   attention: false,
   changes: false,
   rewind: false,
-  shells: false,
+  jobs: false,
   mcp: false,
   steering: false,
 };
@@ -83,44 +83,49 @@ export function useAttention(enabled: boolean): Attention {
   return { ...state, refresh, clear };
 }
 
-export interface Shells {
-  list: SessionShell[];
-  close: (shellId: string) => Promise<void>;
+export interface Jobs {
+  /** Of every session, oldest first. */
+  list: Job[];
+  error: string | null;
+  stop: (job: Pick<Job, 'threadId' | 'id'>) => Promise<void>;
 }
 
-/** The shells the agent left open in a session. */
-export function useShells(enabled: boolean, threadId: string | null): Shells {
-  const [list, setList] = useState<SessionShell[]>([]);
+/** What runs next to the conversations: open shells, commands and sub-agents. */
+export function useJobs(enabled: boolean): Jobs {
+  const [list, setList] = useState<Job[]>([]);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (!enabled || !threadId) return;
+    if (!enabled) return;
     let latest = 0;
     const read = (): void => {
       const mine = ++latest;
-      window.deepcode.shells.list({ threadId }).then(
-        (shells) => mine === latest && setList(shells),
+      window.deepcode.jobs.list().then(
+        (jobs) => {
+          if (mine !== latest) return;
+          setList(jobs);
+          setError(null);
+        },
         // The next change or connection asks again.
-        () => undefined,
+        (cause) => mine === latest && setError(reasonOf(cause)),
       );
     };
     read();
     const off = window.deepcode.agent.onEvent((raw) => {
-      const event = raw as DesktopAgentEvent;
-      const mine = event.kind === 'shells' && event.threadId === threadId;
-      if (mine || event.kind === 'connected') read();
+      const { kind } = raw as DesktopAgentEvent;
+      if (kind === 'jobs' || kind === 'connected') read();
     });
     return () => {
       latest = -1;
       off();
       setList([]);
+      setError(null);
     };
-  }, [enabled, threadId]);
-  const close = useCallback(
-    async (shellId: string) => {
-      if (threadId) await window.deepcode.shells.close({ threadId, shellId });
-    },
-    [threadId],
-  );
-  return { list, close };
+  }, [enabled]);
+  const stop = useCallback(async ({ threadId, id }: Pick<Job, 'threadId' | 'id'>) => {
+    // What becomes of it is announced like any other change.
+    await window.deepcode.jobs.stop({ threadId, jobId: id });
+  }, []);
+  return { list, error, stop };
 }
 
 export interface McpServers {

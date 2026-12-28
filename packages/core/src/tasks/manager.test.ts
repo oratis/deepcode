@@ -15,6 +15,39 @@ function deferred(): {
   return { promise, resolve, reject };
 }
 
+describe('what a host can follow', () => {
+  it('is the end of it when it is long, and only the last ones that ended', async () => {
+    const manager = new TaskManager(() => {
+      throw new Error('not here');
+    });
+    for (let n = 0; n < 25; n++)
+      await manager.follow(`look ${n}`, async (_signal, progress) => {
+        progress('x'.repeat(50_000));
+        progress(`${'y'.repeat(20_000)}!`);
+        return { ...(n === 24 && { unfinished: 'it used up its 9 steps' }) };
+      });
+    const runs = manager.runs();
+    expect(runs).toHaveLength(20);
+    expect(runs.at(-1)).toMatchObject({ description: 'look 24', status: 'failed' });
+    expect(runs[0]).toMatchObject({ description: 'look 5', status: 'completed' });
+    const { text, cut } = manager.progress(runs[0]!.id)!;
+    expect(cut).toBe(true);
+    expect(text).toHaveLength(64 * 1024);
+    expect(text.endsWith('y!')).toBe(true);
+  });
+
+  it('has ended also when it throws', async () => {
+    const manager = new TaskManager(() => {
+      throw new Error('not here');
+    });
+    const failing = manager.follow('look', async () => {
+      throw new Error('no such agent');
+    });
+    await expect(failing).rejects.toThrow('no such agent');
+    expect(manager.runs()).toMatchObject([{ status: 'failed', endedAt: expect.any(String) }]);
+  });
+});
+
 describe('TaskManager', () => {
   it('create returns a running task; wait → completed + final output', async () => {
     const d = deferred();

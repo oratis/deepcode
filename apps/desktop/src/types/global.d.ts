@@ -8,20 +8,21 @@ import type {
   AttemptsReadResult,
   AttemptsStartParams,
   AttemptsStartResult,
+  AttentionListResult,
+  ConfigDiagnosticsResult,
   GoalResult,
   GoalsCloseParams,
   GoalsParams,
   GoalsStartParams,
-  AttentionListResult,
-  ConfigDiagnosticsResult,
+  Job,
+  JobParams,
+  JobsOutputResult,
   McpListParams,
   McpReconnectParams,
   McpServer,
   PluginsInspectParams,
   PluginsInspectResult,
   PluginsListResult,
-  SessionShell,
-  ShellsCloseParams,
   UsageSummaryResult,
   WorkspaceArchiveResult,
   WorkspaceCreateParams,
@@ -114,11 +115,13 @@ export interface DeepCodeAPI {
     /** Clear a finished or failed item. */
     ack: (args: { id: string }) => Promise<void>;
   };
-  /** Shells that stay open between turns. Only when `capabilities().shells`. */
-  shells: {
-    list: (args: { threadId: string }) => Promise<SessionShell[]>;
+  /** Shells, commands and sub-agents. Only when `capabilities().jobs`. */
+  jobs: {
+    /** Of every session, oldest first. */
+    list: () => Promise<Job[]>;
+    output: (args: JobParams) => Promise<JobsOutputResult>;
     /** Ends everything that runs in it. */
-    close: (args: ShellsCloseParams) => Promise<void>;
+    stop: (args: JobParams) => Promise<void>;
   };
   /** What the recorded turns used. Rejects where the server cannot say. */
   usage: () => Promise<UsageSummaryResult>;

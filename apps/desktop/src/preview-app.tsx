@@ -7,7 +7,7 @@
 //   /preview-app.html?scenario=parallel   three workspaces and a needs-me queue
 //   /preview-app.html?capabilities=changes  a branch to commit, push and open
 //   /preview-app.html?capabilities=rewind   messages to go back to before
-//   /preview-app.html?capabilities=shells   shells the agent left open
+//   /preview-app.html?capabilities=jobs     what runs in the background
 //   /preview-app.html?capabilities=mcp      MCP servers in every state
 //   /preview-app.html?capabilities=steering a running turn takes messages
 //   /preview-app.html?capabilities=workspaces,attempts  one task several times over
@@ -18,13 +18,13 @@
 import type {
   AttemptsKeepParams,
   AttemptsStartParams,
-  GoalSpec,
   AttentionItem,
   CompletedItem,
+  GoalSpec,
+  Job,
   McpServer,
   ProtocolEvent,
   ProtocolRequest,
-  SessionShell,
   ThreadSnapshot,
   TurnSnapshot,
   TurnSteerParams,
@@ -190,7 +190,7 @@ const parallel = query.get('scenario') === 'parallel';
 const offered =
   query.get('capabilities')?.split(',') ??
   (parallel
-    ? 'workspaces attempts goals attention changes rewind shells mcp steering'.split(' ')
+    ? 'workspaces attempts goals attention changes rewind jobs mcp steering'.split(' ')
     : []);
 const capabilities = {
   workspaces: offered.includes('workspaces'),
@@ -199,14 +199,14 @@ const capabilities = {
   attention: offered.includes('attention'),
   changes: offered.includes('changes'),
   rewind: offered.includes('rewind'),
-  shells: offered.includes('shells'),
+  jobs: offered.includes('jobs'),
   mcp: offered.includes('mcp'),
   steering: offered.includes('steering'),
 };
 const plugins = new PreviewPlugins();
 const rewind = new PreviewRewind();
-/** By thread, as `openShell` below left them. */
-const shells = new Map<string, SessionShell[]>();
+/** Of every thread, as `job` below left them, with what each has written. */
+const jobs: Array<Job & { output: string }> = [];
 /** What settings and plugins ask for. Connected by a turn, the same in every thread. */
 const mcpServers: McpServer[] = capabilities.mcp
   ? [
@@ -411,8 +411,8 @@ async function attentionChanged(): Promise<void> {
     });
 }
 
-async function shellsChanged(threadId: string): Promise<void> {
-  await sendProtocol({ method: 'event', params: { type: 'shells.changed', threadId } });
+async function jobsChanged(threadId: string): Promise<void> {
+  await sendProtocol({ method: 'event', params: { type: 'jobs.changed', threadId } });
 }
 
 /** A server of the latest thread is connected or lost. */
@@ -726,15 +726,24 @@ async function handleProtocolRequest(request: ProtocolRequest): Promise<void> {
       await mcpChanged(request.params.server as string, { state: 'connecting' });
       await respond({ servers: mcpServers });
       break;
-    case 'shells/list':
-      await respond({ shells: shells.get(threadId) ?? [] });
+    case 'jobs/list':
+      await respond({ jobs: jobs.map(({ output: _, ...job }) => job) });
       break;
-    case 'shells/close': {
-      const open = shells.get(threadId) ?? [];
-      const left = open.filter(({ id }) => id !== request.params.shellId);
-      shells.set(threadId, left);
-      await respond({ closed: left.length < open.length });
-      await shellsChanged(threadId);
+    case 'jobs/output': {
+      const { jobId } = request.params;
+      const job = jobs.find((one) => one.threadId === threadId && one.id === jobId);
+      await respond(job ? { output: { text: job.output, cut: job.output.length > 5_000 } } : {});
+      break;
+    }
+    case 'jobs/stop': {
+      const { jobId } = request.params;
+      const at = jobs.findIndex((one) => one.threadId === threadId && one.id === jobId);
+      const job = jobs[at];
+      // A closed shell is gone; the others are kept for a while.
+      if (job?.kind === 'shell') jobs.splice(at, 1);
+      else if (job) Object.assign(job, { state: 'stopped', endedAt: iso() });
+      await respond({ stopped: job !== undefined });
+      await jobsChanged(threadId);
       break;
     }
     case 'review/apply': {
@@ -1180,14 +1189,18 @@ Object.defineProperty(window, '__DEEPCODE_FIXTURE__', {
       rewind.edited.add(path);
       changes.edit(path);
     },
-    /** The agent opens a shell in the latest thread and runs something in it. */
-    async openShell(lastCommand: string, busy = false) {
-      const open = shells.get(latestThreadId) ?? [];
-      const at = iso();
-      const id = `shell-${open.length + 1}`;
-      const shell = { id, cwd: PROJECT, openedAt: at, lastUsedAt: at, lastCommand, busy };
-      shells.set(latestThreadId, [...open, shell]);
-      await shellsChanged(latestThreadId);
+    /** Something begins in the background, or goes on. In the latest thread unless told. */
+    async job({ id, ...change }: Pick<Job, 'id'> & Partial<Job & { output: string }>) {
+      const threadId = change.threadId ?? latestThreadId;
+      const known = jobs.find((one) => one.threadId === threadId && one.id === id);
+      if (known) Object.assign(known, change);
+      else
+        jobs.push({
+          ...{ id, kind: 'command', state: 'running', cwd: PROJECT, startedAt: iso() },
+          ...{ output: '', ...change, threadId },
+        });
+      // More output is no change.
+      if (!known || change.state) await jobsChanged(threadId);
     },
     mcpChanged,
     /** The agent proposes a goal in the latest thread. */

@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { BackgroundCommandOptions } from '../shell/command.js';
+import { ShellRegistry, type ShellPolicy } from '../shell/registry.js';
 import { NetworkSandboxUnavailable, resolveSandboxMode } from '../sandbox/index.js';
 import type { NetworkSandboxHandle, SpawnNetworkSandboxOpts } from '../sandbox/index.js';
 import { BashTool, bashProcessOutput } from './bash.js';
@@ -20,10 +22,12 @@ function fakeNetHandle(text: string, code: number): NetworkSandboxHandle {
 
 describe('BashTool', () => {
   let tmp: string;
+  const shells = new ShellRegistry({ maxCommands: 20 });
   beforeAll(async () => {
     tmp = await mkdtemp(join(tmpdir(), 'dc-bash-'));
   });
   afterAll(async () => {
+    await shells.closeAll();
     await rm(tmp, { recursive: true, force: true });
   });
 
@@ -82,27 +86,6 @@ describe('BashTool', () => {
     await expect(access(marker)).rejects.toThrow();
   }, 5000);
 
-  it('run_in_background returns immediately with a log path that fills in', async () => {
-    const r = await BashTool.execute(
-      { command: 'echo bg-output-here', run_in_background: true },
-      { cwd: tmp, sessionDir: tmp },
-    );
-    expect(r.isError).toBeFalsy();
-    const logPath = (r.data as { logPath?: string }).logPath;
-    expect(typeof logPath).toBe('string');
-    expect(r.content).toContain(logPath!);
-    // The process is detached; poll the log until the echo lands (or time out).
-    const { readFile } = await import('node:fs/promises');
-    let body = '';
-    for (let i = 0; i < 50; i++) {
-      body = await readFile(logPath!, 'utf8').catch(() => '');
-      if (body.includes('bg-output-here')) break;
-      await new Promise((res) => setTimeout(res, 50));
-    }
-    expect(body).toContain('bg-output-here');
-    expect(body).toContain('$ echo bg-output-here'); // command header
-  }, 5000);
-
   it('runs in the given cwd', async () => {
     const r = await BashTool.execute({ command: 'pwd' }, { cwd: tmp });
     // macOS resolves /tmp → /private/tmp via symlink. Check just the suffix to be portable.
@@ -154,16 +137,38 @@ describe('BashTool', () => {
   it('disables network for background commands under an allowlist', async () => {
     const r = await BashTool.execute(
       { command: 'echo bg', run_in_background: true },
-      allowlistCtx({ sessionDir: tmp }) as never,
+      allowlistCtx({ sessionDir: tmp, shells }) as never,
     );
     expect(r.isError).toBeFalsy();
     expect(r.content).toContain('not supported for background');
   }, 5000);
 
+  it('tells the owner of a background command what settings it is confined by', async () => {
+    const asked: Array<[BackgroundCommandOptions, ShellPolicy]> = [];
+    const owner = {
+      start: async (...args: (typeof asked)[number]) => {
+        asked.push(args);
+        return { id: 'command-1', pid: 1 };
+      },
+    };
+    const ctx = allowlistCtx({ sandboxDefaultMode: 'workspace-write', shells: owner }) as never;
+    await BashTool.execute({ command: 'npm run dev', run_in_background: true }, ctx);
+    const [[options, policy]] = asked as [(typeof asked)[number]];
+    const { sandboxConfig } = allowlistCtx({});
+    expect(policy).toEqual({
+      workspace: tmp,
+      sandboxConfig,
+      sandboxDefaultMode: 'workspace-write',
+    });
+    expect(options).toMatchObject({ command: 'npm run dev', cwd: tmp });
+    expect(options.sandboxConfig!.network!.allowedDomains).toEqual([]);
+  });
+
   it('reports a background command that cannot start', async () => {
     const r = await BashTool.execute({ command: 'true', run_in_background: true }, {
       cwd: join(tmp, 'missing'),
       sessionDir: tmp,
+      shells,
     } as never);
     expect(r.isError).toBe(true);
     expect(r.content).toContain('Error starting background command');
@@ -181,6 +186,7 @@ describe('BashTool', () => {
       const ctx = allowlistCtx({
         ...sandbox,
         sessionDir: tmp,
+        shells,
         sandboxNetSpawn: async (opts: SpawnNetworkSandboxOpts) => {
           requests.push(opts);
           return fakeNetHandle('net-sandbox-ran\n', 0);
@@ -203,6 +209,7 @@ describe('BashTool', () => {
     const ctx = allowlistCtx({
       sandboxConfig: { mode: 'workspace-write', network, excludedCommands: ['echo'] },
       sessionDir: tmp,
+      shells,
       sandboxNetSpawn: async () => fakeNetHandle('net-sandbox-ran\n', 0),
     }) as never;
     const excluded = await BashTool.execute({ command: 'echo plain' }, ctx);

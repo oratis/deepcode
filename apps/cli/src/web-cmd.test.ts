@@ -70,8 +70,8 @@ it('serves the page, and turns that ask before they write', async () => {
   client.subscribe((event) => events.push(event));
   const { capabilities, host } = await client.connect();
   expect(capabilities).toMatchObject({ owners: true, attention: true, steering: true });
-  // Nothing on the page shows shells, so none may stay behind.
-  expect(capabilities.shells).toBeUndefined();
+  // Nothing on the page shows what runs on, so nothing may.
+  expect(capabilities.jobs).toBeUndefined();
   const thread = await client.request('thread/start', { cwd: host!.cwd });
   const turn = await client.request('turn/start', {
     threadId: thread.id,

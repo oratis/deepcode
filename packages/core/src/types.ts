@@ -184,6 +184,8 @@ export interface ToolContext {
     description?: string;
     /** Per-call abort (used by background tasks so TaskStop can cancel one). */
     signal?: AbortSignal;
+    /** Hears what the sub-agent says and does. */
+    onProgress?: (text: string) => void;
   }) => Promise<{ text: string; turnsUsed: number; agentType: string; unfinished?: string }>;
   /**
    * Active git worktree the agent has entered via EnterWorktree. While set,

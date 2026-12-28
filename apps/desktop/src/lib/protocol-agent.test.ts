@@ -478,7 +478,7 @@ describe('optional capabilities', () => {
       attention: false,
       changes: false,
       rewind: false,
-      shells: false,
+      jobs: false,
       mcp: false,
       steering: false,
     });
@@ -490,7 +490,7 @@ describe('optional capabilities', () => {
           workspaces: true,
           changes: true,
           rewind: true,
-          shells: true,
+          jobs: true,
           mcp: true,
           steering: true,
         },
@@ -503,7 +503,7 @@ describe('optional capabilities', () => {
       attention: false,
       changes: true,
       rewind: true,
-      shells: true,
+      jobs: true,
       mcp: true,
       steering: true,
     });

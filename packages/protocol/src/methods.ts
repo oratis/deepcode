@@ -21,7 +21,13 @@ import type {
   RewindResult,
   RewindUndoParams,
 } from './rewind.js';
-import type { ShellsCloseParams, ShellsCloseResult, ShellsListResult } from './shells.js';
+import type {
+  JobParams,
+  JobsListParams,
+  JobsListResult,
+  JobsOutputResult,
+  JobsStopResult,
+} from './jobs.js';
 import type { TurnSteerParams, TurnSteerResult } from './steering.js';
 import type {
   ChangesCommitParams,
@@ -134,8 +140,9 @@ export interface ProtocolMethods {
   'rewind/plan': { params: OfTurn; result: RewindPlanResult };
   'rewind/apply': { params: RewindApplyParams; result: RewindResult };
   'rewind/undo': { params: RewindUndoParams; result: RewindResult | RewindConflicts };
-  'shells/list': { params: OfThread; result: ShellsListResult };
-  'shells/close': { params: ShellsCloseParams; result: ShellsCloseResult };
+  'jobs/list': { params: JobsListParams; result: JobsListResult };
+  'jobs/output': { params: JobParams; result: JobsOutputResult };
+  'jobs/stop': { params: JobParams; result: JobsStopResult };
   'mcp/list': { params: McpListParams; result: McpListResult };
   'mcp/reconnect': { params: McpReconnectParams; result: McpListResult };
   'plugins/list': { params: Nothing; result: PluginsListResult };

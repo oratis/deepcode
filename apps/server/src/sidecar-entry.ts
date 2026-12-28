@@ -11,7 +11,7 @@ import { PluginRequests } from './plugin-requests.js';
 import { RewindRequests } from './rewind-requests.js';
 import { runAppServer } from './run.js';
 import { SessionMessages } from './session-messages.js';
-import { SessionShells } from './session-shells.js';
+import { SessionJobs } from './session-jobs.js';
 import { usageSummary } from './usage-summary.js';
 import { collectWorkspaceDiff } from './workspace-diff.js';
 import { WorkspaceRequests } from './workspace-requests.js';
@@ -33,7 +33,7 @@ runAppServer({
   goals: new Goals(home),
   changes: new ChangeRequests(changes),
   rewind: RewindRequests,
-  shells: SessionShells,
+  jobs: SessionJobs,
   messages: SessionMessages,
   plugins: new PluginRequests(home),
   attention: AttentionQueue,

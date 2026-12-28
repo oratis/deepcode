@@ -10,7 +10,6 @@ import {
   type RuntimePayments,
   type McpConnections,
   type McpServerConfig,
-  type ShellRegistry,
   type TurnLimits,
 } from '@deepcode/core';
 import { appendAllowMatcher, settingsPaths } from '@deepcode/core/config';
@@ -29,6 +28,7 @@ import type { Goals } from './goals.js';
 import { RuntimeHostExecutor } from './runtime-executor.js';
 import type { SessionMessages } from './session-messages.js';
 import { withWorkspaceVariables, workspacePrompt } from './workspace-tools.js';
+import type { SessionWork } from './session-jobs.js';
 
 /** Clients of the app-server show findings next to the lines they are about. */
 const REVIEW_PROMPT =
@@ -52,8 +52,8 @@ export function createDefaultTurnExecutor(
     /** `DEEPCODE_*` variables for commands in a workspace; nothing elsewhere. */
     workspaceVariables?: (cwd: string) => Promise<Record<string, string> | undefined>;
     payments?: PaymentsFactory;
-    /** The shells a session keeps between turns. Without it they end with the turn. */
-    shells?: (threadId: string) => ShellRegistry;
+    /** What a session keeps between turns. Without it shells and commands end with the turn. */
+    work?: (threadId: string) => SessionWork;
     /** The same for the MCP servers of a session. */
     mcp?: (threadId: string, cwd: string) => McpConnections;
     /** Servers that this session has besides those in the settings. */
@@ -80,7 +80,7 @@ export function createDefaultTurnExecutor(
     return saved;
   };
   return new RuntimeHostExecutor({
-    shells: options.shells,
+    work: options.work,
     createHost: async (cwd, mode, context) => {
       const profileId = options.profileId ?? 'app-server';
       const config = await loadWorkspaceConfig({ cwd, directory: home, profileId });

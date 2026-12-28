@@ -64,7 +64,7 @@ Everything else comes from your settings, as in the CLI: permissions, hooks, ski
 - Commands run in DeepCode's [sandbox](security-model.md) and not in a terminal of the editor.
 - Pictures and sound in a message are refused. So are sessions with more than one folder.
 - Questions with choices need an editor with forms ("elicitation"). In others DeepCode asks in its answer, and you reply with your next message.
-- Undo, the changes panel, open shells and messages into a running turn are in the desktop app and the CLI only.
+- Undo, the changes panel, background jobs and messages into a running turn are in the desktop app and the CLI only.
 
 ## Who decides
 

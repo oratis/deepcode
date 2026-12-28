@@ -39,7 +39,7 @@ import type { PluginRequests } from './plugin-requests.js';
 import type { RewindRequests } from './rewind-requests.js';
 import type { SessionMcp } from './session-mcp.js';
 import type { SessionMessages, SessionsPort } from './session-messages.js';
-import type { SessionShells } from './session-shells.js';
+import type { SessionJobs } from './session-jobs.js';
 import type { WorkspaceRequests } from './workspace-requests.js';
 import { RequestValidationError, requiredId, requiredString } from './request-params.js';
 import { DEFAULT_PARALLEL_TURNS, TurnSlots } from './turn-slots.js';
@@ -112,8 +112,8 @@ export interface AppServerOptions {
   changes?: ChangeRequests;
   /** Without it `rewind/*` is neither served nor advertised. */
   rewind?: RewindRequests;
-  /** Without it `shells/*` is neither served nor advertised, and shells end with their turn. */
-  shells?: SessionShells;
+  /** Without it `jobs/*` is neither served nor advertised, and shells end with their turn. */
+  jobs?: SessionJobs;
   /** Without it `mcp/*` is neither served nor advertised, and connections end with their turn. */
   mcp?: SessionMcp;
   /** Without it `plugins/*` is neither served nor advertised. */
@@ -219,7 +219,7 @@ export class AppServer {
       usage: options.usage !== undefined,
       changes: options.changes !== undefined,
       rewind: options.rewind !== undefined,
-      shells: options.shells !== undefined,
+      jobs: options.jobs !== undefined,
       mcp: options.mcp !== undefined,
       plugins: options.plugins !== undefined,
       steering: options.executor.steerable === true,
@@ -293,7 +293,7 @@ export class AppServer {
       await Promise.allSettled([...this.activeTurns.keys()].map((id) => this.stopTurn(id)));
     await Promise.all([
       this.options.goals?.settled(),
-      this.options.shells?.close(),
+      this.options.jobs?.close(),
       this.options.mcp?.close(),
       this.options.plugins?.close(),
     ]);
@@ -366,7 +366,7 @@ export class AppServer {
           : this.lifecycle.deleteThread(threadId));
         this.attention?.forget(threadId);
         await Promise.all([
-          this.options.shells?.forget(threadId),
+          this.options.jobs?.forget(threadId),
           this.options.mcp?.forget(threadId),
           request.method === 'thread/delete'
             ? this.options.goals?.forget(threadId)
@@ -417,9 +417,10 @@ export class AppServer {
       case 'plugins/rollback':
       case 'plugins/uninstall':
         return handledBy(this.options.plugins, 'Installing plugins is').handle(request);
-      case 'shells/list':
-      case 'shells/close':
-        return handledBy(this.options.shells, 'Open shells are').handle(request);
+      case 'jobs/list':
+      case 'jobs/output':
+      case 'jobs/stop':
+        return handledBy(this.options.jobs, 'Background jobs are').handle(request);
       case 'attention/list':
       case 'attention/ack':
         return handledBy(this.attention, 'The attention queue is').handle(request);
@@ -441,7 +442,7 @@ export class AppServer {
       case 'rewind/undo': {
         const rewind = handledBy(this.options.rewind, 'Rewinding is');
         const threadId = requiredId(request.params, 'threadId');
-        const before = this.options.shells && (await this.lifecycle.readThread(threadId));
+        const before = this.options.jobs && (await this.lifecycle.readThread(threadId));
         const result = await rewind.handle(request, [...this.activeTurns.values()]);
         if (request.method !== 'rewind/apply') return result;
         // Whoever goes back wants to go on in another way.
@@ -451,7 +452,7 @@ export class AppServer {
         if ('thread' in result) {
           const left = new Set(result.thread.turns.map(({ id }) => id));
           const first = before?.turns.find(({ id }) => !left.has(id));
-          if (first) await this.options.shells?.takeBack(threadId, first.startedAt);
+          if (first) await this.options.jobs?.takeBack(threadId, first.startedAt);
         }
         return result;
       }
@@ -724,7 +725,7 @@ export class AppServer {
 
   /** Close what sessions keep open there between turns. */
   private async leaveFolder(folder: string): Promise<void> {
-    await Promise.all([this.options.shells?.leave(folder), this.options.mcp?.leave(folder)]);
+    await Promise.all([this.options.jobs?.leave(folder), this.options.mcp?.leave(folder)]);
   }
 
   /** Resolves when it is over, or rejects if its end could not be saved. */

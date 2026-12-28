@@ -21,6 +21,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SandboxConfig, SandboxMode } from '../config/types.js';
+import { ShellRegistry } from '../shell/registry.js';
 import { PersistentShell } from '../shell/session.js';
 import { BashTool } from '../tools/bash.js';
 import { gitSpawnEnv } from '../util/git-env.js';
@@ -279,14 +280,17 @@ describe.skipIf(!RUN)('bwrap sandbox (real-kernel integration)', () => {
     });
 
     it('leaves no network in a background command', async () => {
+      const shells = new ShellRegistry();
       const r = await BashTool.execute({ command: INTERFACES, run_in_background: true }, {
         cwd,
         sessionDir: cwd,
+        shells,
         sandboxConfig: { mode: 'workspace-write', network },
       } as never);
       const log = String(r.data?.logPath);
       await expect.poll(() => readFileSync(log, 'utf8'), { timeout: 10_000 }).toMatch(/^if=/m);
       expect(readFileSync(log, 'utf8').match(/^if=.*/gm)).toEqual(['if=lo']);
+      await shells.closeAll();
     });
   });
 
