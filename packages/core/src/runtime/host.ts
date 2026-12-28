@@ -56,6 +56,8 @@ export interface RuntimeHostOptions {
    * Override $HOME when looking for a user-level file contract (tests).
    */
   home?: string;
+  /** The DeepCode data directory, if it isn't `.deepcode` in the home folder. */
+  directory?: string;
   /**
    * Skip loading the file contract. Only for callers that have no workspace to
    * read it from; every real host wants the default.
@@ -142,7 +144,8 @@ export class RuntimeHost {
     if (this.options.disableFileContract) return { status: 'absent' };
     const cached = this.contracts.get(dir);
     if (cached) return cached;
-    const loaded = await loadFileContract({ cwd: dir, home: this.options.home });
+    const { home, directory } = this.options;
+    const loaded = await loadFileContract({ cwd: dir, home, directory });
     this.contracts.set(dir, loaded);
     return loaded;
   }

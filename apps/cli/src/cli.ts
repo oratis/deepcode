@@ -33,6 +33,7 @@ import {
 } from '@deepcode/app-server';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
+import { resolveBuiltinSkillsDir } from './builtin-skills.js';
 import { runDiagnosticsCommand } from './diagnostics-cmd.js';
 import { runHeadless } from './headless.js';
 import { runMcpCommand } from './mcp-cmd.js';
@@ -161,6 +162,7 @@ async function main(): Promise<number> {
       workspaces: new WorkspaceRequests(new WorkspaceManager(home)),
       attention: AttentionQueue,
       payments: runtimePayments,
+      builtinSkills: await resolveBuiltinSkillsDir(),
     });
     return 0;
   }
@@ -288,6 +290,7 @@ async function main(): Promise<number> {
       maxTurns: args.maxTurns,
       tokenBudget: args.tokenBudget,
       settingsPath: args.settingsFile,
+      noPlugins: args.noPlugins,
       jsonSchema: args.jsonSchema,
       includePartialMessages: args.includePartialMessages,
     });

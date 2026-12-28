@@ -11,6 +11,7 @@ import {
   gitSpawnEnv,
   RuntimeHost,
   ToolRegistry,
+  withoutReminders,
   type LedgerRecord,
   type NewLedgerRecord,
   type Provider,
@@ -67,13 +68,12 @@ const provider: Provider = {
       ...{ inputTokens: 1_000_000, outputTokens: 0 },
       ...{ reasoningTokens: 0, cacheReadTokens: 0 },
     };
-    const texts = content.flatMap((block) => (block.type === 'text' ? [block.text] : []));
+    const textsIn = (blocks: typeof content): string[] =>
+      blocks.flatMap((block) => (block.type === 'text' ? [withoutReminders(block.text)] : []));
     if (content.some(({ type }) => type === 'tool_result'))
       return { content: [{ type: 'text', text: 'done' }], stopReason: 'end_turn', usage };
-    given = messages.flatMap((message) =>
-      message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])),
-    );
-    const steps = texts.join('\n').split('\n');
+    given = messages.flatMap((message) => textsIn(message.content));
+    const steps = textsIn(content).join('\n').split('\n');
     return {
       content: steps.map((step) => {
         const [path = '', text = ''] = step.split(' = ');

@@ -167,9 +167,6 @@ export async function wirePlugins(opts: WirePluginsOpts): Promise<WireResult> {
     for (const p of runnable) {
       if (!successfulNames.has(p.manifest.name)) spawnFailures.push(p.manifest.name);
     }
-    if (spawnFailures.length > 0) {
-      log(`  ⊞ Plugins: ${spawnFailures.length} failed to start (${spawnFailures.join(', ')})`);
-    }
     if (wired.length > 0) {
       const hookEventCount = wired.reduce((n, w) => n + w.contributedHookEvents.length, 0);
       log(`  ⊞ Plugins: ${wired.length} loaded · ${hookEventCount} hook event(s) contributed`);

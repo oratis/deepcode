@@ -25,11 +25,9 @@ import type { Provider, Reasoning } from './providers/types.js';
 import { resolveRuntimePolicy } from './runtime/policy.js';
 import type { SpillStore } from './spill/index.js';
 import { ShellRegistry } from './shell/registry.js';
-// NOTE: reminders + sessions are lazy-loaded inside the loop so a browser
-// build (Tauri renderer) that doesn't use them avoids pulling node:fs at
-// module-load time. See `loadRemindersIfEnabled` and `appendSessionIfSet`.
-import type { ReminderType } from './reminders/index.js';
+import { buildSystemReminders, type ReminderType } from './reminders/index.js';
 import type { SessionManager } from './sessions/index.js';
+import { findSubAgent, loadSubAgents } from './sub-agents/index.js';
 import type { ToolRegistry } from './tools/registry.js';
 import type {
   AgentEvent,
@@ -421,13 +419,6 @@ async function runAgentInner(
     let userText = opts.userMessage;
     if (opts.systemReminders !== false) {
       try {
-        // Lazy-load with @vite-ignore so bundlers skip this module — the
-        // renderer passes systemReminders:false to bypass it entirely, and
-        // a static import here would drag node:fs into the browser bundle.
-        const remindersMod = /* @vite-ignore */ './reminders/index.js';
-        const { buildSystemReminders } = (await import(
-          remindersMod
-        )) as typeof import('./reminders/index.js');
         const block = await buildSystemReminders(
           {
             cwd: opts.cwd,
@@ -473,18 +464,14 @@ async function runAgentInner(
   if (depth < MAX_SUBAGENT_DEPTH) {
     toolCtx.runSubAgent = async ({ prompt, agentType, signal = opts.signal }) => {
       let failure: string | undefined;
-      // Resolve a named sub-agent from disk (lazy import keeps node:fs out of
-      // browser bundles; failures degrade to a generic sub-agent prompt).
+      // Resolve a named sub-agent from disk. Failures degrade to a generic
+      // sub-agent prompt.
       let systemPrompt =
         'You are a focused sub-agent. Complete the task below using the available tools, then reply with a concise summary of your findings or result. You have no memory of any other conversation.';
       let model = opts.model;
       let subMaxTurns = DEFAULT_SUBAGENT_MAX_TURNS;
       let allow: Set<string> | null = null;
       try {
-        const mod = /* @vite-ignore */ './sub-agents/index.js';
-        const { loadSubAgents, findSubAgent } = (await import(
-          mod
-        )) as typeof import('./sub-agents/index.js');
         const agents = await loadSubAgents({ cwd: opts.cwd, pluginDirs: opts.pluginDirs });
         const found = agentType ? findSubAgent(agents, agentType) : undefined;
         if (agentType && !found) {
@@ -504,8 +491,6 @@ async function runAgentInner(
 
       // A registry view exposing only the sub-agent's allowed tools (its
       // frontmatter whitelist, if any) minus the control/recursion tools.
-      // Built inline so agent.ts never imports ToolRegistry/BUILTIN_TOOLS
-      // (which would drag node:fs into the renderer bundle).
       const subTools = {
         definitions: () =>
           opts.tools

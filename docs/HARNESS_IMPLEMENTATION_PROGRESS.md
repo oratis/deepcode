@@ -16,7 +16,8 @@
 | H06     | 待推进                             | 内置工具与模型改为注册插件                                                                     |
 | H07     | 已实现；领域插件形式随 H05/H06     | MCP 连接归会话、重连与收尾、真实状态、同名优先级、hook 与 `mcp serve` 的取消                   |
 | H08     | 已实现；VS Code 仍不跨轮保留 shell | 变更账本与冲突安全回滚、跨轮 shell、后台任务的归属与停止、token 预算、调度器防重               |
-| H09–H14 | 待推进                             | 客户端与默认 backend 切换继续按方案验收                                                        |
+| H09     | 已实现；core facade 收缩留给 H14   | CLI 会话、`-p` 与 app-server 共用一份组装，请求逐字节一致                                      |
+| H10–H14 | 待推进                             | 客户端与默认 backend 切换继续按方案验收                                                        |
 
 H01/H02 的 Linux 内核测试与 Linux 打包结果待 CI；CI 已添加同一原型门禁。本机为 macOS arm64，未启动 Docker daemon，也没有把 Linux 参数构造当作内核隔离实测。没有修改 Rust、用户会话文件或执行真实模型付费请求。
 
@@ -295,3 +296,19 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 | request snapshot       | 已实现于 native 主对话。重建结果与 provider 收到的逐项相同，含移出、摘要、换模型之后（`sessions/requests.test.ts`）；`deepcode requests` 可查看              |
 | step/turn 终态         | 已实现。每步有结束原因与用量，失败和停止也有；有回答时与回答同一次提交                                                                                       |
 | registry + native-loop | 未做，与 H06 的工具、模型注册一起推进                                                                                                                        |
+
+## H09：三个入口共用一份组装（2026-12-27）
+
+决策与差异清单见 [ADR 0014](adr/0014-one-composition.md)。
+
+| 验收项             | 状态与证据                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------- |
+| 相同场景两入口一致 | 已实现。同一假模型服务器接三条路径，请求体相同，只多一句审查说明（`apps/cli/src/entry-points.test.ts`） |
+| flags              | `--no-plugins`、`--disallowedTools`、`--append-system-prompt`、`DEEPCODE_EFFORT_LEVEL` 各有测试         |
+| JSONL 与 exit code | `text`、`json`、`stream-json` 与退出码 0、4、5、6 有基准                                                |
+| slash              | 会话测试沿用；命令本身没有改动                                                                          |
+| 共用 profile       | 已实现。启动配置层由 `loadWorkspaceConfig` 给出，命令行标志只能收紧                                     |
+| 启动失败与关闭     | 已实现。失败时按相反次序收尾并抛出原错误，不留 MCP 进程（`runtime/compose.test.ts`）                    |
+| core facade 收缩   | 未做，留给 H14 与旧组装代码一起清理                                                                     |
+
+顺带发现：提醒与自定义子代理以变量名动态导入，不在任何发布包里。已改为普通导入，并由 `scripts/bundled-imports.test.ts` 防止再次发生。

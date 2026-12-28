@@ -43,6 +43,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       send({ method: 'notifications/tools/list_changed' });
       say(id, 'added');
     } else say(id, String(process.pid));
+  } else if (id !== undefined && !params?.uri?.endsWith('/never')) {
+    send({ id, error: { code: -32601, message: 'Method not found' } });
   }
 });
 `;

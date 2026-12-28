@@ -625,8 +625,12 @@ export function resolveMcpPromptInvocation(
  * Read an MCP resource by URI and flatten its contents to text. Binary blobs are
  * rendered as a `[binary …]` placeholder (the model can't use raw base64).
  */
-export async function readMcpResource(handle: McpClientHandle, uri: string): Promise<string> {
-  const result = await handle.client.readResource({ uri });
+export async function readMcpResource(
+  handle: McpClientHandle,
+  uri: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const result = await handle.client.readResource({ uri }, { signal });
   const parts = (result.contents ?? []).map((c) => {
     if ('text' in c && typeof c.text === 'string') return c.text;
     if ('blob' in c && typeof c.blob === 'string') {
@@ -677,6 +681,7 @@ export interface ExpandResourcesResult {
 export async function expandMcpResourceRefs(
   text: string,
   handles: McpClientHandle[],
+  signal?: AbortSignal,
 ): Promise<ExpandResourcesResult> {
   const refs = parseResourceRefs(text);
   if (refs.length === 0) return { text, resolved: [], errors: [] };
@@ -693,7 +698,7 @@ export async function expandMcpResourceRefs(
       continue;
     }
     try {
-      const content = await readMcpResource(handle, ref.uri);
+      const content = await readMcpResource(handle, ref.uri, signal);
       blocks.push(
         `<mcp-resource server="${ref.server}" uri="${ref.uri}">\n${content}\n</mcp-resource>`,
       );

@@ -143,7 +143,6 @@ export class RuntimeHostExecutor implements TurnExecutor {
           : undefined,
         persistSessionMessages: false,
         shells: this.options.shells?.(args.thread.id),
-        systemReminders: false,
         approval: async (toolName, input, verdict) => {
           // An allow rule only answers the question the mode asks. One from an
           // ask rule, the file contract or a hook would come back every time.
@@ -232,7 +231,7 @@ export class RuntimeHostExecutor implements TurnExecutor {
       const items = [
         ...interactionItems,
         ...reviewFindingsFromEvents(events),
-        ...completedItemsFrom(added, text),
+        ...completedItemsFrom(added),
       ];
       const successful = result.stopReason === 'end_turn' || result.stopReason === 'stop_sequence';
       if (!successful) {
@@ -376,10 +375,7 @@ function messageFromItem(item: CompletedItem): StoredMessage | null {
   return null;
 }
 
-function completedItemsFrom(
-  entries: readonly TranscriptEntry[],
-  inputText: string,
-): TurnExecutionItem[] {
+function completedItemsFrom(entries: readonly TranscriptEntry[]): TurnExecutionItem[] {
   const items: TurnExecutionItem[] = [];
   for (const [index, entry] of entries.entries()) {
     if ('compaction' in entry) {
@@ -395,22 +391,14 @@ function completedItemsFrom(
       items.push({ type: 'user_message', payload: { text: input, message } });
       continue;
     }
-    if (index === 0 && isMatchingInputMessage(message, inputText)) continue;
+    // The turn began with it. The store adds what the model got with it.
+    if (index === 0 && message.role === 'user') continue;
     items.push({
       type: message.role === 'assistant' ? 'assistant_message' : 'tool_result',
       payload: { message },
     });
   }
   return items;
-}
-
-function isMatchingInputMessage(message: StoredMessage, text: string): boolean {
-  return (
-    message.role === 'user' &&
-    message.content.length === 1 &&
-    message.content[0]?.type === 'text' &&
-    message.content[0].text === text
-  );
 }
 
 function isStoredMessage(value: unknown): value is StoredMessage {

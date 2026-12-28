@@ -1,7 +1,3 @@
-import { homedir as runtimeHome } from 'node:os';
-import { loadProfileLayers, type RuntimeProfileId } from '@deepcode/core/runtime';
-import { ToolExecutionBinding, createPluginCapabilityBridge } from '@deepcode/core';
-import { configuredEngine } from '@deepcode/app-server';
 // Headless one-shot mode: `deepcode -p "do X"`
 // Spec: docs/DEVELOPMENT_PLAN.md §5a (M8) — implemented earlier than scheduled.
 //
@@ -20,71 +16,27 @@ import { configuredEngine } from '@deepcode/app-server';
 //   6  unattended run stopped: a call needed approval and onApprovalRequired='abort'
 
 import {
-  CredentialsStore,
-  ConfiguredProvider,
   resolveProviderConnection,
-  defaultModel,
-  HookDispatcher,
-  HookTrustStore,
-  RuntimeHost,
   SessionManager,
-  ToolRegistry,
-  applyStyle,
-  buildSkillsDescriptionBlock,
-  McpConnections,
-  McpTools,
-  selectMcpServers,
-  expandMcpResourceRefs,
-  gateUntrustedSettings,
-  findStyle,
-  loadMemory,
-  loadOutputStyles,
-  loadSettings,
-  runtimePayments,
-  withAdditionalWritableDirs,
-  withSandboxMode,
-  type SandboxMode,
-  loadSkills,
-  makeSkillTool,
-  wirePlugins,
-  collectPluginContributions,
   type AgentEvent,
-  type Effort,
+  effectivePermissions,
   isPermissiveMode,
   tightenPermissions,
   type PermissionRules,
-  type Mode,
   type UnattendedApprovalPolicy,
-  type WireResult,
 } from '@deepcode/core';
+import type { Runtime } from '@deepcode/core/runtime';
 import type { Writable } from 'node:stream';
-import { TrustStore } from './trust.js';
-import { resolveBuiltinSkillsDir } from './builtin-skills.js';
+import { configureRuntime, type RuntimeFlags } from './cli-runtime.js';
 
-export interface HeadlessOpts {
+export interface HeadlessOpts extends RuntimeFlags {
   output: Writable;
   errOutput: Writable;
-  cwd: string;
-  home?: string;
-  profileId?: RuntimeProfileId;
   /** The prompt to run. */
   prompt: string;
   /** text | json | stream-json (cli default 'text'). */
   outputFormat: 'text' | 'json' | 'stream-json';
-  /** `--sandbox <mode>` → overrides settings.sandbox.mode for this run. */
-  sandbox?: SandboxMode;
-  mode?: string;
-  model?: string;
-  effort?: Effort;
-  systemPromptOverride?: string;
-  appendSystemPrompt?: string;
-  appendSystemPromptFile?: string;
-  allowedTools?: string[];
-  disallowedTools?: string[];
   maxTurns?: number;
-  tokenBudget?: number;
-  /** `--settings <file>` → a settings file that wins over discovered layers. */
-  settingsPath?: string;
   /** Path to a JSON schema file. Final output (text in `text` mode, JSON
    *  object in `json` mode) is validated against it; mismatch → exit 1. */
   jsonSchema?: string;
@@ -111,188 +63,38 @@ export interface HeadlessOpts {
   modeResolvedByCaller?: boolean;
 }
 
-const DEFAULT_SYSTEM_PROMPT = `You are DeepCode, an AI coding assistant powered by DeepSeek. Help the user with their codebase using the available tools. Be concise and accurate. When you modify files, briefly explain what you changed and why.`;
-
 const DEFAULT_HEADLESS_MAX_TURNS = 30;
 
 export async function runHeadless(opts: HeadlessOpts): Promise<number> {
   const { output, errOutput, cwd, prompt, outputFormat } = opts;
 
-  // ─── load config + credentials ───────────────────────────────────────
-  // Trust-gate: a headless run against an untrusted checkout (e.g. a PR branch)
-  // must not execute that project's hooks/mcpServers/apiKeyHelper/statusLine.
-  // The user-global layer stays trusted. Pre-trust with `deepcode trust`.
-  const loaded = await loadSettings({ cwd, home: opts.home, settingsPath: opts.settingsPath });
-  const trustStore = new TrustStore({ home: opts.home });
-  const trustStatus = await trustStore.statusFor(cwd);
-  const profileId = opts.profileId ?? 'headless';
-  const profileLayers = await loadProfileLayers({
-    profileId,
-    cwd,
-    home: opts.home,
-    workspaceTrusted: trustStatus === 'trusted',
-  });
-  const gate = gateUntrustedSettings(loaded, trustStatus);
-  let settings = gate.settings;
-  const gated = gate.gated;
-  if (gated.length > 0) {
-    errOutput.write(
-      `Untrusted directory — ignoring project ${gated.join(', ')} (can execute code). ` +
-        `Run \`deepcode trust\` to enable.\n`,
-    );
-  }
-  const hookReview = await new HookTrustStore({ home: opts.home }).review(
-    cwd,
-    loaded,
-    settings.hooks,
-  );
-  settings = { ...settings, hooks: hookReview.hooks };
-  const pendingHooks = hookReview.reviews.filter((review) => !review.trusted);
-  if (pendingHooks.length > 0) {
-    errOutput.write(
-      `${pendingHooks.length} project command hook(s) disabled; review with \`deepcode hooks list\`.\n`,
-    );
-  }
-  const credsStore = new CredentialsStore({ home: opts.home });
-  const model = opts.model ?? defaultModel(settings);
+  const say = (line: string): void => void errOutput.write(`${line}\n`);
+
+  const configured = await configureRuntime(opts, 'headless');
+  const { config, settings, provider, mode, model, effort } = configured;
+  for (const { message } of config.diagnostics) say(message);
   try {
-    await resolveProviderConnection({ settings, store: credsStore }, model);
+    await resolveProviderConnection({ settings, store: configured.store }, model);
   } catch (error) {
-    errOutput.write(`${(error as Error).message}\n`);
+    say((error as Error).message);
     return 3;
   }
 
-  const mode = (opts.mode ?? settings.permissions?.defaultMode ?? 'default') as Mode;
   // A permissive mode chosen for the REPL is inherited by every unattended run
   // that reads the same settings file — including scheduled jobs firing at 3am.
   // Passing `--mode` explicitly is a deliberate choice for this run, so only the
   // inherited case is worth a warning.
   if (!opts.mode && !opts.modeResolvedByCaller && isPermissiveMode(mode)) {
-    errOutput.write(
+    say(
       `Warning: this unattended run inherits permissions.defaultMode="${mode}" from settings, ` +
-        `so tool calls execute without approval. Pass --mode default to override.\n`,
+        'so tool calls execute without approval. Pass --mode default to override.',
     );
   }
-  const effort = opts.effort ?? settings.effortLevel ?? 'medium';
   const maxTurns = opts.maxTurns ?? DEFAULT_HEADLESS_MAX_TURNS;
-
-  // Only ever tightens — a job profile can narrow what is auto-approved but
-  // never widen it (see tightenPermissions).
-  const effectivePermissions = tightenPermissions(settings.permissions, opts.permissionsOverride);
-
-  const provider = new ConfiguredProvider({ settings, store: credsStore });
-  const { maxTokens, temperature, reasoning } = provider.parameters(model, effort as Effort);
-
-  // ─── tools (with --allowedTools / --disallowedTools filter) ──────────
-  let tools: ToolRegistry;
-  if (opts.allowedTools || opts.disallowedTools) {
-    const { BUILTIN_TOOLS } = await import('@deepcode/core');
-    const allowSet = opts.allowedTools ? new Set(opts.allowedTools) : null;
-    const denySet = new Set(opts.disallowedTools ?? []);
-    const filtered = BUILTIN_TOOLS.filter((t) => {
-      if (denySet.has(t.name)) return false;
-      if (allowSet && !allowSet.has(t.name)) return false;
-      return true;
-    });
-    tools = new ToolRegistry(filtered);
-  } else {
-    tools = new ToolRegistry();
-  }
-
-  // ─── memory + skills + style ────────────────────────────────────────
-  const memory = await loadMemory({
-    cwd,
-    home: opts.home,
-    maxBytes: (settings.memoryLoadCapKB ?? 100) * 1024,
-  });
-  const builtinSkillsDir = await resolveBuiltinSkillsDir();
-  // Trusted+enabled plugins contribute skills / sub-agents (dirs) + MCP servers.
-  const pluginContrib = await collectPluginContributions({
-    home: opts.home,
-    disabled: settings.disabledPlugins,
-  });
-  const skills = await loadSkills({
-    cwd,
-    home: opts.home,
-    builtinDir: builtinSkillsDir,
-    pluginDirs: pluginContrib.dirs,
-    overrides: settings.skillOverrides,
-  });
-  const styles = await loadOutputStyles({ cwd, home: opts.home });
-  const activeStyle = findStyle(styles, settings.outputStyle ?? 'default');
-  if (skills.length > 0) tools.register(makeSkillTool(skills));
-
-  // ─── MCP ─────────────────────────────────────────────────────────────
-  // The user's settings win over a plugin with the same name.
-  const { use: mcpServers } = selectMcpServers(settings, pluginContrib.mcpServers);
-  const mcp = new McpConnections({ cwd, home: opts.home });
-  // There is one message, so it waits for the servers it was meant to have.
-  const { handles: mcpHandles, errors: mcpErrors } = await mcp.use(mcpServers);
-  const { taken } = new McpTools(tools).sync(mcpHandles);
-  for (const { serverName, error } of mcpErrors)
-    errOutput.write(`MCP server ${serverName}: ${error}\n`);
-  for (const name of taken)
-    errOutput.write(`Two MCP servers have a tool "${name}". The first one is used.\n`);
-
-  // Expand `@server:scheme://path` MCP resource references in the prompt.
-  let userMessage = prompt;
-  if (mcpHandles.length > 0) {
-    const { text, errors } = await expandMcpResourceRefs(prompt, mcpHandles);
-    userMessage = text;
-    for (const e of errors) {
-      errOutput.write(`MCP resource @${e.ref.server}:${e.ref.uri} — ${e.error}\n`);
-    }
-  }
-
-  // ─── system prompt assembly ─────────────────────────────────────────
-  let systemPrompt = opts.systemPromptOverride ?? DEFAULT_SYSTEM_PROMPT;
-  if (memory.text) systemPrompt += '\n\n' + memory.text;
-  const skillsBlock = buildSkillsDescriptionBlock(skills);
-  if (skillsBlock) systemPrompt += '\n\n' + skillsBlock;
-  systemPrompt = applyStyle(systemPrompt, activeStyle);
-  if (opts.appendSystemPrompt) systemPrompt += '\n\n' + opts.appendSystemPrompt;
-  if (opts.appendSystemPromptFile) {
-    try {
-      const { readFile } = await import('node:fs/promises');
-      systemPrompt += '\n\n' + (await readFile(opts.appendSystemPromptFile, 'utf8'));
-    } catch (err) {
-      errOutput.write(
-        `Warning: could not read --append-system-prompt-file: ${(err as Error).message}\n`,
-      );
-    }
-  }
-
-  const hooks = new HookDispatcher({
-    hooks: settings.hooks,
-    disableAllHooks: settings.disableAllHooks,
-    allowedHttpHookUrls: settings.allowedHttpHookUrls,
-  });
-
-  // M5.2: wire installed plugins. We pipe their startup log to stderr to keep
-  // stdout reserved for the headless output payload.
-  const toolExecutionBinding = new ToolExecutionBinding();
-  let pluginsWire: WireResult | null = null;
-  try {
-    pluginsWire = await wirePlugins({
-      home: opts.home,
-      disabled: settings.disabledPlugins,
-      hooks,
-      capabilities: createPluginCapabilityBridge(toolExecutionBinding),
-      sandbox: withAdditionalWritableDirs(
-        withSandboxMode(settings.sandbox, opts.sandbox),
-        settings.permissions?.additionalDirectories,
-        cwd,
-      ),
-      log: (s) => errOutput.write(s + '\n'),
-    });
-  } catch (err) {
-    errOutput.write(`Plugin wire-up failed: ${(err as Error).message}\n`);
-  }
 
   const sessions = new SessionManager({
     root: opts.home ? `${opts.home}/.deepcode/sessions` : undefined,
   });
-  const session = await sessions.create(cwd, { model });
 
   // ─── set up output ──────────────────────────────────────────────────
   const collectedEvents: AgentEvent[] = [];
@@ -322,62 +124,46 @@ export async function runHeadless(opts: HeadlessOpts): Promise<number> {
   process.on('SIGTERM', sigintHandler);
 
   // ─── run ────────────────────────────────────────────────────────────
-  // SessionStart hook (headless is a one-shot session). Agent-loop hooks
-  // (UserPromptSubmit/Stop/…) fire from runAgent; SessionEnd fires in finally.
-  try {
-    await hooks.dispatch({
-      event: 'SessionStart',
-      cwd,
-      triggeredAt: new Date().toISOString(),
-      payload: { sessionId: session.id, source: 'headless' },
-    });
-  } catch {
-    /* ignore */
-  }
   let exitCode = 0;
-  let runtime: RuntimeHost | undefined;
+  let runtime: Runtime | undefined;
+  let sessionId: string | undefined;
+  // SessionStart and SessionEnd, for a session of one message. The hooks of a
+  // turn (UserPromptSubmit/Stop/…) fire from the agent loop.
+  const fireLifecycle = async (
+    event: 'SessionStart' | 'SessionEnd',
+    payload: Record<string, unknown>,
+  ): Promise<void> => {
+    const triggeredAt = new Date().toISOString();
+    const context = { event, cwd, triggeredAt, payload: { sessionId, ...payload } };
+    // A hook that fails must not end the run.
+    await runtime?.hooks.dispatch(context).catch(() => undefined);
+  };
   try {
-    runtime = new RuntimeHost({
-      profileId,
-      profileLayers,
-      profileStateDirectory: `${opts.home ?? runtimeHome()}/.deepcode/runtime-generations`,
-      toolExecutionBinding,
-      engine: configuredEngine(settings, credsStore),
-      provider,
-      tools,
-      cwd,
-      mode,
-      permissions: effectivePermissions,
-      hooks,
-      pluginDirs: pluginContrib.dirs,
-      autoMode: settings.autoMode,
-      sandboxConfig: withAdditionalWritableDirs(
-        withSandboxMode(settings.sandbox, opts.sandbox),
-        settings.permissions?.additionalDirectories,
-        cwd,
+    // The log of the plugins goes to stderr: stdout is for the result.
+    const opened = await configured.open({
+      signal: ctrl.signal,
+      log: say,
+      // Only ever tightens: a job can narrow what is approved, never widen it.
+      permissions: tightenPermissions(
+        effectivePermissions(settings.permissions),
+        opts.permissionsOverride,
       ),
-      limits: { ...settings.limits, ...(opts.tokenBudget && { tokenBudget: opts.tokenBudget }) },
-      // Nobody can approve here, so nothing is ever paid; this only makes a 402
-      // say why.
-      payments: runtimePayments(loaded, `${opts.home ?? runtimeHome()}/.deepcode`),
     });
-    await runtime.bootstrap.start();
-    // Say up front how far the contract actually reaches. A read `deny` with
-    // the sandbox off looks like protection and is not.
-    for (const warning of await runtime.contractWarnings(cwd)) {
-      errOutput.write(`Warning: ${warning}\n`);
-    }
-    const result = await runtime.run({
-      systemPrompt,
-      userMessage,
+    ({ runtime } = opened);
+    for (const { message } of opened.problems) say(message);
+    const message = await runtime.withResources(prompt);
+    for (const { message: problem } of message.diagnostics) say(problem);
+    sessionId = (await sessions.create(cwd, { model })).id;
+    await fireLifecycle('SessionStart', { source: 'headless' });
+    const result = await runtime.host.run({
+      systemPrompt: runtime.systemPrompt,
+      userMessage: message.text,
       history: [],
       model,
-      maxTokens,
-      temperature,
-      reasoning,
+      ...provider.parameters(model, effort),
       maxTurns,
       signal: ctrl.signal,
-      session: { manager: sessions, id: session.id },
+      session: { manager: sessions, id: sessionId },
       autoCompact: { contextWindow: provider.contextWindow(model), threshold: 0.8 },
       // In headless mode there's no human to ask: auto-deny anything that
       // would normally need approval. Users wanting auto-yes should pass
@@ -435,28 +221,20 @@ export async function runHeadless(opts: HeadlessOpts): Promise<number> {
     }
   } catch (err) {
     const msg = (err as Error).message ?? String(err);
-    if (outputFormat === 'json') {
-      output.write(JSON.stringify({ error: msg, exitCode: 3 }) + '\n');
-    } else {
-      errOutput.write(`Error: ${msg}\n`);
-    }
-    exitCode = 3;
+    exitCode = aborted ? 5 : 3;
+    if (outputFormat === 'json') output.write(JSON.stringify({ error: msg, exitCode }) + '\n');
+    else say(`Error: ${msg}`);
   } finally {
-    try {
-      await hooks.dispatch({
-        event: 'SessionEnd',
-        cwd,
-        triggeredAt: new Date().toISOString(),
-        payload: { sessionId: session.id, exitCode },
-      });
-    } catch {
-      /* ignore */
-    }
+    if (sessionId) await fireLifecycle('SessionEnd', { exitCode });
     process.off('SIGINT', sigintHandler);
     process.off('SIGTERM', sigintHandler);
-    await runtime?.close();
-    await mcp.close().catch((error: Error) => errOutput.write(`${error.message}\n`));
-    if (pluginsWire) await pluginsWire.shutdown();
+    try {
+      await runtime?.close();
+    } catch (error) {
+      // Something may still run. That is no clean end.
+      say((error as Error).message);
+      exitCode ||= 1;
+    }
   }
 
   return exitCode;

@@ -3,30 +3,26 @@
 
 import { spawnSync } from 'node:child_process';
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openSession } from './cli-session.test-util.js';
 import { runHeadless } from './headless.js';
-import { startRepl, type ReplOpts } from './repl.js';
-
-interface Request {
-  /** What the user said, or the prompt of the task. */
-  prompt: string;
-  /** Results the model has been given so far. */
-  results: string[];
-  closed: Promise<void>;
-}
-type Answer = string | { tool: string; input: object };
+import {
+  startModel,
+  type ModelAnswer,
+  type ModelRequest,
+  type ModelServer,
+} from './model-server.test-util.js';
+import type { ReplOpts } from './repl.js';
 
 let home: string;
 let cwd: string;
-let server: Server;
-let requests: Request[];
-let answer: (request: Request) => Answer | Promise<Answer>;
+let model: ModelServer;
+let requests: ModelRequest[];
+let answer: (request: ModelRequest) => ModelAnswer | Promise<ModelAnswer>;
 
 // Whole sessions, with processes and a journal that is flushed to the disk.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
@@ -34,55 +30,14 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 beforeEach(async () => {
   home = await realpath(await mkdtemp(join(tmpdir(), 'dc-repl-')));
   cwd = join(home, 'project');
-  requests = [];
-  server = createServer(async (request, response) => {
-    let body = '';
-    for await (const chunk of request) body += chunk;
-    const { messages } = JSON.parse(body) as {
-      messages: Array<{ role: string; content: string }>;
-    };
-    const asked: Request = {
-      prompt: messages
-        .filter(({ role }) => role === 'user')
-        .at(-1)!
-        .content.replace(/^<system-reminder>(?!\nThe background)[^]*<\/system-reminder>\s*/, ''),
-      results: messages.filter(({ role }) => role === 'tool').map(({ content }) => content),
-      closed: new Promise((resolve) => response.on('close', resolve)),
-    };
-    requests.push(asked);
-    const reply = await answer(asked);
-    if (response.destroyed) return;
-    const delta =
-      typeof reply === 'string'
-        ? { content: reply }
-        : {
-            tool_calls: [
-              {
-                index: 0,
-                id: `call-${requests.length}`,
-                type: 'function',
-                function: { name: reply.tool, arguments: JSON.stringify(reply.input) },
-              },
-            ],
-          };
-    const finish_reason = typeof reply === 'string' ? 'stop' : 'tool_calls';
-    const usage = { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 };
-    response.writeHead(200, { 'content-type': 'text/event-stream' });
-    for (const event of [
-      { choices: [{ index: 0, delta }] },
-      { choices: [{ index: 0, delta: {}, finish_reason }], usage },
-    ])
-      response.write(`data: ${JSON.stringify(event)}\n\n`);
-    response.end('data: [DONE]\n\n');
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
+  model = await startModel((request) => answer(request));
+  ({ requests } = model);
   await mkdir(join(home, '.deepcode'));
   await mkdir(cwd);
   await writeFile(
     join(home, '.deepcode', 'settings.json'),
     JSON.stringify({
-      baseURL: `http://127.0.0.1:${port}/v1`,
+      baseURL: model.baseURL,
       permissions: { allow: ['TaskCreate', 'Glob'] },
     }),
   );
@@ -92,37 +47,11 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
-  server.closeAllConnections();
-  await new Promise((resolve) => server.close(resolve));
+  await model.close();
   await rm(home, { recursive: true, force: true });
 });
 
-/** Where readline puts the cursor. */
-// eslint-disable-next-line no-control-regex
-const CURSOR = /\x1b\[\d*[A-Z]/g;
-
-function session(options: Partial<ReplOpts> = {}) {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  let text = '';
-  output.on('data', (chunk) => (text += chunk));
-  const ended = startRepl({ input, output, cwd, home, noColor: true, bare: true, ...options });
-  return {
-    ended,
-    /** Type a line when asked for one: what comes before that is lost. */
-    say: async (line: string, prompt = '› ') => {
-      await vi.waitFor(() => expect(text.replace(CURSOR, '')).toMatch(new RegExp(`${prompt}$`)), {
-        timeout: 30_000,
-      });
-      input.write(`${line}\r`);
-    },
-    /** Type a line whether asked or not. */
-    type: (line: string, end = '\r') => input.write(`${line}${end}`),
-    seen: (what: string | RegExp) =>
-      vi.waitFor(() => expect(text).toMatch(what), { timeout: 30_000 }),
-    text: () => text,
-  };
-}
+const session = (options: Partial<ReplOpts> = {}) => openSession({ cwd, home, ...options });
 
 describe('background tasks', () => {
   const startTask = { tool: 'TaskCreate', input: { prompt: 'dig', description: 'digging' } };
@@ -175,7 +104,7 @@ describe('background tasks', () => {
 
   it('of the user go on across turns, and end before the session does', async () => {
     let stopped = false;
-    let digging!: (reply: Answer) => void;
+    let digging!: (reply: ModelAnswer) => void;
     answer = ({ prompt, results, closed }) => {
       if (prompt !== 'dig') return `You said ${prompt}.`;
       if (results.length > 0) void closed.then(() => (stopped = true));
@@ -242,14 +171,14 @@ describe('the token budget', () => {
     await writeFile(
       join(home, '.deepcode', 'settings.json'),
       JSON.stringify({
-        baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
+        baseURL: model.baseURL,
         limits: { tokenBudget: 200 },
       }),
     );
-    requests = [];
+    requests.length = 0;
     expect(await run()).toBe(4);
     expect(requests).toHaveLength(2);
-    requests = [];
+    requests.length = 0;
     expect(await run(100)).toBe(4);
     expect(requests).toHaveLength(1);
   });
@@ -298,7 +227,7 @@ describe('typing while a turn runs', () => {
     cli.type('one more thing');
     await cli.seen('read after this step');
     cli.type('\x03', '');
-    await vi.waitFor(() => expect(cli.text().replace(CURSOR, '')).toMatch(/› one more thing$/), {
+    await vi.waitFor(() => expect(cli.text()).toMatch(/› one more thing$/), {
       timeout: 10_000,
     });
     expect(requests).toHaveLength(1);

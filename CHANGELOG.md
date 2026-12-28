@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `deepcode scheduler run` makes up for a job it missed by up to an hour, once. See [a time that was missed](docs/triggers.md#a-time-that-was-missed).
 - Don't let an older version of DeepCode run the same scheduled jobs: it does not notice that another one is running them.
 - Commands that an earlier version recorded can no longer be undone. What it kept could only be restored together with your own changes. Edits still can be.
+- Desktop: a skill of your own that has the name of a built-in one, such as `review` or `verify`, is no longer used there. The built-in one is, as in the CLI. Give yours another name to keep it.
+- `--disallowedTools` now also takes away tools of MCP servers.
 
 ### Added
 
@@ -64,6 +66,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Sub-agents of your own (`.deepcode/agents`) did not work in the installed CLI, the desktop app and the editor extension**, and there the model was not told today's date, the working directory, open to-dos or files that changed outside of the conversation. The code for both was not in the packages.
+- The agent in the desktop app did not have the built-in skills, although the app listed them.
+- `deepcode -p` ignored `--no-plugins`, `DEEPCODE_EFFORT_LEVEL`, and `"alwaysLoad": false` of an MCP server. The desktop app and editors ignored `DEEPCODE_EFFORT_LEVEL` as well.
+- `"plugins": { "globalEnabled": false }` in the settings had no effect in the CLI.
+- With `DEEPCODE_HOME` set, a file contract in that directory was shown but not enforced.
+- A scheduled job or trigger with `deny` rules of its own lost the default permission to read files if the settings had no rules.
+- When a hook or an MCP resource added something to your message, the desktop app showed the message twice after a restart, and the model saw it twice in later turns.
+- Stopping a turn now also ends the reading of an MCP resource that takes long.
 - **Stopping a turn did not stop its background tasks.** They went on asking the model and changing files.
 - What you typed in the CLI while a turn ran was thrown away without a word.
 - **Stopping a turn did not stop a running MCP call.** The server was not told, and could go on changing files. A server on this computer that ignores it is ended now.

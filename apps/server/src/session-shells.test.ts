@@ -12,6 +12,7 @@ import {
   RuntimeHost,
   SessionManager,
   ToolRegistry,
+  withoutReminders,
   WorkspaceManager,
   type Provider,
 } from '@deepcode/core';
@@ -60,7 +61,7 @@ const provider: Provider = {
     if (block?.type === 'tool_result') answers = JSON.stringify(block.content);
     if (block?.type !== 'text')
       return { content: [{ type: 'text', text: 'done' }], stopReason: 'end_turn', usage };
-    const [, shell_id, command] = /^(shell-\d+) (.*)$/s.exec(block.text) ?? [];
+    const [, shell_id, command] = /^(shell-\d+) (.*)$/s.exec(withoutReminders(block.text)) ?? [];
     return {
       content: [
         shell_id

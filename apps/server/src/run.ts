@@ -50,6 +50,8 @@ export interface RunAppServerOptions {
   usage?: typeof usageSummary;
   /** Pass `runtimePayments` to pay for HTTP 402. Without it a 402 is a plain error. */
   payments?: PaymentsFactory;
+  /** The folder with the skills that ship with DeepCode, if this host has it. */
+  builtinSkills?: string;
 }
 
 export async function runAppServer(options: RunAppServerOptions): Promise<void> {
@@ -84,6 +86,7 @@ export async function runAppServer(options: RunAppServerOptions): Promise<void> 
         profileId: options.profileId,
         workspaceVariables: (cwd) => workspaceVariables(options.home, cwd),
         payments: options.payments,
+        builtinSkills: options.builtinSkills,
         shells: shells && ((threadId) => shells.of(threadId)),
         mcp: (threadId, cwd) => mcp.of(threadId, cwd),
       }),

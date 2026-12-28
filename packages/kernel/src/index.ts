@@ -89,7 +89,11 @@ export async function createKernel(plugins: readonly KernelPlugin[]): Promise<Ke
       fibers.push(fiber);
       await fiber.await();
       if (fiber.state !== CORDIS_ACTIVE_STATE || fiber.uid === null)
-        throw new Error(`Plugin did not activate: ${plugin.id}`);
+        // Cordis may only log why.
+        throw (
+          errors.find((error) => error instanceof Error) ??
+          new Error(`Plugin did not activate: ${plugin.id}`)
+        );
       for (const name of plugin.provides ?? []) {
         if (context.get(name) === undefined)
           throw new Error(`Plugin ${plugin.id} did not provide ${name}`);
@@ -97,6 +101,8 @@ export async function createKernel(plugins: readonly KernelPlugin[]): Promise<Ke
     }
     return { context, plugins: ordered.map((plugin) => plugin.id), close };
   } catch (error) {
+    // It is thrown below. What else there is happens while cleaning up.
+    errors.splice(0, errors.length, ...errors.filter((logged) => logged !== error));
     try {
       await close();
     } catch (cleanup) {

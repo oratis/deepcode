@@ -1,3 +1,4 @@
+import { dirname, join } from 'node:path';
 import process from 'node:process';
 
 import { ChangeManager, runtimePayments, WorkspaceManager } from '@deepcode/core';
@@ -25,6 +26,8 @@ runAppServer({
   attention: AttentionQueue,
   usage: usageSummary,
   payments: runtimePayments,
+  // Tauri puts both into the resources of the app.
+  builtinSkills: join(dirname(process.argv[1]!), 'skills'),
 }).catch((error) => {
   process.stderr.write(`DeepCode app-server fatal: ${(error as Error).message ?? String(error)}\n`);
   process.exitCode = 1;

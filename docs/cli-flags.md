@@ -62,10 +62,10 @@ deepcode workspace <cmd>                # parallel workspaces, see workspaces.md
 
 ## Tool whitelisting
 
-| Flag                      | Effect                  | Milestone                    |
-| ------------------------- | ----------------------- | ---------------------------- |
-| `--allowedTools "A,B,C"`  | Only these tools loaded | M2 parser ✅; enforcement M3 |
-| `--disallowedTools "A,B"` | Block these tools       | M2 parser ✅; enforcement M3 |
+| Flag                      | Effect                                                                      | Milestone |
+| ------------------------- | --------------------------------------------------------------------------- | --------- |
+| `--allowedTools "A,B,C"`  | Only these of the built-in tools. Tools of MCP servers stay                 | ✅        |
+| `--disallowedTools "A,B"` | Without these tools, also ones of MCP servers (`mcp__github__create_issue`) | ✅        |
 
 ## Headless / CI (`-p` only)
 
@@ -100,7 +100,7 @@ it. Full guide: [workspaces.md](workspaces.md).
 | `--mcp-config <path>`         | Override MCP server config                        | M3                                  |
 | `--plugin-dir <dir>`          | Mount a local plugin dir                          | M5                                  |
 | `--plugin-url <gh:user/repo>` | Mount a remote plugin                             | M5                                  |
-| `--no-plugins`                | Disable all plugins for this run                  | M5                                  |
+| `--no-plugins`                | Disable all plugins for this run, also with `-p`  | ✅                                  |
 | `--strict`                    | Strict mode (official marketplace only, no hooks) | M5                                  |
 
 ## Configuration discovery order
@@ -142,12 +142,12 @@ implementation and `docs/quickstart.md` were always the accurate pair.
 
 ## Environment variables
 
-| Variable                           | Effect                                                  |
-| ---------------------------------- | ------------------------------------------------------- |
-| `DEEPSEEK_API_KEY`                 | API key fallback (used if Keychain/file empty)          |
-| `DEEPSEEK_AUTH_TOKEN`              | Bearer token (takes precedence over API key)            |
-| `DEEPCODE_HOME`                    | Data directory for the app-server and workspaces        |
-| `DEEPCODE_SESSIONS_DIR`            | Override `~/.deepcode/sessions/`                        |
-| `DEEPCODE_EFFORT_LEVEL`            | Default effort (overrides settings, beneath `--effort`) |
-| `DEEPCODE_STATUS_LINE_DEBOUNCE_MS` | Statusline refresh frequency (default 5000)             |
-| `DEEPCODE_API_KEY_HELPER_TTL_MS`   | apiKeyHelper refresh period (default 300_000)           |
+| Variable                           | Effect                                                                                    |
+| ---------------------------------- | ----------------------------------------------------------------------------------------- |
+| `DEEPSEEK_API_KEY`                 | API key fallback (used if Keychain/file empty)                                            |
+| `DEEPSEEK_AUTH_TOKEN`              | Bearer token (takes precedence over API key)                                              |
+| `DEEPCODE_HOME`                    | Data directory for the app-server and workspaces                                          |
+| `DEEPCODE_SESSIONS_DIR`            | Override `~/.deepcode/sessions/`                                                          |
+| `DEEPCODE_EFFORT_LEVEL`            | Default effort (overrides settings, beneath `--effort`), also for `-p` and the app-server |
+| `DEEPCODE_STATUS_LINE_DEBOUNCE_MS` | Statusline refresh frequency (default 5000)                                               |
+| `DEEPCODE_API_KEY_HELPER_TTL_MS`   | apiKeyHelper refresh period (default 300_000)                                             |
