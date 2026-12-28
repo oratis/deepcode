@@ -43,3 +43,24 @@ test('a panel makes room for the settings, and is there again afterwards', async
   await expect(changes).toBeHidden();
   await expect(page.locator('.inspector')).toBeVisible();
 });
+
+test('a file is looked for in the project', async ({ page }) => {
+  await page.goto('/preview-app.html');
+  await expect(page.getByRole('textbox', { name: 'Message DeepCode' })).toBeVisible();
+  await page.evaluate(() => {
+    type Invoke = (command: string, input?: { options?: object }) => Promise<unknown>;
+    const host = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: Invoke };
+      asked?: object;
+    };
+    const { invoke } = host.__TAURI_INTERNALS__;
+    host.__TAURI_INTERNALS__.invoke = (command, input) => {
+      if (command === 'plugin:dialog|open') host.asked = input?.options;
+      return invoke(command, input);
+    };
+  });
+  await page.locator('.inspector-rail').getByRole('button', { name: /Files/ }).click();
+  await expect
+    .poll(() => page.evaluate(() => (window as { asked?: object }).asked))
+    .toMatchObject({ title: 'Open a file', defaultPath: expect.stringMatching(/DeepCode\/test$/) });
+});
