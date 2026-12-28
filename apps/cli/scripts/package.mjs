@@ -40,6 +40,17 @@ const result = await build({
   },
 });
 await chmod(join(staging, 'dist/cli.js'), 0o755);
+// The client only. It starts the CLI next to it, which has everything else.
+await build({
+  absWorkingDir: root,
+  entryPoints: [join(root, 'apps/server/src/sdk.ts')],
+  outfile: join(staging, 'dist/sdk.js'),
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node22',
+});
+await sdkTypes();
 await cp(join(root, 'apps/server/dist/web'), join(staging, 'dist/web'), { recursive: true });
 await cp(join(root, 'packages/core/skills'), join(staging, 'skills'), { recursive: true });
 await cp(join(root, 'packages/core/schemas'), join(staging, 'schemas'), { recursive: true });
@@ -57,6 +68,12 @@ const manifest = {
   type: 'module',
   bin: { deepcode: './dist/cli.js' },
   main: './dist/cli.js',
+  exports: {
+    '.': './dist/cli.js',
+    './sdk': { types: './dist/sdk.d.ts', default: './dist/sdk.js' },
+    // As before there were exports.
+    './*': './*',
+  },
   files: [
     'dist/',
     'skills/',
@@ -109,6 +126,23 @@ await writeFile(
   ) + '\n',
 );
 process.stdout.write(`Packed ${packed.filename} (${packed.size} bytes)\n`);
+
+/** What `tsc` wrote, but with the protocol inside: its workspace is not published. */
+async function sdkTypes() {
+  const write = async (from, to) => {
+    const text = await readFile(from, 'utf8');
+    const own = text
+      .replaceAll("'@deepcode/protocol'", "'./protocol/index.js'")
+      .replace(/^\/\/# sourceMappingURL=.*$/m, '');
+    if (/from '@deepcode/.test(own)) throw new Error(`${from} needs a private package`);
+    await writeFile(join(staging, 'dist', to), own);
+  };
+  const protocol = join(root, 'packages/protocol/dist');
+  await mkdir(join(staging, 'dist/protocol'));
+  await write(join(root, 'apps/server/dist/sdk.d.ts'), 'sdk.d.ts');
+  for (const file of await readdir(protocol))
+    if (file.endsWith('.d.ts')) await write(join(protocol, file), `protocol/${file}`);
+}
 
 async function bundledNotices(metafile) {
   const packages = new Map();

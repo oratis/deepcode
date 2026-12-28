@@ -18,7 +18,7 @@
 | H08     | 已实现；VS Code 仍不跨轮保留 shell | 变更账本与冲突安全回滚、跨轮 shell、后台任务的归属与停止、token 预算、调度器防重              |
 | H09     | 已实现；core facade 收缩留给 H14   | CLI 会话、`-p` 与 app-server 共用一份组装，请求逐字节一致                                     |
 | H10     | 已实现；界面插槽等 H12             | 本机网页端、令牌认证、断线续传、回合归属与接管、`WebConnection` 客户端                        |
-| H11     | 进行中                             | ACP 适配层已实现；带类型的 SDK 与编辑器取消、恢复待做                                         |
+| H11     | 进行中                             | ACP 适配层与带类型的 SDK 已实现；VS Code 的会话恢复待做                                       |
 | H12–H14 | 待推进                             | 客户端与默认 backend 切换继续按方案验收                                                       |
 
 H01/H02 的 Linux 内核测试与 Linux 打包结果待 CI；CI 已添加同一原型门禁。本机为 macOS arm64，未启动 Docker daemon，也没有把 Linux 参数构造当作内核隔离实测。没有修改 Rust、用户会话文件或执行真实模型付费请求。
@@ -338,7 +338,7 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 | cursor / reconnect | 已实现。断线后事件不重不漏；日志放不下时明确告知并从运行中的回合重新开始                                 |
 | backpressure       | 已实现。不读数据的窗口不影响别人，也不妨碍宿主退出                                                       |
 | approval owner     | 已实现。只有所有者能作答，其他窗口需明确接管；所有者离线后由下一个作答者接手                             |
-| client SDK         | `ProtocolClient` + `WebConnection`，浏览器与 Node 共用；带类型的 SDK 属于 H11                            |
+| client SDK         | `ProtocolClient` + `WebConnection`，浏览器与 Node 共用；带类型的 SDK 见 H11                              |
 | generic fallback   | 已实现。未知条目与事件按原样显示                                                                         |
 | 浏览器 E2E         | 五个场景，经真实宿主运行（`apps/desktop/e2e/web-host.spec.ts`）；npm 包检查会启动安装后的 `deepcode web` |
 | 共享 UI slots      | 未做，理由见 ADR 0016                                                                                    |
@@ -357,3 +357,16 @@ H07 依赖 H06，方案原定以领域插件承载这些管理器。H05/H06 尚�
 | 能力映射        | 对照表见 ADR；没有对应能力的请求返回错误                                                                        |
 | 端到端          | `apps/cli/src/acp-cmd.test.ts` 用真实运行时、真实 MCP 进程和本地假模型；npm 包检查会启动安装后的 `deepcode acp` |
 | 真实编辑器      | 未做。配置格式取自 Zed 与 JetBrains 的文档，没有在编辑器里实际运行过                                            |
+
+### 客户端 SDK
+
+决策见 [ADR 0018](adr/0018-client-sdk.md)，用法见 [DeepCode in your own program](sdk.md)。
+
+| 验收项                 | 状态与证据                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 带类型的协议           | 已实现。方法、参数与结果只在 `packages/protocol/src/methods.ts` 声明，所有客户端由它取得类型                                   |
+| 顺带发现的问题         | 会话在别处被删除后，VS Code 与 LSP 会因空结果出错，现在改为新开一个；回合出错结束后，`turn/steer` 仍答“已接收”，现在答“太晚了” |
+| 限权与取消             | 已实现。没有回调、回调返回别的值或抛错都不会放行（`apps/server/src/sdk.test.ts`）                                              |
+| 启动 canonical profile | 已实现。SDK 以 `--profile sdk` 启动同包的 `deepcode app-server`                                                                |
+| 安装 smoke             | npm 包检查在干净目录里安装，对一个 TypeScript 程序做类型检查并运行它                                                           |
+| 端到端                 | `apps/cli/src/sdk.test.ts` 用真实服务进程和本地假模型                                                                          |

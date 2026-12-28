@@ -7,6 +7,7 @@ export const RUNTIME_PROFILES = [
   'app-server',
   'web',
   'acp',
+  'sdk',
 ] as const;
 export type RuntimeProfileId = (typeof RUNTIME_PROFILES)[number];
 export interface RuntimeProfile {

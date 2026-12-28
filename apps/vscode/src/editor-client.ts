@@ -3,7 +3,9 @@ import {
   type InitializeResult,
   type ProtocolClientConnection,
   type ProtocolEvent,
+  type ProtocolArguments,
   type ProtocolMethod,
+  type ProtocolResult,
 } from '@deepcode/protocol';
 import type { EditorProtocolClient } from './protocol-runtime.js';
 
@@ -102,9 +104,12 @@ export class EditorAppServerClient implements EditorProtocolClient {
     }
   }
 
-  async request<T>(method: ProtocolMethod, params?: Record<string, unknown>): Promise<T> {
+  async request<M extends ProtocolMethod>(
+    method: M,
+    ...params: ProtocolArguments<M>
+  ): Promise<ProtocolResult<M>> {
     try {
-      return await this.client.request(method, params);
+      return await this.client.request(method, ...params);
     } catch (error) {
       await this.cleanup;
       throw error;

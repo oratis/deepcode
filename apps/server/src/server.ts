@@ -632,7 +632,7 @@ export class AppServer {
       );
       // The turn is already on disk, so waiting here cannot lose it.
       release = await this.slots.acquire(controller.signal);
-      const result = await this.options.executor.execute({
+      const execution = this.options.executor.execute({
         thread,
         turn,
         input,
@@ -701,6 +701,8 @@ export class AppServer {
           this.requestApproval(traceId, thread.id, turn.id, toolName, reason, rule, itemId),
         requestUserInput: (request) => this.requestUserInput(traceId, thread.id, turn.id, request),
       });
+      // However it ended, nobody reads what comes now.
+      const result = await execution.finally(() => inbox.close());
       if (controller.signal.aborted) {
         await this.finishOnce(turn.id, () =>
           this.lifecycle.interruptTurn(thread.id, turn.id, used),

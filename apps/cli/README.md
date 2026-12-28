@@ -61,6 +61,8 @@ deepcode --model deepseek-v4-pro --effort high
   —— 在本机浏览器里查看会话、处理审批、发消息。只监听本机，凭启动时打印的令牌进入。
 - [`deepcode acp`](https://github.com/oratis/deepcode/blob/main/docs/acp.md)
   —— 作为代理接入 Zed、JetBrains 等支持 Agent Client Protocol 的编辑器。
+- [SDK](https://github.com/oratis/deepcode/blob/main/docs/sdk.md)：在自己的 Node 程序里
+  `import { DeepCode } from '@oratis/deepcode/sdk'`。默认拒绝一切需要批准的操作。
 - `deepcode doctor` —— 打印运行时能力声明与契约告警。
 
 ## 关于包名

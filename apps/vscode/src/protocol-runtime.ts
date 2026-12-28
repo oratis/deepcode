@@ -3,7 +3,7 @@ import {
   type ConfigDiagnosticsResult,
   type InitializeResult,
   type ProtocolEvent,
-  type ProtocolMethod,
+  type ProtocolRequester,
   type ReviewFindingPayload,
   type ThreadSnapshot,
   type TurnSnapshot,
@@ -12,7 +12,7 @@ import {
 
 export interface EditorProtocolClient {
   connect(): Promise<InitializeResult>;
-  request<T>(method: ProtocolMethod, params?: Record<string, unknown>): Promise<T>;
+  request: ProtocolRequester;
   subscribe(handler: (event: ProtocolEvent) => void): () => void;
   subscribeDisconnect(handler: (error: Error) => void): () => void;
   close(): Promise<void>;
@@ -69,7 +69,7 @@ export class EditorProtocolRuntime {
     const epoch = this.connectionEpoch;
     const thread = await this.ensureThread(input.threadId);
     this.assertConnectedEpoch(epoch);
-    const turn = await this.client.request<TurnSnapshot>('turn/start', {
+    const turn = await this.client.request('turn/start', {
       threadId: thread.id,
       input: {
         text: input.text,
@@ -88,14 +88,14 @@ export class EditorProtocolRuntime {
   async resume(threadId: string): Promise<ThreadSnapshot> {
     await this.client.connect();
     const epoch = this.connectionEpoch;
-    const thread = await this.client.request<ThreadSnapshot>('thread/resume', { threadId });
+    const thread = await this.client.request('thread/resume', { threadId });
     this.assertConnectedEpoch(epoch);
     this.threadId = thread.id;
     this.needsResume = false;
     return thread;
   }
 
-  async read(threadId: string): Promise<ThreadSnapshot> {
+  async read(threadId: string): Promise<ThreadSnapshot | null> {
     await this.client.connect();
     return this.client.request('thread/read', { threadId });
   }
@@ -135,7 +135,7 @@ export class EditorProtocolRuntime {
     const epoch = this.connectionEpoch;
     const thread = await this.ensureThread();
     this.assertConnectedEpoch(epoch);
-    const turn = await this.client.request<TurnSnapshot>('review/apply', {
+    const turn = await this.client.request('review/apply', {
       threadId: thread.id,
       findingIds: findings.map((finding) => finding.findingId),
     });
@@ -155,7 +155,7 @@ export class EditorProtocolRuntime {
     const epoch = this.connectionEpoch;
     const thread = await this.ensureThread();
     this.assertConnectedEpoch(epoch);
-    const turn = await this.client.request<TurnSnapshot>('review/revert', {
+    const turn = await this.client.request('review/revert', {
       threadId: thread.id,
       actionId,
     });
@@ -167,23 +167,25 @@ export class EditorProtocolRuntime {
   async interrupt(turnId: string): Promise<boolean> {
     const threadId = this.turnThreads.get(turnId);
     if (!threadId) return false;
-    const result = await this.client.request<{ interrupted: boolean }>('turn/interrupt', {
+    const result = await this.client.request('turn/interrupt', {
       threadId,
       turnId,
     });
     return result.interrupted;
   }
 
-  approve(
+  async approve(
     turnId: string,
     requestId: string,
     decision: 'allow' | 'deny' | 'always',
   ): Promise<{ accepted: boolean }> {
-    return this.interactionRequest('approval/respond', turnId, { requestId, decision });
+    const params = { ...this.interaction(turnId), requestId, decision };
+    return this.client.request('approval/respond', params);
   }
 
-  answer(turnId: string, requestId: string, answer: string): Promise<{ accepted: boolean }> {
-    return this.interactionRequest('user-input/respond', turnId, { requestId, answer });
+  async answer(turnId: string, requestId: string, answer: string): Promise<{ accepted: boolean }> {
+    const params = { ...this.interaction(turnId), requestId, answer };
+    return this.client.request('user-input/respond', params);
   }
 
   async close(): Promise<void> {
@@ -198,19 +200,20 @@ export class EditorProtocolRuntime {
 
   private async ensureThread(requested?: string): Promise<ThreadSnapshot> {
     const epoch = this.connectionEpoch;
-    if ((requested && requested !== this.threadId) || (this.needsResume && this.threadId)) {
-      const thread = await this.client.request<ThreadSnapshot>('thread/resume', {
-        threadId: requested ?? this.threadId,
-      });
+    const threadId = requested ?? this.threadId;
+    if (threadId && (threadId !== this.threadId || this.needsResume)) {
+      const thread = await this.client.request('thread/resume', { threadId });
       this.assertConnectedEpoch(epoch);
       this.threadId = thread.id;
       this.needsResume = false;
       return thread;
     }
-    if (this.threadId) {
-      return this.client.request<ThreadSnapshot>('thread/read', { threadId: this.threadId });
+    if (threadId) {
+      const thread = await this.client.request('thread/read', { threadId });
+      // Null if it was deleted elsewhere. Then this is a new conversation.
+      if (thread) return thread;
     }
-    const thread = await this.client.request<ThreadSnapshot>('thread/start', { cwd: this.cwd() });
+    const thread = await this.client.request('thread/start', { cwd: this.cwd() });
     this.assertConnectedEpoch(epoch);
     this.threadId = thread.id;
     return thread;
@@ -220,14 +223,10 @@ export class EditorProtocolRuntime {
     if (epoch !== this.connectionEpoch) throw new Error('The app-server connection was lost.');
   }
 
-  private async interactionRequest(
-    method: 'approval/respond' | 'user-input/respond',
-    turnId: string,
-    params: Record<string, unknown>,
-  ): Promise<{ accepted: boolean }> {
+  private interaction(turnId: string): { threadId: string; turnId: string } {
     const threadId = this.turnThreads.get(turnId);
     if (!threadId) throw new Error(`Active turn not found: ${turnId}`);
-    return this.client.request(method, { threadId, turnId, ...params });
+    return { threadId, turnId };
   }
 
   private trackTurn(turn: TurnSnapshot, threadId: string, onEvent: EventHandler): void {

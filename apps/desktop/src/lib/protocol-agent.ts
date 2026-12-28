@@ -1,12 +1,6 @@
 import {
   turnIdOf,
   type AttentionListResult,
-  type ChangesCommitParams,
-  type ChangesCommitResult,
-  type ChangesGitHubResult,
-  type ChangesPullRequestParams,
-  type ChangesPushParams,
-  type ChangesStatusResult,
   type ConfigDiagnosticsResult,
   type InitializeResult,
   type McpListParams,
@@ -14,19 +8,16 @@ import {
   type McpReconnectParams,
   type ProtocolEvent,
   type ProtocolMethod,
+  type ProtocolMethods,
+  type ProtocolRequester,
+  type ProtocolResult,
   type ReviewFindingPayload,
-  type RewindApplyParams,
-  type RewindConflicts,
-  type RewindPlanResult,
-  type RewindResult,
-  type RewindUndoParams,
   type ShellsCloseParams,
   type ShellsCloseResult,
   type ShellsListResult,
   type ThreadListResult,
   type ThreadSnapshot,
   type TurnSnapshot,
-  type TurnSteerResult,
   type UsageSummaryResult,
   type WorkspaceArchiveResult,
   type WorkspaceCreateParams,
@@ -41,7 +32,7 @@ import { DesktopProtocolClient } from './protocol-client.js';
 
 export interface ProtocolTransport {
   connect(): Promise<InitializeResult>;
-  request<T>(method: ProtocolMethod, params?: Record<string, unknown>): Promise<T>;
+  request: ProtocolRequester;
   subscribe(handler: (event: ProtocolEvent) => void): () => void;
 }
 
@@ -79,28 +70,17 @@ export interface OptionalCapabilities {
   steering: boolean;
 }
 
+type Methods<Group extends string> = Extract<ProtocolMethod, `${Group}/${string}`>;
+
 /** `changes/*`: what each request says beside the thread, and what comes back. */
-export interface ChangesCalls {
-  'changes/status': [object, ChangesStatusResult];
-  'changes/commit': [Omit<ChangesCommitParams, 'threadId'>, ChangesCommitResult];
-  'changes/push': [Omit<ChangesPushParams, 'threadId'>, { commit: string }];
-  'changes/github': [{ remote: string }, ChangesGitHubResult];
-  'changes/pull-request': [
-    Omit<ChangesPullRequestParams, 'threadId'>,
-    { number: number; url: string },
-  ];
-  'changes/check-log': [
-    { remote: string; repository: string; checkId: string },
-    { text: string; shortened: boolean },
-  ];
-}
+export type ChangesCalls = {
+  [M in Methods<'changes'>]: [Omit<ProtocolMethods[M]['params'], 'threadId'>, ProtocolResult<M>];
+};
 
 /** `rewind/*`: going back to before a message. */
-export interface RewindCalls {
-  'rewind/plan': [{ threadId: string; turnId: string }, RewindPlanResult];
-  'rewind/apply': [RewindApplyParams, RewindResult];
-  'rewind/undo': [RewindUndoParams, RewindResult | RewindConflicts];
-}
+export type RewindCalls = {
+  [M in Methods<'rewind'>]: [ProtocolMethods[M]['params'], ProtocolResult<M>];
+};
 
 export type PendingInteraction =
   | {
@@ -192,28 +172,27 @@ export class DesktopProtocolAgent {
 
   async createThread(cwd: string): Promise<string> {
     await this.connect();
-    const thread = await this.transport.request<ThreadSnapshot>('thread/start', { cwd });
+    const thread = await this.transport.request('thread/start', { cwd });
     return thread.id;
   }
 
   async start(args: StartProtocolTurnArgs): Promise<{ turnId: string; threadId: string }> {
     await this.connect();
-    return this.beginTurn('turn/start', args.threadId, {
-      input: {
-        text: args.userMessage,
-        ...(args.mode ? { mode: args.mode } : {}),
-        ...(args.model ? { model: args.model } : {}),
-        ...(args.effort ? { effort: args.effort } : {}),
-      },
-    });
+    const { threadId } = args;
+    const input = {
+      text: args.userMessage,
+      ...(args.mode ? { mode: args.mode } : {}),
+      ...(args.model ? { model: args.model } : {}),
+      ...(args.effort ? { effort: args.effort } : {}),
+    };
+    return this.begun(threadId, this.transport.request('turn/start', { threadId, input }));
   }
 
-  private async beginTurn(
-    method: 'turn/start' | 'review/apply' | 'review/revert',
+  private async begun(
     threadId: string,
-    params: Record<string, unknown>,
+    started: Promise<TurnSnapshot>,
   ): Promise<{ turnId: string; threadId: string }> {
-    const turn = await this.transport.request<TurnSnapshot>(method, { threadId, ...params });
+    const turn = await started;
     // Its events may have come first, and may already have ended it.
     if (!this.finishedTurns.has(turn.id)) this.activeTurns.set(turn.id, threadId);
     return { turnId: turn.id, threadId };
@@ -224,7 +203,7 @@ export class DesktopProtocolAgent {
     // Null, not an empty list: "the server can't tell me" and "there are no
     // threads" must not look the same to a caller deciding whether to fall back.
     if (!initialized.capabilities.threadManagement) return null;
-    return this.transport.request<ThreadListResult>('thread/list', {});
+    return this.transport.request('thread/list', {});
   }
 
   async renameThread(threadId: string, title: string): Promise<boolean> {
@@ -254,7 +233,7 @@ export class DesktopProtocolAgent {
     const initialized = await this.connect();
     if (!initialized.capabilities.threadManagement)
       throw new Error('This version of the app-server cannot fork a session.');
-    return (await this.transport.request<ThreadSnapshot>('thread/fork', { threadId })).id;
+    return (await this.transport.request('thread/fork', { threadId })).id;
   }
 
   async deleteThread(threadId: string): Promise<boolean> {
@@ -269,7 +248,7 @@ export class DesktopProtocolAgent {
     prepare?: (thread: ThreadSnapshot) => Promise<void>,
   ): Promise<ThreadSnapshot> {
     await this.connect();
-    const thread = await this.transport.request<ThreadSnapshot>('thread/resume', { threadId });
+    const thread = await this.transport.request('thread/resume', { threadId });
     // A renderer that reloaded finds turns it did not start. Claim them before
     // awaiting anything else, or their ending would arrive unrecognised.
     for (const turn of thread.turns) {
@@ -332,14 +311,15 @@ export class DesktopProtocolAgent {
     return this.transport.request(method, { ...params });
   }
 
-  async applyFindings(threadId: string | null, findings: ReviewFindingPayload[]) {
-    return this.beginTurn('review/apply', await this.reviewThread(threadId), {
-      findingIds: findings.map((finding) => finding.findingId),
-    });
+  async applyFindings(thread: string | null, findings: ReviewFindingPayload[]) {
+    const threadId = await this.reviewThread(thread);
+    const findingIds = findings.map((finding) => finding.findingId);
+    return this.begun(threadId, this.transport.request('review/apply', { threadId, findingIds }));
   }
 
-  async revertAction(threadId: string | null, actionId: string) {
-    return this.beginTurn('review/revert', await this.reviewThread(threadId), { actionId });
+  async revertAction(thread: string | null, actionId: string) {
+    const threadId = await this.reviewThread(thread);
+    return this.begun(threadId, this.transport.request('review/revert', { threadId, actionId }));
   }
 
   private async reviewThread(threadId: string | null): Promise<string> {
@@ -411,7 +391,7 @@ export class DesktopProtocolAgent {
   async abort(turnId: string): Promise<boolean> {
     const threadId = this.activeTurns.get(turnId);
     if (!threadId) return false;
-    const result = await this.transport.request<{ interrupted: boolean }>('turn/interrupt', {
+    const result = await this.transport.request('turn/interrupt', {
       threadId,
       turnId,
     });
@@ -423,7 +403,7 @@ export class DesktopProtocolAgent {
     const threadId = this.activeTurns.get(turnId);
     if (!threadId) return false;
     const params = { threadId, turnId, messageId, text };
-    return (await this.transport.request<TurnSteerResult>('turn/steer', params)).accepted;
+    return (await this.transport.request('turn/steer', params)).accepted;
   }
 
   async approve(

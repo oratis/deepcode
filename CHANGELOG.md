@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - App-server: `rule` and `itemId` in `approval.requested`, `compaction` items in a thread, `usage` in a finished turn, and the optional methods `usage/summary`, `changes/*`, `rewind/*`, `shells/*` and `mcp/*`. See [the protocol](docs/design/app-server-v1.md).
 - **`deepcode web`**: your sessions in a browser on this computer. Start turns, allow or deny what DeepCode asks for, answer its questions, and stop it, in one window or several. See [DeepCode in a browser](docs/web.md).
 - **`deepcode acp`**: DeepCode as an agent inside Zed, the JetBrains IDEs and other editors with the Agent Client Protocol. You see its edits and commands there, approve them, and can go on with a session from the terminal or the desktop app. See [how to set it up](docs/acp.md).
+- **An SDK in the npm package**: `import { DeepCode } from '@oratis/deepcode/sdk'` runs turns from your own program, with their events, their result, and your function deciding what they may do. Without one, the answer is no. See [the guide](docs/sdk.md).
 - **Use any server with an OpenAI-compatible endpoint**: a gateway of your company, OpenRouter, or Ollama and LM Studio on your own computer. Add it under **Settings → Models** in the desktop app, or under `providers` in the settings. It gets its own key and never the one of DeepSeek. See [your own providers](docs/multi-model.md#自己的服务商).
 - `/model` without a name lists the models of each provider.
 - `deepseek-flash` in the model lists. See [models and thinking](docs/multi-model.md#deepseek).
@@ -70,6 +71,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In VS Code and the language server, a request failed when the conversation had been deleted in another client. It now goes on in a new one.
+- A message for a turn that had just ended with an error was accepted, and nobody read it. The client is now told that it came too late.
 - **Sub-agents of your own (`.deepcode/agents`) did not work in the installed CLI, the desktop app and the editor extension**, and there the model was not told today's date, the working directory, open to-dos or files that changed outside of the conversation. The code for both was not in the packages.
 - The agent in the desktop app did not have the built-in skills, although the app listed them.
 - `deepcode -p` ignored `--no-plugins`, `DEEPCODE_EFFORT_LEVEL`, and `"alwaysLoad": false` of an MCP server. The desktop app and editors ignored `DEEPCODE_EFFORT_LEVEL` as well.

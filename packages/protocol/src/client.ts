@@ -1,9 +1,9 @@
 import { encodeProtocolMessage } from './codec.js';
+import type { ProtocolArguments, ProtocolMethod, ProtocolResult } from './methods.js';
 import {
   PROTOCOL_VERSION,
   type InitializeResult,
   type ProtocolEvent,
-  type ProtocolMethod,
   type ProtocolRequest,
   type ProtocolResponse,
 } from './types.js';
@@ -44,6 +44,7 @@ const UNTIMED: ReadonlySet<ProtocolMethod> = new Set([
 export class ProtocolClient {
   private readonly pending = new Map<number, PendingRequest>();
   private readonly subscribers = new Set<(event: ProtocolEvent) => void>();
+  private readonly disconnected = new Set<(error: Error) => void>();
   // A reloaded window is a new client of the same server, which may still answer
   // the old one. Starting anywhere keeps those replies from matching a request.
   private nextId = Math.floor(Math.random() * 2 ** 48);
@@ -72,11 +73,20 @@ export class ProtocolClient {
     return () => this.subscribers.delete(handler);
   }
 
-  async request<T>(method: ProtocolMethod, params: Record<string, unknown> = {}): Promise<T> {
+  /** Called with the reason when the server is gone, or this client was closed. */
+  subscribeDisconnect(handler: (error: Error) => void): () => void {
+    this.disconnected.add(handler);
+    return () => this.disconnected.delete(handler);
+  }
+
+  async request<M extends ProtocolMethod>(
+    method: M,
+    ...[params = {}]: ProtocolArguments<M>
+  ): Promise<ProtocolResult<M>> {
     if (!this.opened) throw new Error('app-server client is not connected');
     const id = this.nextId++;
-    const request: ProtocolRequest = { id, method, params };
-    const response = new Promise<T>((resolve, reject) => {
+    const request: ProtocolRequest = { id, method, params: { ...params } };
+    const response = new Promise<ProtocolResult<M>>((resolve, reject) => {
       const timeout = UNTIMED.has(method)
         ? undefined
         : setTimeout(() => {
@@ -84,7 +94,7 @@ export class ProtocolClient {
             reject(new Error(`app-server request timed out: ${method}`));
           }, this.timeoutMs);
       this.pending.set(id, {
-        resolve: (value) => resolve(value as T),
+        resolve: (value) => resolve(value as ProtocolResult<M>),
         reject,
         timeout,
       });
@@ -110,7 +120,7 @@ export class ProtocolClient {
       );
       this.opened = true;
     }
-    const initialized = await this.request<InitializeResult>('initialize');
+    const initialized = await this.request('initialize');
     if (initialized.protocolVersion !== PROTOCOL_VERSION) {
       await this.close();
       throw new Error(`Unsupported app-server protocol version: ${initialized.protocolVersion}`);
@@ -143,9 +153,11 @@ export class ProtocolClient {
   }
 
   private disconnect(error: Error): void {
+    const wasOpened = this.opened;
     this.opened = false;
     this.initialized = undefined;
     this.rejectAll(error);
+    if (wasOpened) for (const handler of this.disconnected) handler(error);
   }
 
   private rejectRequest(id: number, error: Error): void {

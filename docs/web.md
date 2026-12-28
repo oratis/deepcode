@@ -42,7 +42,7 @@ To use it from another device, forward the port over a connection that you alrea
 
 ## From a program
 
-The host speaks the app-server protocol. `ProtocolClient` with `WebConnection`, from `packages/protocol`, is what the page itself uses; it runs in Node 22 too. The three calls are:
+The host speaks the app-server protocol. From Node, use [the SDK](sdk.md#the-rest-of-the-protocol) with its `WebConnection`, which is what the page itself uses. Below that there are three calls:
 
 | Call                | Header                                 | What it does                                                                                  |
 | ------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------- |

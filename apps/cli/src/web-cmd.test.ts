@@ -7,13 +7,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
-import {
-  ProtocolClient,
-  WebConnection,
-  type ProtocolEvent,
-  type ThreadSnapshot,
-  type TurnSnapshot,
-} from '@deepcode/app-server/client';
+import { ProtocolClient, WebConnection, type ProtocolEvent } from '@deepcode/app-server/client';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { startModel, type ModelServer } from './model-server.test-util.js';
@@ -78,8 +72,8 @@ it('serves the page, and turns that ask before they write', async () => {
   expect(capabilities).toMatchObject({ owners: true, attention: true, steering: true });
   // Nothing on the page shows shells, so none may stay behind.
   expect(capabilities.shells).toBeUndefined();
-  const thread = await client.request<ThreadSnapshot>('thread/start', { cwd: host!.cwd });
-  const turn = await client.request<TurnSnapshot>('turn/start', {
+  const thread = await client.request('thread/start', { cwd: host!.cwd });
+  const turn = await client.request('turn/start', {
     threadId: thread.id,
     input: { text: 'write a file' },
   });
@@ -105,7 +99,7 @@ it('stops the turns that run when it is closed', async () => {
   const web = await start();
   const client = new ProtocolClient(new WebConnection({ url: web.url, token: web.token }));
   await client.connect();
-  const { id } = await client.request<ThreadSnapshot>('thread/start', { cwd });
+  const { id } = await client.request('thread/start', { cwd });
   const ended = new Promise((resolve) =>
     client.subscribe((event) => event.type === 'turn.interrupted' && resolve(event)),
   );

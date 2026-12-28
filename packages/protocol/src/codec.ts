@@ -1,9 +1,5 @@
-import type {
-  ProtocolMethod,
-  ProtocolNotification,
-  ProtocolRequest,
-  ProtocolResponse,
-} from './types.js';
+import type { ProtocolMethod } from './methods.js';
+import type { ProtocolNotification, ProtocolRequest, ProtocolResponse } from './types.js';
 
 // Exhaustive against the public contract: adding a method must update the wire
 // decoder too, before a server can advertise a capability that stdio rejects.

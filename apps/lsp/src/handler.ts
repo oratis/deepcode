@@ -9,10 +9,9 @@ import {
   type ConfigDiagnosticsResult,
   type InitializeResult,
   type ProtocolEvent,
-  type ProtocolMethod,
+  type ProtocolRequester,
   type ReviewFindingPayload,
   type ThreadSnapshot,
-  type TurnSnapshot,
   type WorkspaceDiffResult,
 } from '@deepcode/protocol';
 
@@ -29,7 +28,7 @@ export type SendFn = (msg: LspMessage) => void;
 
 interface AppServerClient {
   connect(): Promise<InitializeResult>;
-  request<T>(method: ProtocolMethod, params?: Record<string, unknown>): Promise<T>;
+  request: ProtocolRequester;
   subscribe(handler: (event: ProtocolEvent) => void): () => void;
   close(): Promise<void>;
 }
@@ -212,7 +211,7 @@ async function handleRunAgent(
   if (!args.prompt) throw new Error('prompt is required');
   const client = await getClient();
   const thread = await ensureThread(client, args.threadId);
-  const turn = await client.request<TurnSnapshot>('turn/start', {
+  const turn = await client.request('turn/start', {
     threadId: thread.id,
     input: {
       text: args.prompt,
@@ -240,7 +239,7 @@ async function handleReviewApply(
     throw new Error('The app-server does not support review actions');
   }
   const thread = await ensureThread(client);
-  const turn = await client.request<TurnSnapshot>('review/apply', {
+  const turn = await client.request('review/apply', {
     threadId: thread.id,
     findingIds: findingIds as string[],
   });
@@ -261,7 +260,7 @@ async function handleReviewRevert(
     throw new Error('The app-server does not support review actions');
   }
   const thread = await ensureThread(client);
-  const turn = await client.request<TurnSnapshot>('review/revert', {
+  const turn = await client.request('review/revert', {
     threadId: thread.id,
     actionId,
   });
@@ -276,23 +275,23 @@ async function handleAbort(args: { turnId?: string }): Promise<{ aborted: boolea
   const threadId = state.activeTurns.get(args.turnId);
   if (!threadId) return { aborted: false };
   const client = await getClient();
-  const result = await client.request<{ interrupted: boolean }>('turn/interrupt', {
+  const result = await client.request('turn/interrupt', {
     threadId,
     turnId: args.turnId,
   });
   return { aborted: result.interrupted };
 }
 
-async function handleReadThread(args: { threadId?: string }): Promise<ThreadSnapshot> {
+async function handleReadThread(args: { threadId?: string }): Promise<ThreadSnapshot | null> {
   if (!args.threadId) throw new Error('threadId is required');
-  return (await getClient()).request<ThreadSnapshot>('thread/read', { threadId: args.threadId });
+  return (await getClient()).request('thread/read', { threadId: args.threadId });
 }
 
 async function handleResumeThread(args: { threadId?: string }): Promise<ThreadSnapshot> {
   if (!args.threadId) throw new Error('threadId is required');
   const thread = await (
     await getClient()
-  ).request<ThreadSnapshot>('thread/resume', {
+  ).request('thread/resume', {
     threadId: args.threadId,
   });
   state.threadId = thread.id;
@@ -352,16 +351,18 @@ async function ensureThread(
   requestedThreadId?: string,
 ): Promise<ThreadSnapshot> {
   if (requestedThreadId && requestedThreadId !== state.threadId) {
-    const thread = await client.request<ThreadSnapshot>('thread/resume', {
+    const thread = await client.request('thread/resume', {
       threadId: requestedThreadId,
     });
     state.threadId = thread.id;
     return thread;
   }
   if (state.threadId) {
-    return client.request<ThreadSnapshot>('thread/read', { threadId: state.threadId });
+    const thread = await client.request('thread/read', { threadId: state.threadId });
+    // Null if it was deleted elsewhere. Then this is a new conversation.
+    if (thread) return thread;
   }
-  const thread = await client.request<ThreadSnapshot>('thread/start', { cwd: workspacePath() });
+  const thread = await client.request('thread/start', { cwd: workspacePath() });
   state.threadId = thread.id;
   return thread;
 }

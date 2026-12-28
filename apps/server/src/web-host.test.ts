@@ -8,8 +8,6 @@ import {
   ProtocolClient,
   WebConnection,
   type ProtocolEvent,
-  type ThreadSnapshot,
-  type TurnSnapshot,
   type WebConnectionOptions,
 } from '@deepcode/protocol';
 
@@ -58,10 +56,9 @@ async function join(
 }
 type Joined = Awaited<ReturnType<typeof join>>;
 
-const newThread = ({ client }: Joined) =>
-  client.request<ThreadSnapshot>('thread/start', { cwd: '/project' });
+const newThread = ({ client }: Joined) => client.request('thread/start', { cwd: '/project' });
 const say = ({ client }: Joined, threadId: string, text = 'go') =>
-  client.request<TurnSnapshot>('turn/start', { threadId, input: { text } });
+  client.request('turn/start', { threadId, input: { text } });
 const types = ({ events }: Joined) => events.map(({ type }) => type);
 
 /** A raw call, as somebody else would make it. */
@@ -230,9 +227,7 @@ describe('several windows', () => {
     await expect
       .poll(() => second.events.at(-1))
       .toEqual({ type: 'thread.owner', threadId: id, client: null });
-    const { items } = await second.client.request<{ items: Array<{ requestId: string }> }>(
-      'attention/list',
-    );
+    const { items } = await second.client.request('attention/list');
     expect(items).toMatchObject([{ kind: 'approval', threadId: id }]);
     // Whoever answers takes the turn over.
     await second.client.request('approval/respond', {

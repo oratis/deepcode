@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -125,6 +126,7 @@ try {
 
   await webJourney(bin);
   await acpJourney(bin);
+  await sdkJourney();
 
   const settings = join(temporary, 'sdk-settings.json');
   await writeFile(settings, JSON.stringify({ engine: 'claude-sdk' }));
@@ -188,6 +190,7 @@ export function query() {
       'restart durability',
       'web host and page',
       'agent for editors',
+      'client SDK and its types',
       'optional SDK absent/present',
     ],
   };
@@ -232,6 +235,41 @@ async function webJourney(bin) {
     clearTimeout(late);
     child.kill('SIGKILL');
   }
+}
+
+async function sdkJourney() {
+  await writeFile(
+    join(install, 'consumer.mts'),
+    `import { DeepCode, type TurnResult } from '@oratis/deepcode/sdk';
+const [cwd, home] = process.argv.slice(2) as [string, string];
+const deepcode = await DeepCode.start({ home });
+const session = await deepcode.newSession({ cwd });
+const known = await deepcode.sessions();
+if (!known.some(({ id }) => id === session.id)) throw new Error('The session is not listed');
+const { rows } = await deepcode.client.request('usage/summary').catch(() => ({ rows: [] }));
+const days: string[] = rows.map(({ day }) => day);
+// @ts-expect-error A turn needs an input.
+await deepcode.client.request('turn/start', { threadId: session.id }).catch(() => days);
+const turn = session.send('hi', { approve: ({ rule }) => (rule ? 'always' : 'deny') });
+const { status }: TurnResult = await turn.result;
+await deepcode.close();
+if (status !== 'failed') throw new Error(\`Without a key a turn is \${status}\`);
+console.log('done');
+`,
+  );
+  const compiler = createRequire(import.meta.url).resolve('typescript/bin/tsc');
+  const settings = '--strict --noUncheckedIndexedAccess --target es2022 --module nodenext';
+  const node = (args) =>
+    execFileSync(process.execPath, args, {
+      cwd: install,
+      env: { ...environment, PATH: '/usr/bin:/bin' },
+      encoding: 'utf8',
+      timeout: 60_000,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+  const roots = join(cliRoot, 'node_modules/@types');
+  node([compiler, ...settings.split(' '), '--typeRoots', roots, '--types', 'node', 'consumer.mts']);
+  assert.equal(node(['consumer.mjs', workspace, environment.DEEPCODE_HOME]), 'done\n');
 }
 
 async function acpJourney(bin) {
