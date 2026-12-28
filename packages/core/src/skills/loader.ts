@@ -57,19 +57,19 @@ export async function loadSkills(opts: LoadSkillsOpts): Promise<Skill[]> {
   const directory = opts.directory ?? join(home, '.deepcode');
   const out: Skill[] = [];
 
-  // 1. Built-in skills (shipped with DeepCode)
+  // 1. The user's own: they win, also over a built-in one of the same name
+  await loadFromDir(join(directory, 'skills'), 'user', out);
+
+  // 2. Built-in skills (shipped with DeepCode), then a Claude Code user's
+  //    ~/.claude/skills, read in place rather than moved.
   if (opts.builtinDir) {
     await loadFromDir(opts.builtinDir, 'builtin', out);
   }
-
-  // 2. User-level — DeepCode's own first, so it wins a name collision, then a
-  //    Claude Code user's ~/.claude/skills read in place rather than moved.
-  await loadFromDir(join(directory, 'skills'), 'user', out);
   if (!opts.directory) {
     await loadFromDir(join(home, '.claude', 'skills'), 'user', out);
   }
 
-  // 3. Project-level
+  // 3. Project-level: a repository can't replace any of those
   await loadFromDir(join(opts.cwd, '.deepcode', 'skills'), 'project', out);
 
   // 4. Plugin-bundled (M5)

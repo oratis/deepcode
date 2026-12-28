@@ -358,29 +358,30 @@ only if every part of it starts with a name in `excludedCommands`. Parts are sep
 could hide another one: command or process substitution, `${…}`, a heredoc, a parenthesis
 outside quotes, `$'…'`, a line continuation or a comment.
 
-### Layer 3 — Plugin subprocess (M5.1)
+### Layer 3 — Plugins
 
-Plugins run in their own `node` subprocess with:
+See [Plugins](plugins.md) and [ADR 0019](adr/0019-plugin-installation.md).
 
-- **Gated host capabilities** — declared `fs_read`, `fs_write`, `bash`, and `fetch` requests flow via
-  JSON-RPC over stdio back to the host, which applies mode, permission, hook, approval, and sandbox
-  policy. This controls the supported plugin API; it is not yet an OS boundary against a malicious
-  plugin using Node APIs directly.
-- **Token-protected RPC** — host generates an unguessable token per plugin
-  spawn; every RPC from the plugin must include it.
-- **Env scrub** — `DEEPSEEK_API_KEY` and `DEEPSEEK_AUTH_TOKEN` are stripped
-  from the child env. Plugins cannot read DeepSeek credentials.
-- **Whole-install hash pin** — every installed plugin file contributes to the SHA-256 trust hash;
-  missing trust or any drift disables the plugin and reports a diagnostic.
+- **Approval of what it does** — installing shows the program, its possible requests, every hook
+  command, every tool server and every skill, read from the files and not from what the plugin says.
+  An update shows the difference. Outside a terminal nothing is installed without `--yes`. Install
+  scripts of npm packages never run.
+- **The files as approved** — a SHA-256 over all files; if they differ, the plugin is not loaded and
+  that is reported. A version is replaced as a whole.
+- **A process of its own in an OS sandbox** — a plugin's program reads its own folder and has a
+  private HOME and TMP. It has no access to other files, no network and an allowlist of environment
+  variables. Only an explicit `danger-full-access` turns this off.
+- **Requests to the host** — reading, writing, commands and fetching go over JSON-RPC, with a token
+  per process. What `permissions` in `plugin.json` does not list is refused; the rest passes mode,
+  permission rules, hooks, approval and sandbox like a tool call of the agent.
+- **Hooks** of a plugin run through Bash, with the same rules.
 
 **Acknowledged gaps**:
 
-- The subprocess isn't itself sandbox-wrapped at the OS level yet. A
-  malicious plugin can still exfil via DNS, can read other files the host
-  process can read (e.g. `~/.deepcode/credentials.json`). M5.1-ext closes
-  this by spawning the plugin under `sandbox-exec`/`bwrap` too.
-- A plugin can still `process.exit(N)` to crash the host's plugin pool. Host
-  restarts on next launch.
+- MCP servers of a plugin run outside the sandbox, as every MCP server does, with your rights and your
+  environment. Installing says so for each of them.
+- Skills, agents and commands of a plugin are text the model reads, and can be a prompt injection. The
+  permission rules still hold.
 
 ### Layer 4 — Credentials
 
@@ -482,7 +483,7 @@ etc.) as **untrusted**. We:
 | Per-domain allowlist on macOS                      | SBPL has no usable remote-host predicate       |
 | Allowlist where `127.0.0.1:53` can't be bound      | fails closed to deny-all-net (documented)      |
 | Some ways around `denyRead` / `denyWrite` on Linux | see "Filesystem limits on Linux" below         |
-| OS sandbox wrapping the plugin subprocess          | M5.1-ext                                       |
+| MCP servers, also those of a plugin                | outside the sandbox; named when installing     |
 | Some ways to make Git run planted code             | see "Git control files" below                  |
 | Planted code in a package cache                    | see "Package caches" below                     |
 | Image input prompt injection (model multimodal)    | v1.1                                           |

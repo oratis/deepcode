@@ -15,6 +15,7 @@ import { createPublicKey, verify } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { compareVersions } from './versions.js';
 
 export interface MarketplaceEntry {
   name: string;
@@ -128,7 +129,7 @@ export async function resolveEntry(args: {
   const candidate = idx.entries
     .filter((e) => e.name === args.name)
     .filter((e) => !args.version || e.version === args.version)
-    .sort((a, b) => versionCompare(b.version, a.version))[0];
+    .sort((a, b) => compareVersions(b.version, a.version))[0];
   if (!candidate)
     throw new Error(
       `No entry "${args.name}"${args.version ? `@${args.version}` : ''} in ${args.marketplaceUrl}`,
@@ -141,17 +142,6 @@ export async function resolveEntry(args: {
       `${args.name}@${candidate.version} is in the revocation list — refusing to install`,
     );
   return candidate;
-}
-
-function versionCompare(a: string, b: string): number {
-  const aParts = a.split('.').map((s) => Number(s) || 0);
-  const bParts = b.split('.').map((s) => Number(s) || 0);
-  for (let i = 0; i < Math.max(aParts.length, bParts.length); i++) {
-    const av = aParts[i] ?? 0;
-    const bv = bParts[i] ?? 0;
-    if (av !== bv) return av - bv;
-  }
-  return 0;
 }
 
 /**

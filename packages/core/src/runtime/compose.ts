@@ -287,8 +287,8 @@ export async function openRuntime(options: RuntimeOptions): Promise<Runtime> {
             diagnostics.push({ source: 'plugin', code, severity: 'warning', message });
           };
           for (const mismatch of wired.hashMismatches) warn('plugin_hash_mismatch', mismatch);
-          for (const name of wired.spawnFailures)
-            warn('plugin_start_failed', `Plugin "${name}" failed to start`);
+          for (const failure of wired.spawnFailures)
+            warn('plugin_start_failed', `Plugin failed to start: ${failure}`);
           return wired.plugins;
         } catch (error) {
           failed('plugin', 'plugin_wire_failed', 'Plugin wire-up failed', error);

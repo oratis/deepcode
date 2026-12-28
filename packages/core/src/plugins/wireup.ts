@@ -75,7 +75,7 @@ export interface WireResult {
   plugins: WiredPlugin[];
   /** Plugins discovered but skipped (hash drift, missing trust, etc.). */
   hashMismatches: string[];
-  /** Discovered plugins that didn't spawn (e.g. crashed start). */
+  /** Discovered plugins whose program did not start, each with the reason. */
   spawnFailures: string[];
   /** Convenience: shutdown all spawned subprocesses. Idempotent. */
   shutdown: () => Promise<void>;
@@ -114,20 +114,16 @@ export async function wirePlugins(opts: WirePluginsOpts): Promise<WireResult> {
   }
 
   // Spawn each enabled plugin that declares executable code via index.js.
-  const subprocesses = await spawnAllPlugins({
-    plugins: runnable,
-    host: opts.capabilities,
-    sandbox: opts.sandbox,
-  });
+  const spawnFailures: string[] = [];
+  const subprocesses = await spawnAllPlugins(
+    { plugins: runnable, host: opts.capabilities, sandbox: opts.sandbox },
+    (name, reason) => spawnFailures.push(`${name}: ${reason}`),
+  );
 
   try {
     // spawnAllPlugins returns successfully-started subprocesses, each exposing
     // its source plugin via the `.plugin` getter. Failed starts are dropped.
-    const successfulNames = new Set<string>();
     const wired: WiredPlugin[] = [];
-    for (const sub of subprocesses) {
-      successfulNames.add(sub.plugin.manifest.name);
-    }
     for (const plugin of enabled) {
       const sub = subprocesses.find(
         (candidate) => candidate.plugin.manifest.name === plugin.manifest.name,
@@ -163,10 +159,6 @@ export async function wirePlugins(opts: WirePluginsOpts): Promise<WireResult> {
       }
     }
 
-    const spawnFailures: string[] = [];
-    for (const p of runnable) {
-      if (!successfulNames.has(p.manifest.name)) spawnFailures.push(p.manifest.name);
-    }
     if (wired.length > 0) {
       const hookEventCount = wired.reduce((n, w) => n + w.contributedHookEvents.length, 0);
       log(`  ⊞ Plugins: ${wired.length} loaded · ${hookEventCount} hook event(s) contributed`);

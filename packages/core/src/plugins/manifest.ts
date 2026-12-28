@@ -1,27 +1,24 @@
-// Plugin manifest schema + loader.
-// Spec: docs/DEVELOPMENT_PLAN.md §3.14 / docs/design/plugin-security.md
-//
-// M5 ships:
-// - Manifest parser (plugin.json schema validation)
-// - Local-directory installation flow (deepcode plugin install ./path)
-// - Trust-pin via hash (~/.deepcode/plugins-trust.json)
-// - Discovery of installed plugins on agent start
-//
-// Sandbox-subprocess execution is deferred (see plugin-security.md §3.5).
-// In M5 plugins still run in-process — DOCUMENTED AS UNSAFE until M5.1.
+// Installed plugins: their manifest, the record of what the user approved, and
+// which of them a session may load. Installing them is in `install.ts`.
+// Spec: docs/design/plugin-security.md, docs/adr/0019-plugin-installation.md
 
 import { promises as fs } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { McpServerConfig } from '../config/types.js';
+import { replaceFile } from '../sessions/lease.js';
+import type { PluginPermission, PluginRequest } from './permissions.js';
 
 export interface PluginManifest {
   name: string;
   version: string;
   description?: string;
   author?: string;
+  /** Which versions of DeepCode it works with, for example `>=0.6.0`. */
   engines?: { deepcode?: string };
+  /** What its program asks for. Without this it may ask for everything. */
+  permissions?: PluginRequest[];
   contributes?: {
     skills?: string[];
     commands?: Array<{ name: string; skill?: string; prompt?: string }>;
@@ -37,7 +34,7 @@ export interface InstalledPlugin {
   manifest: PluginManifest;
   /** Absolute path to the plugin directory. */
   path: string;
-  /** SHA-256 of the manifest + skill files (truncated to 16 hex). */
+  /** The start of a SHA-256 over all its files. */
   sourceHash: string;
   /** Whether the plugin is enabled in settings. */
   enabled: boolean;
@@ -51,6 +48,14 @@ export interface PluginTrust {
   trustedBy: 'user' | 'marketplace' | 'official';
   /** Optional marketplace name. */
   marketplaceVerified?: string;
+  /** SHA-256 over all files, in full. Counts instead of `sourceHash` where it is. */
+  integrity?: string;
+  /** What the user approved. */
+  permissions?: PluginPermission[];
+  /** Where it came from, to look there for the next version. */
+  source?: string;
+  /** The version before, whose files are still there. */
+  previous?: Omit<PluginTrust, 'previous'>;
 }
 
 export interface TrustState {
@@ -65,17 +70,35 @@ export function trustFilePath(home: string, directory?: string): string {
   return join(directory ?? join(home, '.deepcode'), 'plugins-trust.json');
 }
 
-/** Compute a deterministic trust hash over every installed plugin file. */
+/** The names a plugin can have: they become a folder, and part of other names. */
+export function isPluginName(name: unknown): name is string {
+  return typeof name === 'string' && /^[a-z0-9][\w.-]{0,63}$/i.test(name) && !name.includes('..');
+}
+
+/** The hash older versions of DeepCode compare. */
 export async function computeSourceHash(pluginPath: string): Promise<string> {
-  const hash = createHash('sha256');
-  const files = await pluginFiles(pluginPath);
-  for (const relativePath of files) {
-    hash.update(relativePath);
-    hash.update('\0');
-    hash.update(await fs.readFile(join(pluginPath, relativePath)));
-    hash.update('\0');
+  return (await hashFiles(pluginPath)).sourceHash;
+}
+
+/**
+ * Both hashes over every file. `integrity` also covers how long each part is:
+ * without that, one file can be made to look like two.
+ */
+export async function hashFiles(
+  pluginPath: string,
+): Promise<{ sourceHash: string; integrity: string }> {
+  const short = createHash('sha256');
+  const full = createHash('sha256');
+  for (const relativePath of await pluginFiles(pluginPath)) {
+    const content = await fs.readFile(join(pluginPath, relativePath));
+    short.update(relativePath).update('\0').update(content).update('\0');
+    full.update(`${Buffer.byteLength(relativePath)}:${relativePath}${content.length}:`);
+    full.update(content);
   }
-  return hash.digest('hex').slice(0, 16);
+  return {
+    sourceHash: short.digest('hex').slice(0, 16),
+    integrity: `sha256-${full.digest('hex')}`,
+  };
 }
 
 async function pluginFiles(root: string, current = root, prefix = ''): Promise<string[]> {
@@ -104,6 +127,8 @@ export async function readManifest(pluginPath: string): Promise<PluginManifest> 
       `${pluginPath}/plugin.json missing required field: ${!parsed.name ? 'name' : 'version'}`,
     );
   }
+  if (!isPluginName(parsed.name))
+    throw new Error('plugin.json: "name" may have letters, digits, ".", "_" and "-" only');
   return parsed;
 }
 
@@ -124,36 +149,17 @@ export async function saveTrustState(
 ): Promise<void> {
   const path = trustFilePath(home, directory);
   await fs.mkdir(directory ?? join(home, '.deepcode'), { recursive: true });
-  await fs.writeFile(path, JSON.stringify(state, null, 2) + '\n', 'utf8');
+  await replaceFile(path, JSON.stringify(state, null, 2) + '\n');
 }
 
-export interface InstallOptions {
-  sourcePath: string;
-  home?: string;
-  trustedBy?: PluginTrust['trustedBy'];
-}
-
-/**
- * Copy a local plugin into ~/.deepcode/plugins/<name>/ and record trust.
- * Returns the InstalledPlugin on success.
- */
-export async function installLocal(opts: InstallOptions): Promise<InstalledPlugin> {
-  const home = opts.home ?? homedir();
-  const manifest = await readManifest(opts.sourcePath);
-  const destDir = join(pluginsDir(home), manifest.name);
-  await fs.mkdir(destDir, { recursive: true });
-  await copyDirectory(opts.sourcePath, destDir);
-
-  const hash = await computeSourceHash(destDir);
-  const state = await loadTrustState(home);
-  state.plugins[manifest.name] = {
-    version: manifest.version,
-    installedAt: new Date().toISOString(),
-    sourceHash: hash,
-    trustedBy: opts.trustedBy ?? 'user',
-  };
-  await saveTrustState(home, state);
-  return { manifest, path: destDir, sourceHash: hash, enabled: true };
+/** Whether these are the files the user approved. */
+export function matchesTrust(
+  trust: Pick<PluginTrust, 'integrity' | 'sourceHash'>,
+  files: { sourceHash: string; integrity: string },
+): boolean {
+  return trust.integrity
+    ? trust.integrity === files.integrity
+    : trust.sourceHash === files.sourceHash;
 }
 
 export interface DiscoverOptions {
@@ -197,29 +203,32 @@ export async function discoverPlugins(opts: DiscoverOptions = {}): Promise<{
     } catch {
       continue;
     }
-    let liveHash: string;
+    let files;
     try {
-      liveHash = await computeSourceHash(pluginPath);
+      files = await hashFiles(pluginPath);
     } catch (error) {
       hashMismatches.push(`${manifest.name}: source hash failed (${(error as Error).message})`);
       continue;
     }
-    const trusted = trust.plugins[manifest.name];
+    const trusted = Object.hasOwn(trust.plugins, manifest.name)
+      ? trust.plugins[manifest.name]
+      : undefined;
     if (!trusted) {
       // Plugin in dir but never trusted — skip + flag
       hashMismatches.push(`${manifest.name}: not in trust manifest`);
       continue;
     }
-    if (trusted.sourceHash !== liveHash) {
+    // Between the two steps of an update the version before is still in place.
+    if (![trusted, trusted.previous].some((entry) => entry && matchesTrust(entry, files))) {
       hashMismatches.push(
-        `${manifest.name}: hash drift (was ${trusted.sourceHash}, now ${liveHash})`,
+        `${manifest.name}: hash drift (was ${trusted.sourceHash}, now ${files.sourceHash})`,
       );
       continue;
     }
     out.push({
       manifest,
       path: pluginPath,
-      sourceHash: liveHash,
+      sourceHash: files.sourceHash,
       enabled: !disabled.has(manifest.name),
     });
   }
@@ -248,18 +257,4 @@ export async function collectPluginContributions(
     if (contributed) Object.assign(mcpServers, contributed as Record<string, McpServerConfig>);
   }
   return { dirs, mcpServers };
-}
-
-async function copyDirectory(src: string, dest: string): Promise<void> {
-  await fs.mkdir(dest, { recursive: true });
-  const entries = await fs.readdir(src, { withFileTypes: true });
-  for (const entry of entries) {
-    const srcPath = join(src, entry.name);
-    const destPath = join(dest, entry.name);
-    if (entry.isDirectory()) {
-      await copyDirectory(srcPath, destPath);
-    } else if (entry.isFile()) {
-      await fs.copyFile(srcPath, destPath);
-    }
-  }
 }

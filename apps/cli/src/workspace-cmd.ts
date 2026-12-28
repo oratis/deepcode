@@ -13,6 +13,7 @@ import {
 import { sep } from 'node:path';
 import type { Writable } from 'node:stream';
 import { parseArgs } from 'node:util';
+import { visible } from './visible.js';
 
 export interface WorkspaceCmdDeps {
   cwd: string;
@@ -239,9 +240,4 @@ function listing(records: WorkspaceRecord[], hidden: number): string {
       `${id}  ${state.padEnd(12)}  ${name}  ${branch}\n${' '.repeat(21)}${path}\n`,
   );
   return `${rows.join('')}\n${records.length} workspace(s).${archived} Each is a full checkout; \`deepcode workspace archive\` removes one you no longer need.\n`;
-}
-
-/** Show control and invisible characters, so text cannot hide part of itself. */
-function visible(text: string): string {
-  return text.replace(/[^\P{C}\n\t]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`);
 }

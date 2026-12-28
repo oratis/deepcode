@@ -109,11 +109,11 @@ describe('loadSkills', () => {
     expect(skills).toHaveLength(0);
   });
 
-  it('takes the first of the same name: built-in, user, Claude Code, project', async () => {
+  it('takes the first of the same name: user, built-in, Claude Code, project', async () => {
     const builtinDir = join(home, 'builtin');
     const places = {
-      builtin: builtinDir,
       user: join(home, '.deepcode', 'skills'),
+      builtin: builtinDir,
       claude: join(home, '.claude', 'skills'),
       project: join(cwd, '.deepcode', 'skills'),
     };
